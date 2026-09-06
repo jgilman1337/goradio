@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"io"
+	"log/slog"
 	"math/big"
 	"net/http"
 	"os"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/cors"
+	"github.com/jgilman1337/goradio/pkg/player"
 )
 
 const (
@@ -61,6 +63,18 @@ func main() {
 		mu      sync.Mutex
 		clients = make(map[uint64]chan []byte) // Map to store client channels with uint64 IDs
 	)
+	// The demo has one station, so all listeners share one playhead.
+	// Playback freezes as soon as the last listener leaves and logs after
+	// five seconds of inactivity.
+	// Enable debug output so playhead listener and position transitions are
+	// visible while exercising the demo.
+	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{
+		Level: slog.LevelDebug,
+	}))
+	playhead := player.NewPlayheadWithConfig(player.Config{
+		PauseAfter: 5 * time.Second,
+		Logger:     logger,
+	})
 
 	cwd, _ := os.Getwd()
 	fmt.Printf("working directory: %s\n", cwd)
@@ -92,6 +106,7 @@ func main() {
 		mu.Lock()
 		clients[clientID] = clientChan
 		mu.Unlock()
+		playhead.AddListener()
 
 		//Schedule the removal of the client from the list on disconnect
 		defer func() {
@@ -99,6 +114,7 @@ func main() {
 			delete(clients, clientID)
 			mu.Unlock()
 			close(clientChan)
+			playhead.RemoveListener()
 		}()
 
 		//Set HTTP headers
@@ -163,6 +179,13 @@ func main() {
 		//Setup a read buffer and start looping
 		buffer := make([]byte, chunkSize)
 		for {
+			// Wait for at least one connected listener before consuming audio.
+			// This lets the playhead control whether the demo is playing.
+			if !playhead.Playing() {
+				time.Sleep(100 * time.Millisecond)
+				continue
+			}
+
 			//Fill the data buffer by reading n bytes
 			n, err := file.Read(buffer)
 			if n < len(buffer) {
