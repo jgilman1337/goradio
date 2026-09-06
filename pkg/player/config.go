@@ -9,6 +9,10 @@ const defaultPauseAfter = 5 * time.Second
 
 // Config controls a Playhead.
 type Config struct {
+	// StationID identifies the station that owns the playhead and appears in
+	// its diagnostic log messages.
+	StationID string
+
 	// InitialPosition is the source position at which the playhead starts.
 	InitialPosition time.Duration
 

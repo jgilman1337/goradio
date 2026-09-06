@@ -117,6 +117,37 @@ func TestPlayheadTracksTotalLength(t *testing.T) {
 	}
 }
 
+// TestPlayheadRewindStartsNewSong verifies that a track transition resets
+// position and duration without changing playback state.
+func TestPlayheadRewindStartsNewSong(t *testing.T) {
+	clock := &testClock{now: time.Unix(0, 0)}
+	p := NewPlayheadWithConfig(Config{Clock: clock})
+
+	p.AddListener()
+	clock.Advance(10 * time.Second)
+	p.Rewind(2 * time.Minute)
+	clock.Advance(time.Second)
+
+	if got := p.Position(); got != time.Second {
+		t.Fatalf("position after rewind = %s, want 1s", got)
+	}
+	if got := p.TotalLength(); got != 2*time.Minute {
+		t.Fatalf("total length after rewind = %s, want 2m0s", got)
+	}
+	if !p.Playing() {
+		t.Fatal("rewind paused an active playhead")
+	}
+
+	p.RemoveListener()
+	p.Rewind(30 * time.Second)
+	if p.Playing() {
+		t.Fatal("rewind resumed a paused playhead")
+	}
+	if got := p.Position(); got != 0 {
+		t.Fatalf("paused position after rewind = %s, want 0s", got)
+	}
+}
+
 // TestPlayheadDelaysPauseAndReconnectCancelsIt verifies the idle grace period
 // and protects against a stale timer pausing a newly connected session.
 func TestPlayheadDelaysPauseAndReconnectCancelsIt(t *testing.T) {

@@ -72,6 +72,7 @@ func main() {
 		Level: slog.LevelDebug,
 	}))
 	playhead := player.NewPlayheadWithConfig(player.Config{
+		StationID:  "demo",
 		PauseAfter: 5 * time.Second,
 		Logger:     logger,
 	})
@@ -171,6 +172,9 @@ func main() {
 			if err != nil {
 				panic(err)
 			}
+			// Selecting a file starts a fresh logical song. Duration metadata
+			// is not loaded by this demo, so zero means unknown.
+			playhead.Rewind(0)
 			*file = f //Replace the file pointer with this new one only if the open operation was successful
 		}
 		openFunc(&file)

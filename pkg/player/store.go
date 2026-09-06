@@ -26,7 +26,9 @@ func NewStore(config Config) *Store {
 
 // Get returns the existing playhead for stationID or creates one.
 func (s *Store) Get(stationID string) *Playhead {
-	candidate := NewPlayheadWithConfig(s.config)
+	config := s.config
+	config.StationID = stationID
+	candidate := NewPlayheadWithConfig(config)
 	actual, loaded := s.items.LoadOrStore(stationID, candidate)
 	if !loaded {
 		s.count.Add(1)
