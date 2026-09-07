@@ -2,6 +2,13 @@ package player
 
 import "time"
 
+// Notification callbacks intentionally run outside Playhead.mu. Playhead
+// methods capture the required state before notifying, which prevents slow
+// logging or callback code from blocking playback operations and avoids
+// deadlocks when a callback calls back into the playhead. slog.Logger is safe
+// for concurrent use; callbacks are responsible for protecting their own
+// mutable state.
+
 // notifyCreated logs the first song initialization when logging is enabled.
 func (p *Playhead) notifyCreated(totalLength time.Duration) {
 	if p.config.Logger != nil {

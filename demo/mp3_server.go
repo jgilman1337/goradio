@@ -2,25 +2,23 @@ package main
 
 import (
 	"crypto/rand"
-	"encoding/binary"
 	"fmt"
 	"io"
 	"log/slog"
 	"math/big"
 	"net/http"
 	"os"
-	"sync"
 	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/cors"
 	"github.com/jgilman1337/goradio/pkg/player"
 	"github.com/jgilman1337/goradio/pkg/station"
+	"github.com/jgilman1337/goradio/pkg/stream"
 )
 
 const (
-	bitrateKbps = 128                      // Replace with the actual bitrate of your MP3 file (in kbps)
-	chunkSize   = (bitrateKbps * 1024) / 8 // Bytes per second
+	bitrateKbps = 128
 )
 
 var (
@@ -52,18 +50,7 @@ var (
 	}
 )
 
-// generateRandomUint64 generates a secure random uint64 ID.
-func generateRandomUint64() (uint64, error) {
-	var id uint64
-	err := binary.Read(rand.Reader, binary.LittleEndian, &id)
-	return id, err
-}
-
 func main() {
-	var (
-		mu      sync.Mutex
-		clients = make(map[uint64]chan []byte) // Map to store client channels with uint64 IDs
-	)
 	// The demo has one station, so all listeners share one playhead.
 	// Playback freezes as soon as the last listener leaves and logs after
 	// five seconds of inactivity.
@@ -80,6 +67,19 @@ func main() {
 		Build()
 	stations.Add(demoStation)
 	playhead := demoStation.Playhead
+	headers := make(map[string]string, len(httpHeaders)+len(icyHeaders))
+	for key, value := range httpHeaders {
+		headers[key] = value
+	}
+	for key, value := range icyHeaders {
+		headers[key] = value
+	}
+	httpStream := stream.NewHTTPStream(stream.HTTPConfig{
+		BitrateKbps:   bitrateKbps,
+		ChunkDuration: time.Second,
+		QueueDuration: 5 * time.Second,
+		Headers:       headers,
+	})
 
 	cwd, _ := os.Getwd()
 	fmt.Printf("working directory: %s\n", cwd)
@@ -99,46 +99,9 @@ func main() {
 
 	//Add the stream route to Chi
 	r.Get("/stream", func(w http.ResponseWriter, r *http.Request) {
-		//Make a channel for the client and create an ID for them
-		clientChan := make(chan []byte)
-		clientID, err := generateRandomUint64()
-		if err != nil {
-			http.Error(w, "Failed to generate client ID", http.StatusInternalServerError)
-			return
-		}
-
-		//Add the client to the list of clients
-		mu.Lock()
-		clients[clientID] = clientChan
-		mu.Unlock()
 		playhead.AddListener()
-
-		//Schedule the removal of the client from the list on disconnect
-		defer func() {
-			mu.Lock()
-			delete(clients, clientID)
-			mu.Unlock()
-			close(clientChan)
-			playhead.RemoveListener()
-		}()
-
-		//Set HTTP headers
-		for k, v := range httpHeaders {
-			w.Header().Set(k, v)
-		}
-
-		//Set icecast headers
-		for k, v := range icyHeaders {
-			w.Header().Set(k, v)
-		}
-
-		//Send the data to the client
-		for chunk := range clientChan {
-			if _, err := w.Write(chunk); err != nil {
-				break //An EOF will auto-kick the client
-			}
-			w.(http.Flusher).Flush()
-		}
+		defer playhead.RemoveListener()
+		httpStream.ServeHTTP(w, r)
 	})
 
 	//Setup the worker that will "play" the music
@@ -185,7 +148,7 @@ func main() {
 		defer file.Close()
 
 		//Setup a read buffer and start looping
-		buffer := make([]byte, chunkSize)
+		buffer := make([]byte, httpStream.ChunkSize())
 		for {
 			// Wait for at least one connected listener before consuming audio.
 			// This lets the playhead control whether the demo is playing.
@@ -225,15 +188,9 @@ func main() {
 				panic(err)
 			}
 
-			//Stream the MP3 data to the connected clients
-			mu.Lock()
-			for _, client := range clients {
-				select {
-				case client <- buffer[:n]: // Send chunk to the client
-				default: // Skip if the client is not ready to receive
-				}
-			}
-			mu.Unlock()
+			// HTTPStream copies this reusable buffer into each client's
+			// bounded queue and disconnects clients that cannot keep up.
+			httpStream.Publish(buffer[:n])
 
 			//Cap the speed of execution to once per second to match the bitrate
 			time.Sleep(1 * time.Second)
