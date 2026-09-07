@@ -7,17 +7,29 @@ import (
 )
 
 // Convert converts an image from one format to another using ImageMagick.
-func Convert(input []byte, format string) ([]byte, error) {
-	// Validate format.
-	targetFormat, err := FormatFromExtension(format)
+func Convert(input []byte, format Format, width int, height int) ([]byte, error) {
+	// Validate the arguments.
+	targetFormat, err := FormatFromExtension(format.String())
 	if err != nil {
 		return nil, err
+	}
+	if width <= 0 {
+		return nil, fmt.Errorf("imagemagick: width must be positive")
+	}
+	if height <= 0 {
+		return nil, fmt.Errorf("imagemagick: height must be positive")
 	}
 
 	// Build the command.
 	// Using "-" for input and "<format>:-" for output keeps the conversion
 	// entirely in memory and works with both magick and legacy convert.
-	args := []string{"-", fmt.Sprintf("%s:-", targetFormat.String())}
+	// The exclamation mark forces ImageMagick to scale in both dimensions,
+	// including upscaling, so every result has the exact requested size.
+	size := fmt.Sprintf("%dx%d!", width, height)
+	args := []string{
+		"-resize", size,
+		"-", fmt.Sprintf("%s:-", targetFormat.String()),
+	}
 	command := exec.Command(magickPath, args...)
 	command.Stdin = bytes.NewReader(input)
 
