@@ -14,7 +14,7 @@ import (
 type GenerateWordmarkOptions struct {
 	SquareSize    int
 	FontSizeRatio float64
-	Format        string
+	Format        Format
 	Color         color.Color
 }
 
@@ -23,7 +23,7 @@ func DefaultGenerateWordmarkOptions() *GenerateWordmarkOptions {
 	return &GenerateWordmarkOptions{
 		SquareSize:    512,
 		FontSizeRatio: 0.67,
-		Format:        string(FormatJPG),
+		Format:        FormatJPG,
 		Color:         RandomVibrantColor(),
 	}
 }
@@ -42,7 +42,7 @@ func GenerateWordmark(text string, options *GenerateWordmarkOptions) ([]byte, er
 	}
 
 	// Validate format.
-	format, err := FormatFromExtension(options.Format)
+	format, err := FormatFromExtension(options.Format.String())
 	if err != nil {
 		return nil, err
 	}
