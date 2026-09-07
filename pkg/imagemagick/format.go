@@ -1,0 +1,53 @@
+package imagemagick
+
+import (
+	"fmt"
+	"path/filepath"
+	"strings"
+)
+
+//go:generate go tool go-enum --marshal --sql --forceupper --mustparse --values --names
+
+// ENUM(JPG, PNG, WEBP)
+type Format string
+
+// DefaultFormat is the default format for an image.
+const DefaultFormat = FormatJPG
+
+// FormatFromExtension attempts to convert an extension to a Format.
+func FormatFromExtension(ext string) (Format, error) {
+	switch strings.ToLower(strings.TrimPrefix(ext, ".")) {
+	case "jpg", "jpeg":
+		return FormatJPG, nil
+	case "png":
+		return FormatPNG, nil
+	case "webp":
+		return FormatWEBP, nil
+	}
+	return "", fmt.Errorf("imagemagick: invalid format: %s", ext)
+}
+
+// FormatFromFilename attempts to convert a filename to a Format.
+func FormatFromFilename(filename string) (Format, error) {
+	ext := strings.ToLower(filepath.Ext(filename))
+	return FormatFromExtension(ext)
+}
+
+// FormatFromMimeType attempts to convert a MIME type to a Format.
+func FormatFromMimeType(mimeType string) (Format, error) {
+	switch strings.ToLower(mimeType) {
+	case "image/jpeg":
+		return FormatJPG, nil
+	case "image/png":
+		return FormatPNG, nil
+	case "image/webp":
+		return FormatWEBP, nil
+	}
+	return "", fmt.Errorf("imagemagick: invalid mime type: %s", mimeType)
+}
+
+// IsValidExtension checks if an extension is a valid Format.
+func IsValidExtension(ext string) bool {
+	_, err := FormatFromExtension(ext)
+	return err == nil
+}
