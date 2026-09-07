@@ -3,7 +3,6 @@
 package player
 
 import (
-	"log/slog"
 	"sync"
 	"time"
 )
@@ -27,77 +26,22 @@ type Playhead struct {
 	// mu protects all mutable playhead state.
 	mu sync.Mutex
 
-	// stationID identifies the station represented by this playhead.
-	stationID string
+	// config contains the playback settings owned by this playhead.
+	config Config
 	// position is the last committed source position.
 	position time.Duration
-	// totalLength is the known duration of the current song.
-	totalLength time.Duration
+	// hasSong distinguishes initial song creation from later rewinds.
+	hasSong bool
 	// runningAt is when the current running interval began.
 	runningAt time.Time
 	// running distinguishes an active interval from a paused one.
 	running bool
 	// listeners is the number of active consumers of this station.
 	listeners int
-	// pauseAfter is the grace period before the idle pause notification.
-	pauseAfter time.Duration
 	// pauseTimer announces an idle pause after the grace period.
 	pauseTimer *time.Timer
 	// idleToken invalidates timers from previous idle periods.
 	idleToken uint64
-
-	// clock allows production time and deterministic test time to be swapped.
-	clock Clock
-	// logger records the final position when an idle pause occurs.
-	logger *slog.Logger
-	// onPause allows the station manager to react to an idle pause.
-	onPause func(time.Duration)
-}
-
-// AddListener registers one listener. The first listener resumes the
-// playhead and cancels any pending idle pause.
-func (p *Playhead) AddListener() {
-	p.mu.Lock()
-
-	// Stop the idle timer before changing listener state. Stop may race with
-	// its callback, so idleToken also invalidates that callback.
-	if p.pauseTimer != nil {
-		p.pauseTimer.Stop()
-		p.pauseTimer = nil
-	}
-	p.idleToken++
-
-	resumed := false
-	if p.listeners == 0 && !p.running {
-		// Only the first listener starts a new running interval. Additional
-		// listeners must not reset the station's source position.
-		p.runningAt = p.clock.Now()
-		p.running = true
-		resumed = true
-	}
-	p.listeners++
-	listeners := p.listeners
-	position := p.positionLocked()
-	totalLength := p.totalLength
-	remaining := p.remainingLocked(position)
-	p.mu.Unlock()
-
-	// Log after unlocking so logger implementations cannot delay or block
-	// playhead state transitions.
-	p.notifyListenerChange("connected", listeners, position, totalLength, remaining)
-	if resumed {
-		p.notifyResumed(position, totalLength, remaining)
-	}
-}
-
-// ListenerCount returns the number of currently registered listeners.
-func (p *Playhead) ListenerCount() int {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-
-	// The mutex makes the count consistent with AddListener and
-	// RemoveListener when called concurrently.
-	return p.listeners
 }
 
 // NewPlayhead creates a playhead with the supplied initial source position and
@@ -139,16 +83,57 @@ func NewPlayheadWithConfig(config Config) *Playhead {
 	}
 
 	return &Playhead{
-		stationID:   config.StationID,
-		position:    config.InitialPosition,
-		totalLength: config.TotalLength,
-		runningAt:   runningAt,
-		running:     running,
-		pauseAfter:  config.PauseAfter,
-		clock:       config.Clock,
-		logger:      config.Logger,
-		onPause:     config.OnPause,
+		config:    config,
+		position:  config.InitialPosition,
+		runningAt: runningAt,
+		running:   running,
 	}
+}
+
+// AddListener registers one listener. The first listener resumes the
+// playhead and cancels any pending idle pause.
+func (p *Playhead) AddListener() {
+	p.mu.Lock()
+
+	// Stop the idle timer before changing listener state. Stop may race with
+	// its callback, so idleToken also invalidates that callback.
+	if p.pauseTimer != nil {
+		p.pauseTimer.Stop()
+		p.pauseTimer = nil
+	}
+	p.idleToken++
+
+	resumed := false
+	if p.listeners == 0 && !p.running {
+		// Only the first listener starts a new running interval. Additional
+		// listeners must not reset the station's source position.
+		p.runningAt = p.config.Clock.Now()
+		p.running = true
+		resumed = true
+	}
+	p.listeners++
+	listeners := p.listeners
+	position := p.positionLocked()
+	totalLength := p.config.TotalLength
+	remaining := p.remainingLocked(position)
+	p.mu.Unlock()
+
+	// Log after unlocking so logger implementations cannot delay or block
+	// playhead state transitions.
+	p.notifyListenerChange("connected", listeners, position, totalLength, remaining)
+	if resumed {
+		p.notifyResumed(position, totalLength, remaining)
+	}
+}
+
+// ListenerCount returns the number of currently registered listeners.
+func (p *Playhead) ListenerCount() int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+
+	// The mutex makes the count consistent with AddListener and
+	// RemoveListener when called concurrently.
+	return p.listeners
 }
 
 // Pause immediately pauses the playhead, regardless of listener count.
@@ -160,7 +145,7 @@ func (p *Playhead) Pause() {
 	// Save the position while protected, then release the lock before
 	// invoking external logging or callback code.
 	position, paused := p.pauseLocked()
-	totalLength := p.totalLength
+	totalLength := p.config.TotalLength
 	remaining := p.remainingLocked(position)
 	p.mu.Unlock()
 
@@ -197,13 +182,13 @@ func (p *Playhead) Remaining() time.Duration {
 
 	// If the total length is unknown or the position is at or beyond the total length,
 	// there is no remaining duration, so the special value -1 is returned.
-	if p.totalLength == 0 || p.position >= p.totalLength {
+	if p.config.TotalLength == 0 || p.position >= p.config.TotalLength {
 		return NilRemaining
 	}
 
 	// Calculate the remaining duration. The running state determines whether
 	// elapsed time continues from the current position.
-	return p.totalLength - p.positionLocked()
+	return p.config.TotalLength - p.positionLocked()
 }
 
 // RemoveListener unregisters one listener. Extra removals are ignored.
@@ -240,7 +225,7 @@ func (p *Playhead) RemoveListener() {
 	removed = true
 	listeners = p.listeners
 	listenerPosition = p.positionLocked()
-	totalLength = p.totalLength
+	totalLength = p.config.TotalLength
 	remaining = p.remainingLocked(listenerPosition)
 	if p.listeners != 0 {
 		// The station remains active while any listener is still connected.
@@ -249,12 +234,12 @@ func (p *Playhead) RemoveListener() {
 
 	// A negative grace period disables idle pausing. Keep the playhead
 	// advancing so the station continues playing without listeners.
-	if p.pauseAfter < 0 {
+	if p.config.PauseAfter < 0 {
 		return
 	}
 
 	// If the grace period is zero, pause immediately.
-	if p.pauseAfter == 0 {
+	if p.config.PauseAfter == 0 {
 		// A zero grace period means the final listener pauses immediately.
 		pausePosition, paused = p.pauseLocked()
 		listenerPosition = pausePosition
@@ -265,7 +250,7 @@ func (p *Playhead) RemoveListener() {
 	token := p.idleToken
 	// Capture the idle generation so a stale timer cannot pause a later
 	// listener session after a quick reconnect.
-	p.pauseTimer = time.AfterFunc(p.pauseAfter, func() {
+	p.pauseTimer = time.AfterFunc(p.config.PauseAfter, func() {
 		p.pauseIfIdle(token)
 	})
 	// Freeze the logical position immediately. The timer controls when the
@@ -284,14 +269,14 @@ func (p *Playhead) Resume() {
 	if p.listeners > 0 && !p.running {
 		// Resume from the committed position without changing the listener
 		// count or creating a second running interval.
-		p.runningAt = p.clock.Now()
+		p.runningAt = p.config.Clock.Now()
 		p.running = true
 		resumed = true
 	}
 
 	// Calculate the current position and remaining duration.
 	position := p.positionLocked()
-	totalLength := p.totalLength
+	totalLength := p.config.TotalLength
 	remaining := p.remainingLocked(position)
 	p.mu.Unlock()
 
@@ -313,21 +298,27 @@ func (p *Playhead) Rewind(totalLength time.Duration) {
 
 	// Protect the state during the commit.
 	p.mu.Lock()
+	created := !p.hasSong
 
 	// Commit the new position immediately. The running state determines
 	// whether elapsed time continues from the new position.
 	p.position = 0
-	p.totalLength = totalLength
+	p.config.TotalLength = totalLength
+	p.hasSong = true
 	if p.running {
 		// Start measuring the new song from this instant without changing
 		// listener state.
-		p.runningAt = p.clock.Now()
+		p.runningAt = p.config.Clock.Now()
 	}
 	p.mu.Unlock()
 
 	// Log the transition after unlocking so logging cannot block playhead
 	// state changes.
-	p.notifyRewound(totalLength)
+	if created {
+		p.notifyCreated(totalLength)
+	} else {
+		p.notifyRewound(totalLength)
+	}
 }
 
 // Seek changes the logical source position. Seeking while playing preserves
@@ -346,13 +337,13 @@ func (p *Playhead) Seek(position time.Duration) {
 	// Commit the new position immediately. The running state determines
 	// whether elapsed time continues from the new position.
 	p.position = position
-	if p.totalLength > 0 && p.position > p.totalLength {
-		p.position = p.totalLength
+	if p.config.TotalLength > 0 && p.position > p.config.TotalLength {
+		p.position = p.config.TotalLength
 	}
 	if p.running {
 		// Reset the interval origin so elapsed time after the seek is measured
 		// from the new source position.
-		p.runningAt = p.clock.Now()
+		p.runningAt = p.config.Clock.Now()
 	}
 }
 
@@ -361,7 +352,7 @@ func (p *Playhead) Seek(position time.Duration) {
 func (p *Playhead) TotalLength() time.Duration {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return p.totalLength
+	return p.config.TotalLength
 }
 
 // pauseIfIdle announces the current position if the same idle period is
@@ -392,7 +383,7 @@ func (p *Playhead) pauseIfIdle(token uint64) {
 		// The position was frozen when the last listener left. This callback
 		// only announces that the configured grace period has elapsed.
 		position = p.position
-		totalLength = p.totalLength
+		totalLength = p.config.TotalLength
 		remaining = p.remainingLocked(position)
 		notify = true
 	}
@@ -407,12 +398,12 @@ func (p *Playhead) pauseLocked() (time.Duration, bool) {
 	}
 
 	// Commit only the elapsed portion of the currently running interval.
-	now := p.clock.Now()
+	now := p.config.Clock.Now()
 	elapsed := now.Sub(p.runningAt)
 	if elapsed > 0 {
 		p.position += elapsed
-		if p.totalLength > 0 && p.position > p.totalLength {
-			p.position = p.totalLength
+		if p.config.TotalLength > 0 && p.position > p.config.TotalLength {
+			p.position = p.config.TotalLength
 		}
 	}
 	p.runningAt = time.Time{}
@@ -427,21 +418,21 @@ func (p *Playhead) positionLocked() time.Duration {
 	// The running state determines whether elapsed time continues from the
 	// current position.
 	if !p.running {
-		if p.totalLength > 0 && p.position > p.totalLength {
-			return p.totalLength
+		if p.config.TotalLength > 0 && p.position > p.config.TotalLength {
+			return p.config.TotalLength
 		}
 		return p.position
 	}
 
 	// Do not mutate state for a read; calculate the uncommitted running
 	// interval on demand.
-	elapsed := p.clock.Now().Sub(p.runningAt)
+	elapsed := p.config.Clock.Now().Sub(p.runningAt)
 	if elapsed <= 0 {
 		return p.position
 	}
 
-	if p.totalLength > 0 && p.position+elapsed > p.totalLength {
-		return p.totalLength
+	if p.config.TotalLength > 0 && p.position+elapsed > p.config.TotalLength {
+		return p.config.TotalLength
 	}
 	return p.position + elapsed
 }
@@ -449,8 +440,8 @@ func (p *Playhead) positionLocked() time.Duration {
 // remainingLocked calculates the duration left in the current song. A zero
 // result indicates that the song length is unknown or has been reached.
 func (p *Playhead) remainingLocked(position time.Duration) time.Duration {
-	if p.totalLength == 0 || position >= p.totalLength {
+	if p.config.TotalLength == 0 || position >= p.config.TotalLength {
 		return 0
 	}
-	return p.totalLength - position
+	return p.config.TotalLength - position
 }

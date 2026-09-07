@@ -236,20 +236,3 @@ func TestPlayheadSeek(t *testing.T) {
 		t.Fatalf("position after seek = %s, want 10.5s", got)
 	}
 }
-
-// TestStoreReusesStationPlayheads verifies station IDs map to stable,
-// independent playhead instances.
-func TestStoreReusesStationPlayheads(t *testing.T) {
-	s := NewStore(Config{PauseAfter: time.Minute})
-
-	first := s.Get("main")
-	if got := s.Get("main"); got != first {
-		t.Fatal("store returned different playhead for the same station")
-	}
-	if got := s.Len(); got != 1 {
-		t.Fatalf("store length = %d, want 1", got)
-	}
-	if got := s.Get("secondary"); got == first {
-		t.Fatal("store reused playhead across stations")
-	}
-}

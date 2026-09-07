@@ -15,6 +15,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/cors"
 	"github.com/jgilman1337/goradio/pkg/player"
+	"github.com/jgilman1337/goradio/pkg/station"
 )
 
 const (
@@ -71,11 +72,14 @@ func main() {
 	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{
 		Level: slog.LevelDebug,
 	}))
-	playhead := player.NewPlayheadWithConfig(player.Config{
-		StationID:  "demo",
-		PauseAfter: 5 * time.Second,
-		Logger:     logger,
-	})
+	config := player.DefaultConfig()
+	config.Logger = logger
+	stations := station.NewStore()
+	demoStation := station.NewStationBuilderWithID("demo").
+		WithPlayheadConfig(config).
+		Build()
+	stations.Add(demoStation)
+	playhead := demoStation.Playhead
 
 	cwd, _ := os.Getwd()
 	fmt.Printf("working directory: %s\n", cwd)
