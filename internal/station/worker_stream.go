@@ -23,6 +23,7 @@ func (s *Station) runStreamWorker() {
 
 	var source io.ReadCloser
 	var currentPath string
+	var published bool
 	var opusHeaders *stream.OpusPreamble
 
 	defer func() {
@@ -53,7 +54,10 @@ func (s *Station) runStreamWorker() {
 			path = song.Filename
 		}
 		if path == "" {
-			time.Sleep(streamPollInterval)
+			s.skipUnplayable(nil, opusHeaders, false, errors.New("empty audio path"))
+			source = nil
+			currentPath = ""
+			published = false
 			continue
 		}
 
@@ -75,8 +79,9 @@ func (s *Station) runStreamWorker() {
 				SampleRate: s.Manifest.AudioStream.SampleRate,
 			})
 			if err != nil {
-				s.Logger.Error("failed to open song", "path", path, "error", err)
-				time.Sleep(time.Second)
+				s.skipUnplayable(nil, opusHeaders, false, err)
+				currentPath = ""
+				published = false
 				continue
 			}
 
@@ -94,21 +99,31 @@ func (s *Station) runStreamWorker() {
 
 			source = audio
 			currentPath = path
+			published = false
+			s.Stream.SetICY(stream.FormatICYStreamTitle(song.Artist, song.Title))
 		}
 
 		n, err := source.Read(buffer)
 		if n > 0 && s.publishEncoded(buffer[:n], opusHeaders) {
+			published = true
 			time.Sleep(chunkDuration)
 		}
 		if err == io.EOF {
-			s.finishCurrentSong(source, opusHeaders)
+			if !published {
+				s.skipUnplayable(source, opusHeaders, false, errors.New("ffmpeg produced no audio"))
+			} else {
+				s.finishCurrentSong(source, opusHeaders)
+			}
 			source = nil
 			currentPath = ""
+			published = false
 			continue
 		}
 		if err != nil {
-			s.Logger.Error("failed to read song", "path", currentPath, "error", err)
-			time.Sleep(time.Second)
+			s.skipUnplayable(source, opusHeaders, published, err)
+			source = nil
+			currentPath = ""
+			published = false
 			continue
 		}
 	}
@@ -140,22 +155,66 @@ func (s *Station) finishCurrentSong(source io.Closer, opusHeaders *stream.OpusPr
 	if source != nil {
 		source.Close()
 	}
-	if s.Stream != nil && opusHeaders != nil {
-		if eos := opusHeaders.EndOfStream(); len(eos) > 0 {
-			// Ogg EOS is the song-boundary pulse for Opus listeners.
-			s.Stream.Publish(eos)
-		}
-	}
+	s.publishOpusEOS(opusHeaders)
+	s.advanceAfterSong()
+}
 
+func (s *Station) skipUnplayable(source io.Closer, opusHeaders *stream.OpusPreamble, published bool, reason error) {
+	if source != nil {
+		source.Close()
+	}
+	song := s.Queue.MarkCurrentFailed()
+	logger := s.Logger.With("worker", "stream")
+	if song != nil {
+		logger.Warn("song failed to play", "path", songPath(song), "title", song.Title, "error", reason)
+	} else {
+		logger.Warn("song failed to play", "error", reason)
+	}
+	if published {
+		s.publishOpusEOS(opusHeaders)
+	}
+	if !s.advanceAfterSong() {
+		time.Sleep(streamPollInterval)
+	}
+}
+
+func (s *Station) publishOpusEOS(opusHeaders *stream.OpusPreamble) {
+	if s.Stream == nil || opusHeaders == nil {
+		return
+	}
+	if eos := opusHeaders.EndOfStream(); len(eos) > 0 {
+		s.Stream.Publish(eos)
+	}
+}
+
+func (s *Station) advanceAfterSong() bool {
 	logger := s.Logger.With("worker", "stream")
 	advanced, err := s.Queue.AdvanceAtSongEnd(s.Playhead)
-	if err != nil && !errors.Is(err, queue.ErrNoSongs) && !errors.Is(err, queue.ErrNoNextSong) {
+	if errors.Is(err, queue.ErrNoNextSong) {
+		if retireErr := s.Queue.RetireCurrentToPrev(); retireErr != nil {
+			logger.Error("failed to move song to previous queue", "error", retireErr)
+		}
+		s.NotifyPlaying()
+		return false
+	}
+	if err != nil && !errors.Is(err, queue.ErrNoSongs) {
 		logger.Error("failed to advance queue", "error", err)
-		return
+		return false
 	}
 	if advanced {
 		logger.Info("now playing", "song", s.Queue.CurrentSongPath())
 	}
+	return advanced
+}
+
+func songPath(song *ffmpeg.Metadata) string {
+	if song == nil {
+		return ""
+	}
+	if song.Path != "" {
+		return song.Path
+	}
+	return song.Filename
 }
 
 func encodeSongID3(song *ffmpeg.Metadata) []byte {

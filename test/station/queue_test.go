@@ -125,6 +125,58 @@ func TestPlayRotatesSongs(t *testing.T) {
 	}
 }
 
+func TestSkipFailedSongGoesToPrev(t *testing.T) {
+	q := queue.New(queue.Config{
+		SongDir:       t.TempDir(),
+		PrevQueueSize: 2,
+		NextQueueSize: 2,
+	})
+	broken := &queue.Song{Path: "missing.mp3", Title: "Broken", Duration: time.Minute}
+	next := &queue.Song{Path: "ok.mp3", Title: "OK", Duration: time.Minute}
+	q.SetCurrent(broken)
+	if err := q.EnqueueNext(next); err != nil {
+		t.Fatalf("enqueue next: %v", err)
+	}
+
+	playhead := player.NewPlayheadWithConfig(player.Config{PauseAfter: -1})
+	marked := q.MarkCurrentFailed()
+	if marked == nil || !marked.PlaybackFailed {
+		t.Fatal("current song should be marked failed")
+	}
+	if advanced, err := q.AdvanceAtSongEnd(playhead); !errors.Is(err, queue.ErrNoSongs) || !advanced {
+		t.Fatalf("AdvanceAtSongEnd() = (%t, %v), want (true, ErrNoSongs)", advanced, err)
+	}
+	if q.CurrentSong != next {
+		t.Fatalf("current song = %+v, want next", q.CurrentSong)
+	}
+	if q.PrevSongs.Length() != 1 {
+		t.Fatalf("previous queue length = %d, want 1", q.PrevSongs.Length())
+	}
+	prev := q.Snapshot().Previous[0]
+	if prev.Title != "Broken" || !prev.PlaybackFailed {
+		t.Fatalf("previous = %+v, want failed Broken", prev)
+	}
+}
+
+func TestRetireCurrentToPrevWhenNoNext(t *testing.T) {
+	q := queue.New(queue.Config{PrevQueueSize: 2, NextQueueSize: 1})
+	q.SetCurrent(&queue.Song{Path: "gone.flac", Title: "Gone"})
+	q.MarkCurrentFailed()
+	if _, err := q.AdvanceAtSongEnd(nil); !errors.Is(err, queue.ErrNoNextSong) {
+		t.Fatalf("AdvanceAtSongEnd() = %v, want ErrNoNextSong", err)
+	}
+	if err := q.RetireCurrentToPrev(); err != nil {
+		t.Fatalf("RetireCurrentToPrev: %v", err)
+	}
+	if q.HasCurrentSong() {
+		t.Fatal("current should be empty after retire")
+	}
+	prev := q.Snapshot().Previous[0]
+	if prev.Title != "Gone" || !prev.PlaybackFailed {
+		t.Fatalf("previous = %+v, want failed Gone", prev)
+	}
+}
+
 func TestPlayRewindsToPlayableDuration(t *testing.T) {
 	q := queue.New(queue.Config{
 		SongDir:       t.TempDir(),

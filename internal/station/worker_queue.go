@@ -2,7 +2,9 @@ package station
 
 import (
 	"errors"
+	"fmt"
 	"log/slog"
+	"strconv"
 	"time"
 
 	"github.com/jgilman1337/goradio/internal/queue"
@@ -46,17 +48,28 @@ func (s *Station) Stop() {
 }
 
 func newHTTPStream(manifest *Manifest) *stream.HTTPStream {
+	bitrate := manifest.AudioStream.Bitrate.Bitrate2Int()
+	sampleRate := manifest.AudioStream.SampleRate.SampleRate2Int()
+	headers := map[string]string{
+		"Content-Type":   manifest.AudioStream.Format.MimeType(),
+		"Connection":     "Close",
+		"Cache-Control":  "no-cache, no-store",
+		"Expires":        "0",
+		"Pragma":         "no-cache",
+		"Server":         "goradio 1.0.0-indev",
+		"icy-name":       manifest.DisplayName,
+		"icy-genre":      manifest.Genre,
+		"icy-br":         strconv.Itoa(bitrate),
+		"icy-pub":        "0",
+		"ice-audio-info": fmt.Sprintf("bitrate=%d;channels=2;samplerate=%d", bitrate, sampleRate),
+	}
+	if manifest.Description != "" {
+		headers["icy-description"] = manifest.Description
+	}
 	return stream.NewHTTPStream(stream.HTTPConfig{
-		BitrateKbps: manifest.AudioStream.Bitrate.Bitrate2Int(),
+		BitrateKbps: bitrate,
 		Format:      manifest.AudioStream.Format,
-		Headers: map[string]string{
-			"Content-Type":  manifest.AudioStream.Format.MimeType(),
-			"Connection":    "Close",
-			"Cache-Control": "no-cache, no-store",
-			"Expires":       "0",
-			"Pragma":        "no-cache",
-			"Server":        "goradio 1.0.0-indev",
-		},
+		Headers:     headers,
 	})
 }
 

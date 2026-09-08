@@ -78,3 +78,34 @@ func (q *Queue) AdvanceAtSongEnd(playhead *player.Playhead) (bool, error) {
 	}
 	return true, nil
 }
+
+// MarkCurrentFailed records that the current song could not be encoded.
+func (q *Queue) MarkCurrentFailed() *Song {
+	if q == nil {
+		return nil
+	}
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if q.CurrentSong != nil {
+		q.CurrentSong.PlaybackFailed = true
+	}
+	return q.CurrentSong
+}
+
+// RetireCurrentToPrev moves the current song into previous history without
+// starting a replacement. Used when the next queue is empty after a skip.
+func (q *Queue) RetireCurrentToPrev() error {
+	if q == nil {
+		return nil
+	}
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if q.CurrentSong == nil {
+		return nil
+	}
+	if err := q.EnqueuePrev(q.CurrentSong); err != nil {
+		return err
+	}
+	q.CurrentSong = nil
+	return nil
+}

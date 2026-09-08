@@ -52,6 +52,9 @@ func TestServePlayingUsesTrimmedDurationAndQueues(t *testing.T) {
 	if err := current.Queue.EnqueuePrev(&queue.Song{Title: "Earlier", Filename: "earlier.mp3", Duration: time.Minute}); err != nil {
 		t.Fatalf("enqueue prev: %v", err)
 	}
+	if err := current.Queue.EnqueuePrev(&queue.Song{Title: "Broken", Filename: "broken.mp3", Duration: time.Minute, PlaybackFailed: true}); err != nil {
+		t.Fatalf("enqueue failed prev: %v", err)
+	}
 	current.Playhead.Rewind(current.Queue.CurrentSong.PlayableDuration())
 	current.Playhead.Seek(10 * time.Second)
 
@@ -120,8 +123,11 @@ func TestServePlayingUsesTrimmedDurationAndQueues(t *testing.T) {
 	if string(got.Queue.Next[0].Artwork.Data) != "cover" {
 		t.Fatalf("next artwork.data = %q, want cover bytes", got.Queue.Next[0].Artwork.Data)
 	}
-	if len(got.Queue.Previous) != 1 || got.Queue.Previous[0].Title != "Earlier" {
-		t.Fatalf("previous = %+v", got.Queue.Previous)
+	if len(got.Queue.Previous) != 2 || got.Queue.Previous[0].Title != "Broken" || !got.Queue.Previous[0].Failed {
+		t.Fatalf("previous[0] = %+v, want failed Broken", got.Queue.Previous)
+	}
+	if got.Queue.Previous[1].Title != "Earlier" || got.Queue.Previous[1].Failed {
+		t.Fatalf("previous[1] = %+v, want Earlier", got.Queue.Previous[1])
 	}
 }
 

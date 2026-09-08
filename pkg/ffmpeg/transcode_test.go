@@ -60,6 +60,12 @@ func TestTranscodeKwArgsUsesSSAndTo(t *testing.T) {
 	if kwargs["map_chapters"] != -1 {
 		t.Fatalf("map_chapters = %v, want -1", kwargs["map_chapters"])
 	}
+	if kwargs["flags"] != "+bitexact" {
+		t.Fatalf("flags = %v, want +bitexact", kwargs["flags"])
+	}
+	if kwargs["fflags"] != "+bitexact" {
+		t.Fatalf("fflags = %v, want +bitexact", kwargs["fflags"])
+	}
 }
 
 func TestTranscodeKwArgsWritesSongTags(t *testing.T) {
@@ -102,6 +108,7 @@ func TestTranscodeKwArgsWritesSongTags(t *testing.T) {
 		"disc=1/1",
 		"duration=60.000000",
 		"duration_ms=60000",
+		"encoder=",
 	}
 	if len(meta) != len(want) {
 		t.Fatalf("metadata = %v, want %v", meta, want)

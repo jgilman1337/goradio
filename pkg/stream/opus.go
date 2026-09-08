@@ -111,6 +111,7 @@ func (p *OpusPreamble) Feed(b []byte) (headers, body []byte) {
 				continue
 			}
 			p.headerDone = true
+			p.headers = stripOpusEncoderTags(p.headers)
 			headers = append([]byte(nil), p.headers...)
 		}
 

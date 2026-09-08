@@ -36,7 +36,9 @@ package stream
 import (
 	"crypto/rand"
 	"encoding/binary"
+	"io"
 	"net/http"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -86,6 +88,10 @@ type HTTPConfig struct {
 	// Opus prepends Ogg codec headers, while MP3 and AAC burst the latest
 	// encoded chunk. FFmpeg already frames those bitstreams.
 	Format atypes.Format
+	// IcyMetaInt is the ICY metadata interval in audio bytes. Clients that
+	// send Icy-MetaData: 1 receive Icy-Metaint and in-band StreamTitle
+	// blocks. A non-positive value uses DefaultIcyMetaInt (16000).
+	IcyMetaInt int
 }
 
 // HTTPStream publishes audio to connected HTTP clients.
@@ -120,6 +126,12 @@ type HTTPStream struct {
 	chunkSize int
 	// queueSize is the maximum number of chunks retained by each client.
 	queueSize int
+	// icyMetaInt is the ICY metadata interval for clients that request it.
+	icyMetaInt int
+	// icyPayload is the current Icecast StreamTitle='...'; string.
+	icyPayload string
+	// peakClients is the high-water mark of simultaneous /listen bodies.
+	peakClients atomic.Int64
 	// nextID is only a fallback if secure client ID generation fails.
 	nextID atomic.Uint64
 }
@@ -131,6 +143,27 @@ func (s *HTTPStream) ClientCount() int {
 		return 0
 	}
 	return s.clients.Count()
+}
+
+// PeakClientCount is the highest simultaneous /listen count since the
+// stream started.
+func (s *HTTPStream) PeakClientCount() int {
+	if s == nil {
+		return 0
+	}
+	return int(s.peakClients.Load())
+}
+
+func (s *HTTPStream) noteClientPeak(n int) {
+	for {
+		old := s.peakClients.Load()
+		if int64(n) <= old {
+			return
+		}
+		if s.peakClients.CompareAndSwap(old, int64(n)) {
+			return
+		}
+	}
 }
 
 // NewHTTPStream creates an HTTP audio stream with bounded client queues.
@@ -177,6 +210,10 @@ func NewHTTPStream(config HTTPConfig) *HTTPStream {
 	if queueSize < 1 {
 		queueSize = 1
 	}
+	icyMetaInt := config.IcyMetaInt
+	if icyMetaInt <= 0 {
+		icyMetaInt = DefaultIcyMetaInt
+	}
 
 	// Copy headers so callers can safely reuse or modify their configuration
 	// map after this constructor returns.
@@ -188,11 +225,12 @@ func NewHTTPStream(config HTTPConfig) *HTTPStream {
 	// The stream is now fully configured: clients will be added by ServeHTTP,
 	// and published audio will be copied into each client's bounded queue.
 	return &HTTPStream{
-		clients:   cmap.NewWithCustomShardingFunction[uint64, *Queue[[]byte]](shardID),
-		headers:   headers,
-		format:    config.Format,
-		chunkSize: chunkSize,
-		queueSize: queueSize,
+		clients:    cmap.NewWithCustomShardingFunction[uint64, *Queue[[]byte]](shardID),
+		headers:    headers,
+		format:     config.Format,
+		chunkSize:  chunkSize,
+		queueSize:  queueSize,
+		icyMetaInt: icyMetaInt,
 	}
 }
 
@@ -203,6 +241,17 @@ func NewHTTPStream(config HTTPConfig) *HTTPStream {
 // decimal kilobits (1 kbps = 1,000 bits per second).
 func (s *HTTPStream) ChunkSize() int {
 	return s.chunkSize
+}
+
+// SetICY stores the Icecast in-band metadata payload inserted for clients
+// that requested Icy-MetaData. Pass FormatICYStreamTitle output.
+func (s *HTTPStream) SetICY(payload string) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	s.icyPayload = payload
+	s.mu.Unlock()
 }
 
 // Publish adds one encoded audio chunk to every connected client. The audio
@@ -357,6 +406,16 @@ func (s *HTTPStream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set(key, value)
 	}
 
+	var out io.Writer = w
+	if wantsICY(r) {
+		w.Header().Set("Icy-Metaint", strconv.Itoa(s.icyMetaInt))
+		out = newICYWriter(w, s.icyMetaInt, func() string {
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			return s.icyPayload
+		})
+	}
+
 	// Flush is required for a live stream. Without it, net/http could wait
 	// and combine multiple chunks before sending them to the browser.
 	flusher, ok := w.(http.Flusher)
@@ -368,10 +427,12 @@ func (s *HTTPStream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	intro, pending, alignOgg := s.snapshotIntroLocked()
 	s.clients.Set(clientID, client)
+	s.noteClientPeak(s.clients.Count())
 	s.mu.Unlock()
+	flusher.Flush()
 
 	if len(intro) > 0 {
-		if _, err := w.Write(intro); err != nil {
+		if _, err := out.Write(intro); err != nil {
 			return
 		}
 		flusher.Flush()
@@ -402,7 +463,7 @@ func (s *HTTPStream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 		// Write hands the encoded bytes to net/http, which sends them over
 		// the response's underlying TCP connection.
-		if _, err := w.Write(audio); err != nil {
+		if _, err := out.Write(audio); err != nil {
 			return
 		}
 
@@ -421,6 +482,17 @@ func (s *HTTPStream) newClientID() uint64 {
 		return id
 	}
 	return s.nextID.Add(1)
+}
+
+func wantsICY(r *http.Request) bool {
+	if r == nil {
+		return false
+	}
+	v := r.Header.Get("Icy-MetaData")
+	if v == "" {
+		v = r.Header.Get("Icy-Metadata")
+	}
+	return v == "1"
 }
 
 // shardID is a simple hash function that distributes keys evenly across

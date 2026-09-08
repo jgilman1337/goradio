@@ -678,10 +678,23 @@
 						cover = null;
 					}
 				}
+				let title = meta.TITLE || meta.title || "";
+				let artist = meta.ARTIST || meta.artist || "";
+				const album = meta.ALBUM || meta.album || "";
+				const streamTitle = meta.StreamTitle || "";
+				if (!title && streamTitle) {
+					const parts = String(streamTitle).split(" - ");
+					if (parts.length >= 2) {
+						artist = artist || parts.shift();
+						title = parts.join(" - ");
+					} else {
+						title = streamTitle;
+					}
+				}
 				applyIdentity({
-					title: meta.TITLE || meta.title || meta.StreamTitle || "",
-					artist: meta.ARTIST || meta.artist || "",
-					album: meta.ALBUM || meta.album || "",
+					title,
+					artist,
+					album,
 					cover,
 					durationMS: durationMSFromMeta(meta),
 				});
@@ -741,8 +754,7 @@
 				}
 				ice = new IcecastMetadataPlayer(listenURL, {
 					audioElement: player,
-					metadataTypes: isOpus ? ["ogg"] : [],
-					icyDetectionTimeout: 0,
+					metadataTypes: isOpus ? ["icy", "ogg"] : ["icy"],
 					playbackMethod: "mediasource",
 					enableCodecUpdate: true,
 					onMetadata: applyIcecastMetadata,

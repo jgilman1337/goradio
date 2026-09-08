@@ -12,6 +12,7 @@ func CORS(next stdhttp.Handler) stdhttp.Handler {
 		AllowedOrigins:   []string{"https://*", "http://*", "null"},
 		AllowedMethods:   []string{"GET", "HEAD", "OPTIONS"},
 		AllowedHeaders:   []string{"Accept", "Content-Type", "Icy-MetaData", "Origin", "Range", "X-Requested-With"},
+		ExposedHeaders:   []string{"Icy-MetaInt", "Icy-Metaint", "icy-name", "icy-genre", "icy-br", "icy-description", "icy-url", "icy-pub", "ice-audio-info"},
 		AllowCredentials: false,
 		MaxAge:           300,
 	})(next)

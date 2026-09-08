@@ -41,7 +41,7 @@ func OpenAudio(source *Metadata, opts TranscodeOptions) (io.ReadCloser, error) {
 
 	stream := ffmpeggo.Input(path).
 		Output("-", kwargs).
-		GlobalArgs("-hide_banner", "-nostdin")
+		GlobalArgs("-hide_banner", "-nostdin", "-bitexact")
 	cmd := stream.Compile()
 	logCompiledStream(cmd.Path, stream.GetArgs())
 
@@ -85,6 +85,8 @@ func transcodeKwArgs(source *Metadata, opts TranscodeOptions) (ffmpeggo.KwArgs, 
 		"map_metadata":     -1,
 		"map_metadata:s:a": -1,
 		"map_chapters":     -1,
+		"flags":            "+bitexact",
+		"fflags":           "+bitexact",
 		"c:a":              codec,
 		"b:a":              fmt.Sprintf("%dk", bitrate),
 		"ar":               sampleRate,
@@ -142,6 +144,9 @@ func songMetadataArgs(source *Metadata, format atypes.Format) []string {
 			meta = append(meta, "METADATA_BLOCK_PICTURE="+pic)
 		}
 	}
+	// FFmpeg still writes ENCODER / a libavformat vendor unless we
+	// overwrite encoder and rewrite OpusTags in pkg/stream.
+	meta = append(meta, "encoder=")
 	return meta
 }
 

@@ -71,6 +71,8 @@ type PlayingTrack struct {
 	TrackNumber int    `json:"track_number,omitempty"`
 	Disc        string `json:"disc,omitempty"`
 	DiscNumber  int    `json:"disc_number,omitempty"`
+	// Failed is true when this track was skipped because it could not be encoded.
+	Failed bool `json:"failed,omitempty"`
 	// Path is the station-relative or filesystem path of the audio file.
 	Path     string          `json:"path,omitempty"`
 	MimeType string          `json:"mime_type,omitempty"`
@@ -219,6 +221,7 @@ func playingTrack(song *queue.Song, playhead *player.Snapshot) *PlayingTrack {
 		TrackNumber: song.TrackNumber,
 		Disc:        song.Disc,
 		DiscNumber:  song.DiscNumber,
+		Failed:      song.PlaybackFailed,
 		Path:        song.Path,
 		MimeType:    song.MimeType,
 		Artwork:     playingArtwork(song.Artwork),

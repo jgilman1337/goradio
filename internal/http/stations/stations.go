@@ -14,11 +14,15 @@ const (
 	// Prefix is the common path prefix for station routes.
 	Prefix = "/stations"
 
-	listPattern    = "/"
-	infoPattern    = "/{id}/info"
-	listenPattern  = "/{id}/listen"
-	playingPattern = "/{id}/playing"
-	wsPattern      = "/{id}/ws"
+	listPattern       = "/"
+	infoPattern       = "/{id}/info"
+	listenPattern     = "/{id}/listen"
+	playingPattern    = "/{id}/playing"
+	wsPattern         = "/{id}/ws"
+	sevenHTMLPattern  = "/{id}/7.html"
+	statusJSONPattern = "/{id}/status-json.xsl"
+	statsPattern      = "/{id}/stats"
+	nextSongsPattern  = "/{id}/nextsongs"
 
 	// ListPath is the path for the station list handler.
 	ListPath = Prefix
@@ -73,6 +77,10 @@ func (h *Handler) RegisterRoutes(router chi.Router) {
 		// Websocket metadata uses GET + Upgrade, same path shape as playing.
 		r.Get(wsPattern, h.ServePlayingWS)
 		r.Get(listenPattern, h.ServeListen)
+		r.Get(sevenHTMLPattern, h.ServeSevenHTML)
+		r.Get(statusJSONPattern, h.ServeStatusJSON)
+		r.Get(statsPattern, h.ServeSHOUTcastStats)
+		r.Get(nextSongsPattern, h.ServeNextSongs)
 	})
 }
 

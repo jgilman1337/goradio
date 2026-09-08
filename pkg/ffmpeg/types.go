@@ -46,6 +46,9 @@ type Metadata struct {
 	Filename string `json:"filename" yaml:"filename" mapstructure:"filename"`
 	// MimeType is the MIME type of the media file.
 	MimeType string `json:"mime_type" yaml:"mime_type" mapstructure:"mime_type"`
+	// PlaybackFailed is true when the encoder could not play this file.
+	// Previous-queue entries use it so clients can show that the track did not air.
+	PlaybackFailed bool `json:"failed,omitempty" yaml:"-" mapstructure:"-"`
 }
 
 // Artwork represents the artwork for a media file.

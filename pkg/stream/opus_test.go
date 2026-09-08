@@ -2,7 +2,6 @@ package stream
 
 import (
 	"bytes"
-	"encoding/binary"
 	"os/exec"
 	"testing"
 
@@ -92,6 +91,57 @@ func TestOpusPreambleFromFFmpeg(t *testing.T) {
 	if bytes.Contains(body, []byte("OpusHead")) {
 		t.Fatal("audio body should not include identification header")
 	}
+	if bytes.Contains(headers, []byte("ENCODER=")) || bytes.Contains(headers, []byte("Lavc")) || bytes.Contains(headers, []byte("Lavf")) {
+		t.Fatal("encoder identity must be stripped from OpusTags")
+	}
+}
+
+func TestStripOpusEncoderTagsKeepsListenerFields(t *testing.T) {
+	packet := buildOpusTags("Lavf62.3.100", []string{
+		"ENCODER=Lavc62.11.100 libopus",
+		"TITLE=Afrikoj",
+		"ARTIST=Linksmučiai",
+		"METADATA_BLOCK_PICTURE=AAAA",
+		"LANGUAGE=und",
+	})
+	headers := concat(
+		makeOggPage(ogg.BOS, 0, 9, 0, []byte("OpusHead............")),
+		makeOggPage(0, 0, 9, 1, packet),
+	)
+	got := stripOpusEncoderTags(headers)
+	pages, ok := decodeOggPages(got)
+	if !ok || len(pages) < 2 {
+		t.Fatalf("rewritten headers: pages=%d ok=%v", len(pages), ok)
+	}
+	cleaned := pages[1].packet
+	if !bytes.HasPrefix(cleaned, []byte("OpusTags")) {
+		t.Fatal("missing OpusTags")
+	}
+	if bytes.Contains(cleaned, []byte("ENCODER")) || bytes.Contains(cleaned, []byte("Lavf")) || bytes.Contains(cleaned, []byte("LANGUAGE")) {
+		t.Fatalf("encoder junk still present: %q", cleaned)
+	}
+	if !bytes.Contains(cleaned, []byte("TITLE=Afrikoj")) || !bytes.Contains(cleaned, []byte("ARTIST=Linksmučiai")) {
+		t.Fatal("listener tags were dropped")
+	}
+	if !bytes.Contains(cleaned, []byte("METADATA_BLOCK_PICTURE=AAAA")) {
+		t.Fatal("cover comment was dropped")
+	}
+}
+
+func buildOpusTags(vendor string, comments []string) []byte {
+	out := []byte("OpusTags")
+	out = appendU32(out, uint32(len(vendor)))
+	out = append(out, vendor...)
+	out = appendU32(out, uint32(len(comments)))
+	for _, c := range comments {
+		out = appendU32(out, uint32(len(c)))
+		out = append(out, c...)
+	}
+	return out
+}
+
+func appendU32(b []byte, v uint32) []byte {
+	return append(b, byte(v), byte(v>>8), byte(v>>16), byte(v>>24))
 }
 
 func ffmpegOpus(t *testing.T) []byte {
@@ -113,64 +163,7 @@ func ffmpegOpus(t *testing.T) []byte {
 }
 
 func makeOggPage(headerType byte, granule uint64, serial, seq uint32, packet []byte) []byte {
-	var segs []byte
-	remaining := packet
-	for {
-		if len(remaining) >= 255 {
-			segs = append(segs, 255)
-			remaining = remaining[255:]
-			if len(remaining) == 0 {
-				segs = append(segs, 0)
-				break
-			}
-			continue
-		}
-		segs = append(segs, byte(len(remaining)))
-		break
-	}
-
-	buf := make([]byte, 0, 27+len(segs)+len(packet))
-	buf = append(buf, "OggS"...)
-	buf = append(buf, 0, headerType)
-	var tmp [8]byte
-	binary.LittleEndian.PutUint64(tmp[:], granule)
-	buf = append(buf, tmp[:]...)
-	binary.LittleEndian.PutUint32(tmp[:4], serial)
-	buf = append(buf, tmp[:4]...)
-	binary.LittleEndian.PutUint32(tmp[:4], seq)
-	buf = append(buf, tmp[:4]...)
-	buf = append(buf, 0, 0, 0, 0)
-	buf = append(buf, byte(len(segs)))
-	buf = append(buf, segs...)
-	buf = append(buf, packet...)
-
-	crc := oggCRC(buf)
-	binary.LittleEndian.PutUint32(buf[22:26], crc)
-	return buf
-}
-
-func oggCRC(page []byte) uint32 {
-	var table [256]uint32
-	const poly = 0x04c11db7
-	for i := range table {
-		r := uint32(i) << 24
-		for range 8 {
-			if r&0x80000000 != 0 {
-				r = (r << 1) ^ poly
-			} else {
-				r <<= 1
-			}
-		}
-		table[i] = r
-	}
-
-	zeroed := append([]byte(nil), page...)
-	zeroed[22], zeroed[23], zeroed[24], zeroed[25] = 0, 0, 0, 0
-	var crc uint32
-	for _, v := range zeroed {
-		crc = (crc << 8) ^ table[byte(crc>>24)^v]
-	}
-	return crc
+	return encodeOggPacket(headerType, granule, serial, seq, packet)
 }
 
 func concat(parts ...[]byte) []byte {

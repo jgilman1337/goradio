@@ -1,6 +1,7 @@
 package stream
 
 import (
+	"bytes"
 	"context"
 	"io"
 	"net/http"
@@ -147,7 +148,7 @@ func TestHTTPStreamInjectsPreambleIntoExistingClients(t *testing.T) {
 		got <- append([]byte(nil), buf[:n]...)
 	}()
 
-		time.Sleep(50 * time.Millisecond)
+	time.Sleep(50 * time.Millisecond)
 	s.Publish([]byte("LIVE"))
 	s.SetPreamble([]byte("HEADERS!"))
 
@@ -248,6 +249,78 @@ func TestHTTPStreamDisconnectListenersEndsBody(t *testing.T) {
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("listen body did not end after DisconnectListeners")
+	}
+}
+
+func TestHTTPStreamInsertsICYWhenRequested(t *testing.T) {
+	s := NewHTTPStream(HTTPConfig{BitrateKbps: 128, IcyMetaInt: 8})
+	defer s.Close()
+	s.SetICY(FormatICYStreamTitle("", "O, Meile"))
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	srv := httptest.NewServer(s)
+	defer srv.Close()
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, srv.URL, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Icy-MetaData", "1")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.Header.Get("Icy-Metaint") != "8" {
+		t.Fatalf("Icy-Metaint = %q, want 8", resp.Header.Get("Icy-Metaint"))
+	}
+
+	s.Publish([]byte("12345678ABCD"))
+	block := encodeICYBlock(FormatICYStreamTitle("", "O, Meile"))
+	need := 8 + len(block) + 4
+	buf := make([]byte, need)
+	if _, err := io.ReadAtLeast(resp.Body, buf, need); err != nil {
+		t.Fatal(err)
+	}
+	if string(buf[:8]) != "12345678" {
+		t.Fatalf("audio prefix = %q", buf[:8])
+	}
+	if !bytes.Equal(buf[8:8+len(block)], block) {
+		t.Fatalf("icy block = %q, want %q", buf[8:8+len(block)], block)
+	}
+}
+
+func TestHTTPStreamSkipsICYWithoutRequest(t *testing.T) {
+	s := NewHTTPStream(HTTPConfig{BitrateKbps: 128, IcyMetaInt: 8})
+	defer s.Close()
+	s.SetICY(FormatICYStreamTitle("", "O, Meile"))
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	srv := httptest.NewServer(s)
+	defer srv.Close()
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, srv.URL, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.Header.Get("Icy-Metaint") != "" {
+		t.Fatal("Icy-Metaint should be omitted when Icy-MetaData is not requested")
+	}
+
+	s.Publish([]byte("12345678"))
+	buf := make([]byte, 8)
+	if _, err := io.ReadAtLeast(resp.Body, buf, 8); err != nil {
+		t.Fatal(err)
+	}
+	if string(buf) != "12345678" {
+		t.Fatalf("body = %q, want raw audio", buf)
 	}
 }
 
