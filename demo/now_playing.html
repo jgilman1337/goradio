@@ -237,6 +237,7 @@
 			let streamMime = "audio/ogg";
 			let isOpus = true;
 			let hasStreamTags = false;
+			let streamClockSynced = false;
 			let streamTags = { title: "", artist: "", album: "" };
 			let tagBytes = new Uint8Array(0);
 			let parseQueued = false;
@@ -623,6 +624,18 @@
 				return 0;
 			}
 
+			function positionMSFromMeta(meta) {
+				if (!meta) {
+					return null;
+				}
+				const firstVal = (value) => Array.isArray(value) ? value[0] : value;
+				const ms = Number(firstVal(meta.POSITION_MS || meta.position_ms));
+				if (Number.isFinite(ms) && ms >= 0) {
+					return Math.round(ms);
+				}
+				return null;
+			}
+
 			function durationMSFromParsed(parsed) {
 				if (!parsed) {
 					return 0;
@@ -649,6 +662,54 @@
 				return 0;
 			}
 
+			function numberMS(value) {
+				if (value == null) {
+					return null;
+				}
+				if (Array.isArray(value)) {
+					return numberMS(value[0]);
+				}
+				if (typeof value === "object") {
+					const nested = value.text != null ? value.text : value.value;
+					if (nested != null && nested !== value) {
+						return numberMS(nested);
+					}
+					return null;
+				}
+				const ms = Number(String(value).split("/")[0]);
+				if (Number.isFinite(ms) && ms >= 0) {
+					return Math.round(ms);
+				}
+				return null;
+			}
+
+			function positionMSFromParsed(parsed) {
+				if (!parsed) {
+					return null;
+				}
+				const native = parsed.native || {};
+				for (const frames of Object.values(native)) {
+					for (const frame of frames || []) {
+						const id = String(frame.id || "").toUpperCase();
+						const value = frame.value;
+						const description = String((value && value.description) || frame.description || "").toUpperCase();
+						if (id === "TXXX" && description === "POSITION_MS") {
+							const ms = numberMS(value);
+							if (ms != null) {
+								return ms;
+							}
+						}
+						if (id === "POSITION_MS") {
+							const ms = numberMS(value);
+							if (ms != null) {
+								return ms;
+							}
+						}
+					}
+				}
+				return null;
+			}
+
 			function applyParsedTags(parsed) {
 				if (!wantPlay) {
 					return;
@@ -663,6 +724,7 @@
 					album: common.album || "",
 					cover: selectCover(common.picture),
 					durationMS: durationMSFromParsed(parsed),
+					positionMS: positionMSFromParsed(parsed),
 				});
 			}
 
@@ -697,10 +759,11 @@
 					album,
 					cover,
 					durationMS: durationMSFromMeta(meta),
+					positionMS: positionMSFromMeta(meta),
 				});
 			}
 
-			function applyIdentity({ title, artist, album, cover, durationMS }) {
+			function applyIdentity({ title, artist, album, cover, durationMS, positionMS }) {
 				const nextTitle = title || streamTags.title;
 				const nextArtist = artist || streamTags.artist;
 				const nextAlbum = album || streamTags.album;
@@ -718,12 +781,23 @@
 					}
 				}
 				if (first || songChanged) {
-					clockPos = 0;
+					if (positionMS != null && positionMS >= 0) {
+						clockPos = positionMS;
+						streamClockSynced = true;
+					} else {
+						clockPos = 0;
+						streamClockSynced = false;
+					}
 					clockWall = Date.now();
 					if (wantPlay && icePlaying()) {
 						clockFrozen = false;
 					}
 					setStreamCover(null);
+					changed = true;
+				} else if (positionMS != null && positionMS >= 0 && !streamClockSynced) {
+					clockPos = positionMS;
+					clockWall = Date.now();
+					streamClockSynced = true;
 					changed = true;
 				}
 				if (durationMS > 0 && durationMS !== streamDurationMS) {
@@ -754,8 +828,9 @@
 				}
 				ice = new IcecastMetadataPlayer(listenURL, {
 					audioElement: player,
-					metadataTypes: isOpus ? ["icy", "ogg"] : ["icy"],
-					playbackMethod: "mediasource",
+					metadataTypes: isOpus ? ["ogg"] : [],
+					icyDetectionTimeout: 0,
+					playbackMethod: isOpus ? "html5" : "mediasource",
 					enableCodecUpdate: true,
 					onMetadata: applyIcecastMetadata,
 					onStream: (data) => {

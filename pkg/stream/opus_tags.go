@@ -3,6 +3,7 @@ package stream
 import (
 	"bytes"
 	"encoding/binary"
+	"strconv"
 	"strings"
 	"unicode"
 
@@ -38,6 +39,88 @@ func stripOpusEncoderTags(headers []byte) []byte {
 	out := encodeOggPacket(ogg.BOS, 0, serial, 0, pages[0].packet)
 	out = append(out, encodeOggPacket(0, 0, serial, 1, cleaned)...)
 	return out
+}
+
+// stampOpusPosition copies identification/comment headers and sets
+// POSITION_MS so a late /listen joiner can sync a now-playing clock.
+// The live pipe is not rewritten.
+func stampOpusPosition(headers []byte, positionMS int64) []byte {
+	if positionMS < 0 {
+		return headers
+	}
+	pages, ok := decodeOggPages(headers)
+	if !ok || len(pages) < 2 {
+		return headers
+	}
+	if !bytes.HasPrefix(pages[0].packet, []byte("OpusHead")) {
+		return headers
+	}
+	tags := append([]byte(nil), pages[1].packet...)
+	for i := 2; i < len(pages); i++ {
+		if pages[i].page.Type&ogg.COP == 0 {
+			break
+		}
+		tags = append(tags, pages[i].packet...)
+	}
+	stamped, ok := setOpusComment(tags, "POSITION_MS", strconv.FormatInt(positionMS, 10))
+	if !ok {
+		return headers
+	}
+	serial := pages[0].page.Serial
+	out := encodeOggPacket(ogg.BOS, 0, serial, 0, pages[0].packet)
+	out = append(out, encodeOggPacket(0, 0, serial, 1, stamped)...)
+	return out
+}
+
+func setOpusComment(packet []byte, key, value string) ([]byte, bool) {
+	if !bytes.HasPrefix(packet, opusTagsMagic) {
+		return nil, false
+	}
+	rest := packet[len(opusTagsMagic):]
+	if len(rest) < 4 {
+		return nil, false
+	}
+	vendorLen := binary.LittleEndian.Uint32(rest)
+	rest = rest[4:]
+	if uint32(len(rest)) < vendorLen {
+		return nil, false
+	}
+	vendor := append([]byte(nil), rest[:vendorLen]...)
+	rest = rest[vendorLen:]
+	if len(rest) < 4 {
+		return nil, false
+	}
+	n := binary.LittleEndian.Uint32(rest)
+	rest = rest[4:]
+	prefix := []byte(key + "=")
+	var kept [][]byte
+	for i := uint32(0); i < n; i++ {
+		if len(rest) < 4 {
+			return nil, false
+		}
+		clen := binary.LittleEndian.Uint32(rest)
+		rest = rest[4:]
+		if uint32(len(rest)) < clen {
+			return nil, false
+		}
+		comment := rest[:clen]
+		rest = rest[clen:]
+		if len(comment) >= len(prefix) && bytes.EqualFold(comment[:len(prefix)], prefix) {
+			continue
+		}
+		kept = append(kept, append([]byte(nil), comment...))
+	}
+	kept = append(kept, []byte(key+"="+value))
+
+	out := append([]byte(nil), opusTagsMagic...)
+	out = binary.LittleEndian.AppendUint32(out, uint32(len(vendor)))
+	out = append(out, vendor...)
+	out = binary.LittleEndian.AppendUint32(out, uint32(len(kept)))
+	for _, comment := range kept {
+		out = binary.LittleEndian.AppendUint32(out, uint32(len(comment)))
+		out = append(out, comment...)
+	}
+	return out, true
 }
 
 type capturedPage struct {

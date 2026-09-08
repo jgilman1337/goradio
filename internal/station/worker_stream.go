@@ -3,8 +3,6 @@ package station
 import (
 	"errors"
 	"io"
-	"net/http"
-	"strconv"
 	"time"
 
 	"github.com/jgilman1337/goradio/internal/queue"
@@ -94,18 +92,23 @@ func (s *Station) runStreamWorker() {
 			} else {
 				// MP3 and AAC have no OpusTags. ID3v2 is the in-band tag
 				// those players understand; inject it at each song start.
-				s.Stream.SetPreamble(encodeSongID3(song))
+				s.Stream.SetPreamble(stream.EncodeID3v2(song, 0))
 			}
 
 			source = audio
 			currentPath = path
 			published = false
+			s.Stream.SetListenSong(song)
+			s.Stream.SetPlayheadMS(0)
 			s.Stream.SetICY(stream.FormatICYStreamTitle(song.Artist, song.Title))
 		}
 
 		n, err := source.Read(buffer)
 		if n > 0 && s.publishEncoded(buffer[:n], opusHeaders) {
 			published = true
+			if s.Playhead != nil {
+				s.Stream.SetPlayheadMS(s.Playhead.Position().Milliseconds())
+			}
 			time.Sleep(chunkDuration)
 		}
 		if err == io.EOF {
@@ -215,46 +218,4 @@ func songPath(song *ffmpeg.Metadata) string {
 		return song.Path
 	}
 	return song.Filename
-}
-
-func encodeSongID3(song *ffmpeg.Metadata) []byte {
-	if song == nil {
-		return nil
-	}
-	var picture []byte
-	var mime string
-	if song.Artwork != nil {
-		picture = song.Artwork.Data
-		mime = song.Artwork.MimeType
-		if mime == "" && len(picture) > 0 {
-			mime = http.DetectContentType(picture)
-		}
-	}
-	date := song.Date
-	if date == "" && song.Year > 0 {
-		date = strconv.Itoa(song.Year)
-	}
-	track := song.Track
-	if track == "" && song.TrackNumber > 0 {
-		track = strconv.Itoa(song.TrackNumber)
-	}
-	disc := song.Disc
-	if disc == "" && song.DiscNumber > 0 {
-		disc = strconv.Itoa(song.DiscNumber)
-	}
-	return stream.EncodeID3v2(stream.ID3Tag{
-		Title:       song.Title,
-		Artist:      song.Artist,
-		Album:       song.Album,
-		AlbumArtist: song.AlbumArtist,
-		Composer:    song.Composer,
-		Genre:       song.Genre,
-		Date:        date,
-		Copyright:   song.Copyright,
-		Track:       track,
-		Disc:        disc,
-		LengthMS:    song.PlayableDuration().Milliseconds(),
-		Picture:     picture,
-		PictureMIME: mime,
-	})
 }

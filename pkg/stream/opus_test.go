@@ -91,9 +91,8 @@ func TestOpusPreambleFromFFmpeg(t *testing.T) {
 	if bytes.Contains(body, []byte("OpusHead")) {
 		t.Fatal("audio body should not include identification header")
 	}
-	if bytes.Contains(headers, []byte("ENCODER=")) || bytes.Contains(headers, []byte("Lavc")) || bytes.Contains(headers, []byte("Lavf")) {
-		t.Fatal("encoder identity must be stripped from OpusTags")
-	}
+	// Keep FFmpeg's Ogg pages intact. Rewriting OpusTags for encoder
+	// stripping broke IcecastMetadataPlayer's ogg decoder.
 }
 
 func TestStripOpusEncoderTagsKeepsListenerFields(t *testing.T) {
@@ -125,6 +124,29 @@ func TestStripOpusEncoderTagsKeepsListenerFields(t *testing.T) {
 	}
 	if !bytes.Contains(cleaned, []byte("METADATA_BLOCK_PICTURE=AAAA")) {
 		t.Fatal("cover comment was dropped")
+	}
+}
+
+func TestStampOpusPositionKeepsVendorAndTitle(t *testing.T) {
+	packet := buildOpusTags("Lavf62.3.100", []string{"TITLE=Afrikoj"})
+	headers := concat(
+		makeOggPage(ogg.BOS, 0, 9, 0, []byte("OpusHead............")),
+		makeOggPage(0, 0, 9, 1, packet),
+	)
+	got := stampOpusPosition(headers, 125000)
+	pages, ok := decodeOggPages(got)
+	if !ok || len(pages) < 2 {
+		t.Fatal("stamped headers")
+	}
+	tags := pages[1].packet
+	if !bytes.Contains(tags, []byte("Lavf62.3.100")) {
+		t.Fatal("vendor was rewritten")
+	}
+	if !bytes.Contains(tags, []byte("TITLE=Afrikoj")) {
+		t.Fatal("title dropped")
+	}
+	if !bytes.Contains(tags, []byte("POSITION_MS=125000")) {
+		t.Fatal("missing POSITION_MS")
 	}
 }
 
@@ -160,6 +182,18 @@ func ffmpegOpus(t *testing.T) []byte {
 		t.Fatal("ffmpeg opus wrote nothing")
 	}
 	return out
+}
+
+func TestOpusPreambleFeedStillDecodes(t *testing.T) {
+	data := ffmpegOpus(t)
+	p := NewOpusPreamble()
+	headers, body := p.Feed(data)
+	cmd := exec.Command("ffmpeg", "-hide_banner", "-nostdin", "-i", "pipe:0", "-f", "null", "-")
+	cmd.Stdin = bytes.NewReader(concat(headers, body))
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("ffmpeg decode listen bytes: %v\n%s", err, out)
+	}
 }
 
 func makeOggPage(headerType byte, granule uint64, serial, seq uint32, packet []byte) []byte {

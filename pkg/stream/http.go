@@ -46,6 +46,7 @@ import (
 	cmap "github.com/orcaman/concurrent-map/v2"
 
 	"github.com/jgilman1337/goradio/pkg/atypes"
+	"github.com/jgilman1337/goradio/pkg/ffmpeg"
 )
 
 const (
@@ -90,7 +91,9 @@ type HTTPConfig struct {
 	Format atypes.Format
 	// IcyMetaInt is the ICY metadata interval in audio bytes. Clients that
 	// send Icy-MetaData: 1 receive Icy-Metaint and in-band StreamTitle
-	// blocks. A non-positive value uses DefaultIcyMetaInt (16000).
+	// blocks so IcecastMetadataPlayer's icy mode can demux. A non-positive
+	// value uses DefaultIcyMetaInt (16000). Ogg-only clients do not send
+	// that header and receive an unframed bitstream.
 	IcyMetaInt int
 }
 
@@ -130,6 +133,11 @@ type HTTPStream struct {
 	icyMetaInt int
 	// icyPayload is the current Icecast StreamTitle='...'; string.
 	icyPayload string
+	// listenSong is the current track, used to stamp POSITION_MS on MP3/AAC
+	// ID3 for a late joiner without pushing a new tag at live listeners.
+	listenSong *ffmpeg.Metadata
+	// playheadMS is the station encoder clock, updated as audio is published.
+	playheadMS atomic.Int64
 	// peakClients is the high-water mark of simultaneous /listen bodies.
 	peakClients atomic.Int64
 	// nextID is only a fallback if secure client ID generation fails.
@@ -254,6 +262,28 @@ func (s *HTTPStream) SetICY(payload string) {
 	s.mu.Unlock()
 }
 
+// SetListenSong stores the current track so a late joiner can receive ID3
+// with POSITION_MS. It is not pushed to listeners who are already connected.
+func (s *HTTPStream) SetListenSong(song *ffmpeg.Metadata) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	s.listenSong = song
+	s.mu.Unlock()
+}
+
+// SetPlayheadMS records the station encoder clock for the next /listen intro.
+func (s *HTTPStream) SetPlayheadMS(positionMS int64) {
+	if s == nil {
+		return
+	}
+	if positionMS < 0 {
+		positionMS = 0
+	}
+	s.playheadMS.Store(positionMS)
+}
+
 // Publish adds one encoded audio chunk to every connected client. The audio
 // must be in the format described by the response headers, such as MP3 when
 // Content-Type is "audio/mpeg"; HTTPStream does not encode or validate it.
@@ -328,27 +358,42 @@ func (s *HTTPStream) rememberBurstLocked(chunk []byte) {
 }
 
 func (s *HTTPStream) snapshotIntroLocked() (intro, pending []byte, alignOgg bool) {
+	positionMS := s.playheadMS.Load()
 	if len(s.preamble) > 0 {
 		intro = append([]byte(nil), s.preamble...)
-		if s.format != atypes.FormatOPUS {
-			return intro, nil, false
+		if s.format == atypes.FormatOPUS {
+			intro = stampOpusPosition(intro, positionMS)
+			var body []byte
+			for _, chunk := range s.recent {
+				body = append(body, chunk...)
+			}
+			out, done := alignOpusJoin(body)
+			if done && len(out) > 0 {
+				return append(intro, out...), nil, false
+			}
+			if !done {
+				return intro, body, true
+			}
+			return intro, nil, true
 		}
-
-		var body []byte
-		for _, chunk := range s.recent {
-			body = append(body, chunk...)
+		if s.listenSong != nil {
+			if tagged := EncodeID3v2(s.listenSong, positionMS); len(tagged) > 0 {
+				intro = tagged
+			}
 		}
-		out, done := alignOpusJoin(body)
-		if done && len(out) > 0 {
-			return append(intro, out...), nil, false
+		if s.burstOnConnectLocked() && len(s.burst) > 0 {
+			intro = append(intro, s.burst...)
 		}
-		if !done {
-			return intro, body, true
-		}
-		return intro, nil, true
+		return intro, nil, false
 	}
 	if s.burstOnConnectLocked() && len(s.burst) > 0 {
-		return append([]byte(nil), s.burst...), nil, false
+		intro = append([]byte(nil), s.burst...)
+		if s.listenSong != nil {
+			if tagged := EncodeID3v2(s.listenSong, positionMS); len(tagged) > 0 {
+				return append(tagged, intro...), nil, false
+			}
+		}
+		return intro, nil, false
 	}
 	return nil, nil, s.format == atypes.FormatOPUS
 }
@@ -429,6 +474,7 @@ func (s *HTTPStream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	s.clients.Set(clientID, client)
 	s.noteClientPeak(s.clients.Count())
 	s.mu.Unlock()
+	w.WriteHeader(http.StatusOK)
 	flusher.Flush()
 
 	if len(intro) > 0 {

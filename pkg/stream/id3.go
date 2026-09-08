@@ -7,70 +7,67 @@ import (
 	"strings"
 
 	"github.com/bogem/id3v2/v2"
+
+	"github.com/jgilman1337/goradio/pkg/ffmpeg"
 )
 
-// ID3Tag is the listener-facing ID3v2.4 payload for MP3 and AAC preambles.
-type ID3Tag struct {
-	Title       string
-	Artist      string
-	Album       string
-	AlbumArtist string
-	Composer    string
-	Genre       string
-	Date        string
-	Copyright   string
-	Track       string
-	Disc        string
-	LengthMS    int64
-	Picture     []byte
-	PictureMIME string
-}
-
-func (t ID3Tag) empty() bool {
-	return t.Title == "" && t.Artist == "" && t.Album == "" &&
-		t.AlbumArtist == "" && t.Composer == "" && t.Genre == "" &&
-		t.Date == "" && t.Copyright == "" && t.Track == "" && t.Disc == "" &&
-		t.LengthMS <= 0 && len(t.Picture) == 0
-}
-
-// EncodeID3v2 writes listener-facing text frames and optional front-cover
-// APIC as an ID3v2.4 tag. Icecast-style MP3 and AAC players read these
-// frames from the bitstream. Empty fields are omitted. The result is nil
-// when there is nothing to write.
-func EncodeID3v2(fields ID3Tag) []byte {
-	if fields.empty() {
+// EncodeID3v2 writes listener-facing fields from Metadata as an ID3v2.4
+// preamble for MP3 and AAC. Empty fields are omitted. Path, silence, and
+// other non-tag Metadata fields are not written. The result is nil when
+// there is nothing to write.
+func EncodeID3v2(source *ffmpeg.Metadata, positionMS int64) []byte {
+	if source == nil || id3Empty(source) {
 		return nil
 	}
 
 	tag := id3v2.NewEmptyTag()
 	tag.SetVersion(4)
-	if fields.Title != "" {
-		tag.SetTitle(fields.Title)
+	if source.Title != "" {
+		tag.SetTitle(source.Title)
 	}
-	if fields.Artist != "" {
-		tag.SetArtist(fields.Artist)
+	if source.Artist != "" {
+		tag.SetArtist(source.Artist)
 	}
-	if fields.Album != "" {
-		tag.SetAlbum(fields.Album)
+	if source.Album != "" {
+		tag.SetAlbum(source.Album)
 	}
-	if fields.Genre != "" {
-		tag.SetGenre(fields.Genre)
+	if source.Genre != "" {
+		tag.SetGenre(source.Genre)
 	}
-	if fields.Date != "" {
-		tag.SetYear(fields.Date)
+	date := source.Date
+	if date == "" && source.Year > 0 {
+		date = strconv.Itoa(source.Year)
 	}
-	addTextFrame(tag, tag.CommonID("Composer"), fields.Composer)
-	addTextFrame(tag, tag.CommonID("Band/Orchestra/Accompaniment"), fields.AlbumArtist)
-	addTextFrame(tag, tag.CommonID("Copyright message"), fields.Copyright)
-	addTextFrame(tag, tag.CommonID("Track number/Position in set"), fields.Track)
-	addTextFrame(tag, tag.CommonID("Part of a set"), fields.Disc)
-	if fields.LengthMS > 0 {
-		addTextFrame(tag, tag.CommonID("Length"), strconv.FormatInt(fields.LengthMS, 10))
+	if date != "" {
+		tag.SetYear(date)
 	}
-	if len(fields.Picture) > 0 {
-		mime := fields.PictureMIME
+	addTextFrame(tag, "TCOM", source.Composer)
+	addTextFrame(tag, "TPE2", source.AlbumArtist)
+	addTextFrame(tag, "TCOP", source.Copyright)
+	track := source.Track
+	if track == "" && source.TrackNumber > 0 {
+		track = strconv.Itoa(source.TrackNumber)
+	}
+	addTextFrame(tag, "TRCK", track)
+	disc := source.Disc
+	if disc == "" && source.DiscNumber > 0 {
+		disc = strconv.Itoa(source.DiscNumber)
+	}
+	addTextFrame(tag, "TPOS", disc)
+	if length := source.PlayableDuration(); length > 0 {
+		addTextFrame(tag, "TLEN", strconv.FormatInt(length.Milliseconds(), 10))
+	}
+	if positionMS >= 0 {
+		tag.AddUserDefinedTextFrame(id3v2.UserDefinedTextFrame{
+			Encoding:    id3v2.EncodingUTF8,
+			Description: "POSITION_MS",
+			Value:       strconv.FormatInt(positionMS, 10),
+		})
+	}
+	if source.Artwork != nil && len(source.Artwork.Data) > 0 {
+		mime := source.Artwork.MimeType
 		if mime == "" {
-			mime = http.DetectContentType(fields.Picture)
+			mime = http.DetectContentType(source.Artwork.Data)
 		}
 		if i := strings.IndexByte(mime, ';'); i >= 0 {
 			mime = mime[:i]
@@ -80,7 +77,7 @@ func EncodeID3v2(fields ID3Tag) []byte {
 			MimeType:    mime,
 			PictureType: id3v2.PTFrontCover,
 			Description: "Front cover",
-			Picture:     fields.Picture,
+			Picture:     source.Artwork.Data,
 		})
 	}
 
@@ -89,6 +86,17 @@ func EncodeID3v2(fields ID3Tag) []byte {
 		return nil
 	}
 	return buf.Bytes()
+}
+
+func id3Empty(source *ffmpeg.Metadata) bool {
+	if source.Title != "" || source.Artist != "" || source.Album != "" ||
+		source.AlbumArtist != "" || source.Composer != "" || source.Genre != "" ||
+		source.Date != "" || source.Copyright != "" || source.Track != "" ||
+		source.Disc != "" || source.Year > 0 || source.TrackNumber > 0 ||
+		source.DiscNumber > 0 || source.PlayableDuration() > 0 {
+		return false
+	}
+	return source.Artwork == nil || len(source.Artwork.Data) == 0
 }
 
 func addTextFrame(tag *id3v2.Tag, id, text string) {

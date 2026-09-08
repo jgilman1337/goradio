@@ -144,9 +144,6 @@ func songMetadataArgs(source *Metadata, format atypes.Format) []string {
 			meta = append(meta, "METADATA_BLOCK_PICTURE="+pic)
 		}
 	}
-	// FFmpeg still writes ENCODER / a libavformat vendor unless we
-	// overwrite encoder and rewrite OpusTags in pkg/stream.
-	meta = append(meta, "encoder=")
 	return meta
 }
 

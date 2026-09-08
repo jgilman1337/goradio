@@ -108,7 +108,6 @@ func TestTranscodeKwArgsWritesSongTags(t *testing.T) {
 		"disc=1/1",
 		"duration=60.000000",
 		"duration_ms=60000",
-		"encoder=",
 	}
 	if len(meta) != len(want) {
 		t.Fatalf("metadata = %v, want %v", meta, want)

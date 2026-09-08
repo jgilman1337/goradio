@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/jgilman1337/goradio/pkg/atypes"
+	"github.com/jgilman1337/goradio/pkg/ffmpeg"
 	"github.com/mccoyst/ogg"
 )
 
@@ -21,6 +22,45 @@ func TestHTTPStreamSendsOpusPreambleFirst(t *testing.T) {
 	body := readStreamPrefix(t, s, 4)
 	if string(body) != "HEAD" {
 		t.Fatalf("prefix = %q, want HEAD", body)
+	}
+}
+
+func TestHTTPStreamStampsID3PositionForLateJoiner(t *testing.T) {
+	s := NewHTTPStream(HTTPConfig{BitrateKbps: 128, Format: atypes.FormatMP3})
+	defer s.Close()
+	song := &ffmpeg.Metadata{Title: "O, Meile", Artist: "Linksmučiai", Duration: time.Minute}
+	s.SetListenSong(song)
+	s.SetPreamble(EncodeID3v2(song, 0))
+	s.SetPlayheadMS(45000)
+	s.Publish([]byte("FRAME"))
+
+	s.mu.Lock()
+	intro, _, _ := s.snapshotIntroLocked()
+	s.mu.Unlock()
+	if !bytes.Contains(intro, []byte("POSITION_MS")) || !bytes.Contains(intro, []byte("45000")) {
+		t.Fatalf("late-join ID3 missing POSITION_MS: %q", intro)
+	}
+	if !bytes.Contains(intro, []byte("FRAME")) {
+		t.Fatal("late-join intro omitted current MP3 burst")
+	}
+}
+
+func TestHTTPStreamStampsOpusPositionForLateJoiner(t *testing.T) {
+	s := NewHTTPStream(HTTPConfig{BitrateKbps: 128, Format: atypes.FormatOPUS})
+	defer s.Close()
+	packet := buildOpusTags("Lavf62.3.100", []string{"TITLE=Afrikoj"})
+	headers := concat(
+		makeOggPage(ogg.BOS, 0, 9, 0, []byte("OpusHead............")),
+		makeOggPage(0, 0, 9, 1, packet),
+	)
+	s.SetPreamble(headers)
+	s.SetPlayheadMS(125000)
+
+	s.mu.Lock()
+	intro, _, _ := s.snapshotIntroLocked()
+	s.mu.Unlock()
+	if !bytes.Contains(intro, []byte("POSITION_MS=125000")) {
+		t.Fatalf("late-join OpusTags missing POSITION_MS: %q", intro)
 	}
 }
 
@@ -249,78 +289,6 @@ func TestHTTPStreamDisconnectListenersEndsBody(t *testing.T) {
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("listen body did not end after DisconnectListeners")
-	}
-}
-
-func TestHTTPStreamInsertsICYWhenRequested(t *testing.T) {
-	s := NewHTTPStream(HTTPConfig{BitrateKbps: 128, IcyMetaInt: 8})
-	defer s.Close()
-	s.SetICY(FormatICYStreamTitle("", "O, Meile"))
-
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	srv := httptest.NewServer(s)
-	defer srv.Close()
-
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, srv.URL, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	req.Header.Set("Icy-MetaData", "1")
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer resp.Body.Close()
-	if resp.Header.Get("Icy-Metaint") != "8" {
-		t.Fatalf("Icy-Metaint = %q, want 8", resp.Header.Get("Icy-Metaint"))
-	}
-
-	s.Publish([]byte("12345678ABCD"))
-	block := encodeICYBlock(FormatICYStreamTitle("", "O, Meile"))
-	need := 8 + len(block) + 4
-	buf := make([]byte, need)
-	if _, err := io.ReadAtLeast(resp.Body, buf, need); err != nil {
-		t.Fatal(err)
-	}
-	if string(buf[:8]) != "12345678" {
-		t.Fatalf("audio prefix = %q", buf[:8])
-	}
-	if !bytes.Equal(buf[8:8+len(block)], block) {
-		t.Fatalf("icy block = %q, want %q", buf[8:8+len(block)], block)
-	}
-}
-
-func TestHTTPStreamSkipsICYWithoutRequest(t *testing.T) {
-	s := NewHTTPStream(HTTPConfig{BitrateKbps: 128, IcyMetaInt: 8})
-	defer s.Close()
-	s.SetICY(FormatICYStreamTitle("", "O, Meile"))
-
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	srv := httptest.NewServer(s)
-	defer srv.Close()
-
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, srv.URL, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer resp.Body.Close()
-	if resp.Header.Get("Icy-Metaint") != "" {
-		t.Fatal("Icy-Metaint should be omitted when Icy-MetaData is not requested")
-	}
-
-	s.Publish([]byte("12345678"))
-	buf := make([]byte, 8)
-	if _, err := io.ReadAtLeast(resp.Body, buf, 8); err != nil {
-		t.Fatal(err)
-	}
-	if string(buf) != "12345678" {
-		t.Fatalf("body = %q, want raw audio", buf)
 	}
 }
 

@@ -6,13 +6,15 @@ import (
 	"image/color"
 	"image/jpeg"
 	"testing"
+	"time"
 
 	"github.com/bogem/id3v2/v2"
+	"github.com/jgilman1337/goradio/pkg/ffmpeg"
 	"github.com/mccoyst/ogg"
 )
 
 func TestEncodeID3v2RoundTrip(t *testing.T) {
-	raw := EncodeID3v2(ID3Tag{
+	raw := EncodeID3v2(&ffmpeg.Metadata{
 		Title:       "O, Meile",
 		Artist:      "Linksmučiai",
 		Album:       "Duokim Gazo",
@@ -23,8 +25,8 @@ func TestEncodeID3v2RoundTrip(t *testing.T) {
 		Copyright:   "2012 Example",
 		Track:       "8/13",
 		Disc:        "1/1",
-		LengthMS:    180000,
-	})
+		Duration:    180 * time.Second,
+	}, 90000)
 	if len(raw) == 0 {
 		t.Fatal("expected ID3 tag bytes")
 	}
@@ -39,34 +41,37 @@ func TestEncodeID3v2RoundTrip(t *testing.T) {
 	if tag.Genre() != "Folk" {
 		t.Fatalf("genre = %q, want Folk", tag.Genre())
 	}
-	gotTrack := textFrame(t, tag, tag.CommonID("Track number/Position in set"))
+	gotTrack := textFrame(t, tag, "TRCK")
 	if gotTrack != "8/13" {
 		t.Fatalf("track = %q, want 8/13", gotTrack)
 	}
-	gotComposer := textFrame(t, tag, tag.CommonID("Composer"))
+	gotComposer := textFrame(t, tag, "TCOM")
 	if gotComposer != "Anon" {
 		t.Fatalf("composer = %q, want Anon", gotComposer)
 	}
-	gotLen := textFrame(t, tag, tag.CommonID("Length"))
+	gotLen := textFrame(t, tag, "TLEN")
 	if gotLen != "180000" {
 		t.Fatalf("length = %q, want 180000", gotLen)
+	}
+	pos, ok := tag.GetLastFrame("TXXX").(id3v2.UserDefinedTextFrame)
+	if !ok || pos.Description != "POSITION_MS" || pos.Value != "90000" {
+		t.Fatalf("POSITION_MS = %+v", pos)
 	}
 }
 
 func TestEncodeID3v2IncludesFrontCover(t *testing.T) {
 	pic := tinyJPEG(t)
-	raw := EncodeID3v2(ID3Tag{
-		Title:       "O, Meile",
-		Artist:      "Linksmučiai",
-		Album:       "Duokim Gazo",
-		Picture:     pic,
-		PictureMIME: "image/jpeg",
-	})
+	raw := EncodeID3v2(&ffmpeg.Metadata{
+		Title:   "O, Meile",
+		Artist:  "Linksmučiai",
+		Album:   "Duokim Gazo",
+		Artwork: &ffmpeg.Artwork{Data: pic, MimeType: "image/jpeg"},
+	}, -1)
 	tag, err := id3v2.ParseReader(bytes.NewReader(raw), id3v2.Options{Parse: true})
 	if err != nil {
 		t.Fatalf("ParseReader: %v", err)
 	}
-	frame, ok := tag.GetLastFrame(tag.CommonID("Attached picture")).(id3v2.PictureFrame)
+	frame, ok := tag.GetLastFrame("APIC").(id3v2.PictureFrame)
 	if !ok {
 		t.Fatal("expected APIC frame")
 	}
