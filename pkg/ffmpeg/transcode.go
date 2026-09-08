@@ -78,18 +78,19 @@ func transcodeKwArgs(source *Metadata, opts TranscodeOptions) (ffmpeggo.KwArgs, 
 	}
 
 	start, end := source.PlaybackBounds()
-	// -map_metadata -1 drops container tags from the source (encoder,
-	// copyright, iTunes sort names, etc.). Title/artist/album/cover are
-	// written back from Analyze, not copied through.
+	// Strip global and audio-stream tags from the source container.
+	// Listener-facing fields from Analyze are written back below.
 	kwargs := ffmpeggo.KwArgs{
-		"map":          "0:a:0",
-		"map_metadata": -1,
-		"c:a":          codec,
-		"b:a":          fmt.Sprintf("%dk", bitrate),
-		"ar":           sampleRate,
-		"f":            muxer,
-		"ss":           formatSeconds(start),
-		"to":           formatSeconds(end),
+		"map":              "0:a:0",
+		"map_metadata":     -1,
+		"map_metadata:s:a": -1,
+		"map_chapters":     -1,
+		"c:a":              codec,
+		"b:a":              fmt.Sprintf("%dk", bitrate),
+		"ar":               sampleRate,
+		"f":                muxer,
+		"ss":               formatSeconds(start),
+		"to":               formatSeconds(end),
 	}
 	if meta := songMetadataArgs(source, opts.Format); len(meta) > 0 {
 		kwargs["metadata"] = meta
@@ -105,14 +106,33 @@ func songMetadataArgs(source *Metadata, format atypes.Format) []string {
 		return nil
 	}
 	var meta []string
-	if source.Title != "" {
-		meta = append(meta, "title="+source.Title)
+	appendMeta := func(key, value string) {
+		if value != "" {
+			meta = append(meta, key+"="+value)
+		}
 	}
-	if source.Artist != "" {
-		meta = append(meta, "artist="+source.Artist)
+	appendMeta("title", source.Title)
+	appendMeta("artist", source.Artist)
+	appendMeta("album", source.Album)
+	appendMeta("album_artist", source.AlbumArtist)
+	appendMeta("composer", source.Composer)
+	appendMeta("genre", source.Genre)
+	appendMeta("copyright", source.Copyright)
+	appendMeta("date", source.Date)
+	appendMeta("track", source.Track)
+	appendMeta("disc", source.Disc)
+	if source.Date == "" && source.Year > 0 {
+		appendMeta("date", strconv.Itoa(source.Year))
 	}
-	if source.Album != "" {
-		meta = append(meta, "album="+source.Album)
+	if source.Track == "" && source.TrackNumber > 0 {
+		appendMeta("track", strconv.Itoa(source.TrackNumber))
+	}
+	if source.Disc == "" && source.DiscNumber > 0 {
+		appendMeta("disc", strconv.Itoa(source.DiscNumber))
+	}
+	if length := source.PlayableDuration(); length > 0 {
+		appendMeta("duration", formatSeconds(length))
+		appendMeta("duration_ms", strconv.FormatInt(length.Milliseconds(), 10))
 	}
 	// Opus cover art lives in Vorbis comments. Mapping a JPEG as a video
 	// stream would put Theora in the radio body; METADATA_BLOCK_PICTURE

@@ -24,8 +24,9 @@
 // one sequential encode to a pipe. SetPreamble stores codec headers (Ogg
 // OpusHead/OpusTags, or an ID3v2 tag for MP3/AAC) and sends them to each new
 // client before live audio. At a song boundary Opus listeners receive an Ogg
-// EOS page, then new comment headers; MP3/AAC listeners get HTTP EOF and
-// reconnect. FFmpeg already framed those bitstreams (`-f opus` / mp3 / adts).
+// EOS page, then new comment headers on the same HTTP body. MP3/AAC listeners
+// receive a new ID3v2 tag and the next frames without EOF. FFmpeg already
+// framed those bitstreams (`-f opus` / mp3 / adts).
 //
 // MP3 and AAC do not need stored headers. FFmpeg emits MPEG frames and ADTS,
 // each with its own sync word, so a new client receives the most recent
@@ -45,7 +46,7 @@ import (
 	"github.com/jgilman1337/goradio/pkg/atypes"
 )
 
-	const (
+const (
 	// These defaults apply only to durations. The audio bitrate is always
 	// supplied by the caller because it describes the caller's encoder.
 	defaultChunkDuration = time.Second
@@ -304,9 +305,8 @@ func (s *HTTPStream) snapshotIntroLocked() (intro, pending []byte, alignOgg bool
 }
 
 // DisconnectListeners ends every current HTTP body once queued audio is
-// drained. Call this when an encode finishes so browsers get EOF and can
-// resync metadata, then reconnect for the next song. It does not clear the
-// stored preamble used by late joiners.
+// drained. Close uses this when the station stops. Song boundaries stay on
+// the same HTTP body: next-song headers are pushed with SetPreamble.
 func (s *HTTPStream) DisconnectListeners() {
 	s.mu.Lock()
 	defer s.mu.Unlock()

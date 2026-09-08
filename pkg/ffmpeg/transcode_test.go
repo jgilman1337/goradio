@@ -54,15 +54,28 @@ func TestTranscodeKwArgsUsesSSAndTo(t *testing.T) {
 	if kwargs["map_metadata"] != -1 {
 		t.Fatalf("map_metadata = %v, want -1 (strip source tags)", kwargs["map_metadata"])
 	}
+	if kwargs["map_metadata:s:a"] != -1 {
+		t.Fatalf("map_metadata:s:a = %v, want -1", kwargs["map_metadata:s:a"])
+	}
+	if kwargs["map_chapters"] != -1 {
+		t.Fatalf("map_chapters = %v, want -1", kwargs["map_chapters"])
+	}
 }
 
 func TestTranscodeKwArgsWritesSongTags(t *testing.T) {
 	source := &Metadata{
-		Path:     "track.mp3",
-		Duration: time.Minute,
-		Title:    "O, Meile",
-		Artist:   "Linksmučiai",
-		Album:    "Duokim Gazo",
+		Path:        "track.mp3",
+		Duration:    time.Minute,
+		Title:       "O, Meile",
+		Artist:      "Linksmučiai",
+		Album:       "Duokim Gazo",
+		AlbumArtist: "Linksmučiai",
+		Composer:    "Anon",
+		Genre:       "Folk",
+		Copyright:   "2012 Example",
+		Date:        "2012-03-01",
+		Track:       "8/13",
+		Disc:        "1/1",
 	}
 	mp3, err := transcodeKwArgs(source, TranscodeOptions{
 		Format:     atypes.FormatMP3,
@@ -76,7 +89,20 @@ func TestTranscodeKwArgsWritesSongTags(t *testing.T) {
 	if !ok {
 		t.Fatalf("metadata = %v, want []string", mp3["metadata"])
 	}
-	want := []string{"title=O, Meile", "artist=Linksmučiai", "album=Duokim Gazo"}
+	want := []string{
+		"title=O, Meile",
+		"artist=Linksmučiai",
+		"album=Duokim Gazo",
+		"album_artist=Linksmučiai",
+		"composer=Anon",
+		"genre=Folk",
+		"copyright=2012 Example",
+		"date=2012-03-01",
+		"track=8/13",
+		"disc=1/1",
+		"duration=60.000000",
+		"duration_ms=60000",
+	}
 	if len(meta) != len(want) {
 		t.Fatalf("metadata = %v, want %v", meta, want)
 	}

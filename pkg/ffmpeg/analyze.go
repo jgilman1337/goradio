@@ -180,12 +180,8 @@ func getMetadata(path string) (*Metadata, error) {
 		Filename: path,
 		MimeType: mime.TypeByExtension(filepath.Ext(path)),
 	}
-	metadata.Title, _ = data.Format.TagList.GetString("title")
-	metadata.Artist, _ = data.Format.TagList.GetString("artist")
-	metadata.Album, _ = data.Format.TagList.GetString("album")
-	metadata.Genre, _ = data.Format.TagList.GetString("genre")
-	metadata.TrackNumber = tagInt(data.Format.TagList, "track")
-	metadata.Year = tagInt(data.Format.TagList, "date")
+	applyListenerTags(metadata, data.Format.TagList)
+	applyListenerTags(metadata, firstAudioTags(data))
 
 	// Extract the artwork from the media file if it exists.
 	if artwork := firstArtworkStream(data); artwork != nil {
@@ -204,6 +200,60 @@ func getMetadata(path string) (*Metadata, error) {
 	return metadata, nil
 }
 
+func firstAudioTags(data *ffprobe.ProbeData) ffprobe.Tags {
+	if data == nil {
+		return nil
+	}
+	for _, stream := range data.Streams {
+		if stream != nil && stream.CodecType == "audio" {
+			return stream.TagList
+		}
+	}
+	return nil
+}
+
+// applyListenerTags copies whitelist tags from ffprobe onto metadata.
+// Format tags are applied first; audio-stream tags fill empty fields.
+// Container junk (encoder, brands, sort names) is not copied.
+func applyListenerTags(metadata *Metadata, tags ffprobe.Tags) {
+	if metadata == nil || len(tags) == 0 {
+		return
+	}
+	setString := func(dst *string, names ...string) {
+		if *dst != "" {
+			return
+		}
+		if value := tagString(tags, names...); value != "" {
+			*dst = value
+		}
+	}
+	setInt := func(dst *int, names ...string) {
+		if *dst != 0 {
+			return
+		}
+		if value := tagInt(tags, names...); value != 0 {
+			*dst = value
+		}
+	}
+
+	setString(&metadata.Title, "title")
+	setString(&metadata.Artist, "artist")
+	setString(&metadata.Album, "album")
+	setString(&metadata.AlbumArtist, "album_artist", "albumartist")
+	setString(&metadata.Composer, "composer")
+	setString(&metadata.Genre, "genre")
+	setString(&metadata.Copyright, "copyright")
+	setString(&metadata.Date, "date")
+	setString(&metadata.Track, "track")
+	setString(&metadata.Disc, "disc", "discnumber")
+	setInt(&metadata.TrackNumber, "track")
+	setInt(&metadata.DiscNumber, "disc", "discnumber")
+	setInt(&metadata.Year, "date")
+	if metadata.Year == 0 {
+		metadata.Year = yearFromDate(metadata.Date)
+	}
+}
+
 func firstArtworkStream(data *ffprobe.ProbeData) *ffprobe.Stream {
 	// Embedded album art is represented as a video stream with attached_pic.
 	for _, stream := range data.Streams {
@@ -214,16 +264,58 @@ func firstArtworkStream(data *ffprobe.ProbeData) *ffprobe.Stream {
 	return nil
 }
 
-// tagInt extracts the integer value of a tag from the tags.
-func tagInt(tags ffprobe.Tags, name string) int {
-	value, err := tags.GetInt(name)
-	if err != nil {
-		valueString, stringErr := tags.GetString(name)
-		if stringErr != nil {
-			return 0
-		}
-		value, _ = strconv.ParseInt(strings.Split(valueString, "/")[0], 10, 64)
+func tagString(tags ffprobe.Tags, names ...string) string {
+	if len(tags) == 0 {
+		return ""
 	}
+	for _, name := range names {
+		value, err := tags.GetString(name)
+		if err == nil && strings.TrimSpace(value) != "" {
+			return strings.TrimSpace(value)
+		}
+	}
+	want := make(map[string]struct{}, len(names))
+	for _, name := range names {
+		want[strings.ToLower(name)] = struct{}{}
+	}
+	for key, raw := range tags {
+		if _, ok := want[strings.ToLower(key)]; !ok {
+			continue
+		}
+		value := strings.TrimSpace(fmt.Sprint(raw))
+		if value != "" && value != "<nil>" {
+			return value
+		}
+	}
+	return ""
+}
 
-	return int(value)
+// tagInt extracts the integer value of a tag from the tags.
+func tagInt(tags ffprobe.Tags, names ...string) int {
+	if value := tagString(tags, names...); value != "" {
+		parsed, _ := strconv.ParseInt(strings.Split(value, "/")[0], 10, 64)
+		if parsed != 0 {
+			return int(parsed)
+		}
+	}
+	return 0
+}
+
+func yearFromDate(date string) int {
+	digits := 0
+	year := 0
+	for i := 0; i < len(date); i++ {
+		c := date[i]
+		if c >= '0' && c <= '9' {
+			year = year*10 + int(c-'0')
+			digits++
+			if digits == 4 {
+				return year
+			}
+			continue
+		}
+		digits = 0
+		year = 0
+	}
+	return 0
 }

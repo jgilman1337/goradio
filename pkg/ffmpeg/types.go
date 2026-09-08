@@ -16,8 +16,22 @@ type Metadata struct {
 	TrackNumber int `json:"track_number" yaml:"track_number" mapstructure:"track_number"`
 	// Genre is the genre of the media file.
 	Genre string `json:"genre" yaml:"genre" mapstructure:"genre"`
+	// AlbumArtist is the album artist tag, when it differs from Artist.
+	AlbumArtist string `json:"album_artist" yaml:"album_artist" mapstructure:"album_artist"`
+	// Composer is the composer tag.
+	Composer string `json:"composer" yaml:"composer" mapstructure:"composer"`
+	// Copyright is the copyright tag.
+	Copyright string `json:"copyright" yaml:"copyright" mapstructure:"copyright"`
+	// Date is the original date tag from the source file.
+	Date string `json:"date" yaml:"date" mapstructure:"date"`
+	// Track is the raw track tag, such as "8/13".
+	Track string `json:"track" yaml:"track" mapstructure:"track"`
+	// Disc is the raw disc tag, such as "1/1".
+	Disc string `json:"disc" yaml:"disc" mapstructure:"disc"`
 	// Year is the year of the media file.
 	Year int `json:"year" yaml:"year" mapstructure:"year"`
+	// DiscNumber is the parsed disc number.
+	DiscNumber int `json:"disc_number" yaml:"disc_number" mapstructure:"disc_number"`
 	// Duration is the duration of the media file.
 	Duration time.Duration `json:"duration" yaml:"duration" mapstructure:"duration"`
 

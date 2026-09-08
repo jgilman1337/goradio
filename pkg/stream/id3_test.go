@@ -12,7 +12,19 @@ import (
 )
 
 func TestEncodeID3v2RoundTrip(t *testing.T) {
-	raw := EncodeID3v2("O, Meile", "Linksmučiai", "Duokim Gazo", nil, "")
+	raw := EncodeID3v2(ID3Tag{
+		Title:       "O, Meile",
+		Artist:      "Linksmučiai",
+		Album:       "Duokim Gazo",
+		AlbumArtist: "Linksmučiai",
+		Composer:    "Anon",
+		Genre:       "Folk",
+		Date:        "2012",
+		Copyright:   "2012 Example",
+		Track:       "8/13",
+		Disc:        "1/1",
+		LengthMS:    180000,
+	})
 	if len(raw) == 0 {
 		t.Fatal("expected ID3 tag bytes")
 	}
@@ -24,11 +36,32 @@ func TestEncodeID3v2RoundTrip(t *testing.T) {
 	if tag.Title() != "O, Meile" || tag.Artist() != "Linksmučiai" || tag.Album() != "Duokim Gazo" {
 		t.Fatalf("got title=%q artist=%q album=%q", tag.Title(), tag.Artist(), tag.Album())
 	}
+	if tag.Genre() != "Folk" {
+		t.Fatalf("genre = %q, want Folk", tag.Genre())
+	}
+	gotTrack := textFrame(t, tag, tag.CommonID("Track number/Position in set"))
+	if gotTrack != "8/13" {
+		t.Fatalf("track = %q, want 8/13", gotTrack)
+	}
+	gotComposer := textFrame(t, tag, tag.CommonID("Composer"))
+	if gotComposer != "Anon" {
+		t.Fatalf("composer = %q, want Anon", gotComposer)
+	}
+	gotLen := textFrame(t, tag, tag.CommonID("Length"))
+	if gotLen != "180000" {
+		t.Fatalf("length = %q, want 180000", gotLen)
+	}
 }
 
 func TestEncodeID3v2IncludesFrontCover(t *testing.T) {
 	pic := tinyJPEG(t)
-	raw := EncodeID3v2("O, Meile", "Linksmučiai", "Duokim Gazo", pic, "image/jpeg")
+	raw := EncodeID3v2(ID3Tag{
+		Title:       "O, Meile",
+		Artist:      "Linksmučiai",
+		Album:       "Duokim Gazo",
+		Picture:     pic,
+		PictureMIME: "image/jpeg",
+	})
 	tag, err := id3v2.ParseReader(bytes.NewReader(raw), id3v2.Options{Parse: true})
 	if err != nil {
 		t.Fatalf("ParseReader: %v", err)
@@ -65,6 +98,15 @@ func TestOpusEndOfStreamUsesOggEncoder(t *testing.T) {
 	if page.Serial != 7 {
 		t.Fatalf("serial = %d, want 7", page.Serial)
 	}
+}
+
+func textFrame(t *testing.T, tag *id3v2.Tag, id string) string {
+	t.Helper()
+	frame, ok := tag.GetLastFrame(id).(id3v2.TextFrame)
+	if !ok {
+		t.Fatalf("missing text frame %s", id)
+	}
+	return frame.Text
 }
 
 func tinyJPEG(t *testing.T) []byte {

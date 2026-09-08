@@ -29,21 +29,22 @@ func TestVorbisPictureEncodesJPEG(t *testing.T) {
 	}
 }
 
-func TestVorbisPictureOmitsLargeImages(t *testing.T) {
-	img := image.NewRGBA(image.Rect(0, 0, 512, 512))
-	for y := 0; y < 512; y++ {
-		for x := 0; x < 512; x++ {
-			img.Set(x, y, color.RGBA{R: uint8(x), G: uint8(y), A: 255})
+func TestVorbisPictureFitsCap(t *testing.T) {
+	img := image.NewRGBA(image.Rect(0, 0, 1024, 1024))
+	for y := 0; y < 1024; y++ {
+		for x := 0; x < 1024; x++ {
+			img.Set(x, y, color.RGBA{R: uint8(x), G: uint8(y), B: uint8(x + y), A: 255})
 		}
 	}
 	var buf bytes.Buffer
-	if err := jpeg.Encode(&buf, img, &jpeg.Options{Quality: 90}); err != nil {
+	if err := jpeg.Encode(&buf, img, &jpeg.Options{Quality: 100}); err != nil {
 		t.Fatalf("jpeg: %v", err)
 	}
-	if len(buf.Bytes()) <= maxVorbisPictureBytes/2 {
-		t.Fatalf("test jpeg too small (%d) to exercise the cap", buf.Len())
+	got := vorbisPicture(&Artwork{Data: buf.Bytes(), MimeType: "image/jpeg"})
+	if got == "" {
+		t.Fatal("cover must be written into OpusTags")
 	}
-	if got := vorbisPicture(&Artwork{Data: buf.Bytes(), MimeType: "image/jpeg"}); got != "" {
-		t.Fatal("large covers must not be written into live OpusTags")
+	if len(got) > maxVorbisPictureBytes {
+		t.Fatalf("picture is %d bytes, cap is %d", len(got), maxVorbisPictureBytes)
 	}
 }

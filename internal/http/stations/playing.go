@@ -61,9 +61,16 @@ type PlayingTrack struct {
 	Title       string `json:"title,omitempty"`
 	Artist      string `json:"artist,omitempty"`
 	Album       string `json:"album,omitempty"`
+	AlbumArtist string `json:"album_artist,omitempty"`
+	Composer    string `json:"composer,omitempty"`
 	Genre       string `json:"genre,omitempty"`
+	Copyright   string `json:"copyright,omitempty"`
+	Date        string `json:"date,omitempty"`
 	Year        int    `json:"year,omitempty"`
+	Track       string `json:"track,omitempty"`
 	TrackNumber int    `json:"track_number,omitempty"`
+	Disc        string `json:"disc,omitempty"`
+	DiscNumber  int    `json:"disc_number,omitempty"`
 	// Path is the station-relative or filesystem path of the audio file.
 	Path     string          `json:"path,omitempty"`
 	MimeType string          `json:"mime_type,omitempty"`
@@ -202,9 +209,16 @@ func playingTrack(song *queue.Song, playhead *player.Snapshot) *PlayingTrack {
 		Title:       song.Title,
 		Artist:      song.Artist,
 		Album:       song.Album,
+		AlbumArtist: song.AlbumArtist,
+		Composer:    song.Composer,
 		Genre:       song.Genre,
+		Copyright:   song.Copyright,
+		Date:        song.Date,
 		Year:        song.Year,
+		Track:       song.Track,
 		TrackNumber: song.TrackNumber,
+		Disc:        song.Disc,
+		DiscNumber:  song.DiscNumber,
 		Path:        song.Path,
 		MimeType:    song.MimeType,
 		Artwork:     playingArtwork(song.Artwork),

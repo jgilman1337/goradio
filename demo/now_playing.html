@@ -188,6 +188,7 @@
 			</button>
 		</div>
 		<audio id="player" preload="auto"></audio>
+		<script src="https://cdn.jsdelivr.net/npm/icecast-metadata-player@1.17.13/build/icecast-metadata-player-1.17.13.main.min.js"></script>
 		<div class="progress">
 			<div class="bar">
 				<div class="bar-fill" id="fill"></div>
@@ -204,7 +205,6 @@
 		<script type="module">
 			import { parseBuffer, selectCover } from "https://cdn.jsdelivr.net/npm/music-metadata@11.10.3/+esm";
 			import { VorbisPictureToken } from "https://cdn.jsdelivr.net/npm/music-metadata@11.10.3/lib/ogg/vorbis/Vorbis.js/+esm";
-			import { IcecastReadableStream } from "https://cdn.jsdelivr.net/npm/icecast-metadata-js@1.2.9/browser.js/+esm";
 
 			const params = new URLSearchParams(location.search);
 			const stationID = params.get("station") || "lithu";
@@ -240,14 +240,13 @@
 			let streamTags = { title: "", artist: "", album: "" };
 			let tagBytes = new Uint8Array(0);
 			let parseQueued = false;
-			let tagAbort = null;
 			let coverObjectURL = "";
 			let coverKey = "";
-			let tagsLocked = false;
 			let lastQueueSig = "";
-			let tagReaderStarted = false;
-			let heardLocked = false;
-			const tagByteLimit = 64 * 1024;
+			let ice = null;
+			let streamDurationMS = 0;
+			const tagByteLimit = 256 * 1024;
+			const opusHeadBytes = [0x4f, 0x70, 0x75, 0x73, 0x48, 0x65, 0x61, 0x64];
 
 			function formatMS(ms) {
 				if (!Number.isFinite(ms) || ms < 0) {
@@ -407,6 +406,17 @@
 			}
 
 			function stationPositionMS() {
+				if (hasStreamTags) {
+					const total = streamDurationMS || 0;
+					let position = displayedPositionMS();
+					if (position < 0) {
+						position = 0;
+					}
+					if (total > 0 && position > total) {
+						position = total;
+					}
+					return { position, total };
+				}
 				if (!snap || !snap.current || !snap.current.duration) {
 					return { position: 0, total: 0 };
 				}
@@ -457,14 +467,7 @@
 			}
 
 			function paintClock() {
-				const { total } = stationPositionMS();
-				let position = displayedPositionMS();
-				if (position < 0) {
-					position = 0;
-				}
-				if (total > 0 && position > total) {
-					position = total;
-				}
+				const { position, total } = stationPositionMS();
 				elapsedEl.textContent = formatMS(position);
 				durationEl.textContent = formatMS(total);
 				fillEl.style.width = (total > 0 ? (position / total) * 100 : 0) + "%";
@@ -472,25 +475,17 @@
 
 			function applySnapshot(nextSnap) {
 				renderNext(nextSnap && nextSnap.queue ? nextSnap.queue.next : []);
-				if (heardLocked && snap) {
-					snap = Object.assign({}, snap, {
-						playing: nextSnap.playing,
-						listeners: nextSnap.listeners,
-						queue: nextSnap.queue,
-					});
-					paintClock();
-					return;
-				}
-				const newSong = !snap || nextSnap.song_epoch !== songEpoch ||
-					trackKey(nextSnap.current) !== trackKey(snap.current);
-				if (newSong) {
+				if (!hasStreamTags) {
+					const newSong = !snap || nextSnap.song_epoch !== songEpoch ||
+						trackKey(nextSnap.current) !== trackKey(snap.current);
 					songEpoch = nextSnap.song_epoch;
 					snap = nextSnap;
-					syncClockToStation();
+					if (newSong) {
+						syncClockToStation();
+					}
 				} else {
 					snap = nextSnap;
 				}
-				heardLocked = true;
 				renderNowPlaying();
 				paintClock();
 			}
@@ -514,15 +509,17 @@
 				const album = hasStreamTags ? streamTags.album : ((ws && ws.album) || "");
 				if (coverObjectURL) {
 					setCover(coverEl, coverObjectURL, title, coverKey);
-				} else if (!hasStreamTags) {
+				} else if (!isOpus) {
 					setCover(coverEl, artSrc(ws), title, artKey(ws));
+				} else {
+					setCover(coverEl, "", title, "opus-empty");
 				}
 				titleEl.textContent = title || "Nothing playing";
 				bylineEl.textContent = [artist, album].filter(Boolean).join(" — ");
 			}
 
 			function syncPlayButton() {
-				const paused = player.paused;
+				const paused = !(ice && (ice.state === "playing" || ice.state === "loading" || ice.state === "retrying")) && player.paused;
 				playBtn.hidden = !paused;
 				playBtn.setAttribute("aria-label", paused ? "Play" : "Pause");
 			}
@@ -547,31 +544,43 @@
 				return true;
 			}
 
-			function resetStreamIdentity() {
-				hasStreamTags = false;
-				streamTags = { title: "", artist: "", album: "" };
-				tagsLocked = false;
-				heardLocked = false;
-				setStreamCover(null);
-				resetTagBuffer();
-			}
-
-			function lockHeardIdentity() {
-				heardLocked = true;
-				tagsLocked = true;
-				if (tagAbort) {
-					tagAbort.abort();
-					tagAbort = null;
-				}
-				resetTagBuffer();
-			}
-
 			function resetTagBuffer() {
 				tagBytes = new Uint8Array(0);
 			}
 
+			function indexOfBytes(hay, needle) {
+				if (!hay || !needle || hay.length < needle.length) {
+					return -1;
+				}
+				outer: for (let i = 0; i <= hay.length - needle.length; i++) {
+					for (let j = 0; j < needle.length; j++) {
+						if (hay[i + j] !== needle[j]) {
+							continue outer;
+						}
+					}
+					return i;
+				}
+				return -1;
+			}
+
 			function appendTagBytes(chunk) {
-				if (tagsLocked || isOpus || !chunk || !chunk.length || tagBytes.length >= tagByteLimit) {
+				if (!chunk || !chunk.length) {
+					return;
+				}
+				const opusHeadAt = indexOfBytes(chunk, opusHeadBytes);
+				const id3At = indexOfBytes(chunk, [0x49, 0x44, 0x33]);
+				let start = 0;
+				if (opusHeadAt >= 0) {
+					resetTagBuffer();
+					start = opusHeadAt;
+				} else if (!isOpus && id3At >= 0) {
+					resetTagBuffer();
+					start = id3At;
+				}
+				if (start > 0) {
+					chunk = chunk.subarray(start);
+				}
+				if (tagBytes.length >= tagByteLimit) {
 					return;
 				}
 				const take = Math.min(chunk.length, tagByteLimit - tagBytes.length);
@@ -587,151 +596,205 @@
 
 			async function parseStreamTags() {
 				parseQueued = false;
-				if (tagsLocked || tagBytes.length < 64) {
+				if (tagBytes.length < 64) {
 					return;
 				}
 				try {
 					const parsed = await parseBuffer(tagBytes, { mimeType: streamMime }, { duration: false });
 					applyParsedTags(parsed);
 				} catch (err) {
-					// Incomplete headers until the first ID3 tag or OpusTags page arrives.
+					// Incomplete headers until the next ID3 tag arrives.
 				}
 			}
 
+			function durationMSFromMeta(meta) {
+				if (!meta) {
+					return 0;
+				}
+				const firstVal = (value) => Array.isArray(value) ? value[0] : value;
+				const ms = Number(firstVal(meta.DURATION_MS || meta.duration_ms || meta.TLEN || meta.tlen));
+				if (Number.isFinite(ms) && ms > 0) {
+					return Math.round(ms);
+				}
+				const sec = Number(firstVal(meta.DURATION || meta.duration));
+				if (Number.isFinite(sec) && sec > 0) {
+					return Math.round(sec * 1000);
+				}
+				return 0;
+			}
+
+			function durationMSFromParsed(parsed) {
+				if (!parsed) {
+					return 0;
+				}
+				const native = parsed.native || {};
+				for (const frames of Object.values(native)) {
+					for (const frame of frames || []) {
+						const id = String(frame.id || "").toUpperCase();
+						const value = frame.value;
+						if (id === "DURATION_MS" || id === "TLEN") {
+							const ms = Number(String(value).split("/")[0]);
+							if (Number.isFinite(ms) && ms > 0) {
+								return Math.round(ms);
+							}
+						}
+						if (id === "DURATION") {
+							const sec = Number(String(value).split("/")[0]);
+							if (Number.isFinite(sec) && sec > 0) {
+								return Math.round(sec * 1000);
+							}
+						}
+					}
+				}
+				return 0;
+			}
+
 			function applyParsedTags(parsed) {
-				if (!wantPlay || tagsLocked) {
+				if (!wantPlay) {
 					return;
 				}
 				const common = parsed && parsed.common;
 				if (!common) {
 					return;
 				}
-				const title = common.title || "";
-				const artist = common.artist || "";
-				const album = common.album || "";
+				applyIdentity({
+					title: common.title || "",
+					artist: common.artist || "",
+					album: common.album || "",
+					cover: selectCover(common.picture),
+					durationMS: durationMSFromParsed(parsed),
+				});
+			}
+
+			function applyIcecastMetadata(meta) {
+				if (!wantPlay || !meta) {
+					return;
+				}
+				let cover = null;
+				if (meta.METADATA_BLOCK_PICTURE) {
+					try {
+						cover = VorbisPictureToken.fromBase64(String(meta.METADATA_BLOCK_PICTURE).split(";")[0]);
+					} catch (err) {
+						cover = null;
+					}
+				}
+				applyIdentity({
+					title: meta.TITLE || meta.title || meta.StreamTitle || "",
+					artist: meta.ARTIST || meta.artist || "",
+					album: meta.ALBUM || meta.album || "",
+					cover,
+					durationMS: durationMSFromMeta(meta),
+				});
+			}
+
+			function applyIdentity({ title, artist, album, cover, durationMS }) {
+				const nextTitle = title || streamTags.title;
+				const nextArtist = artist || streamTags.artist;
+				const nextAlbum = album || streamTags.album;
+				const first = !hasStreamTags && !!(title || artist || album);
+				const songChanged = hasStreamTags && (
+					(title && title !== streamTags.title) ||
+					(artist && artist !== streamTags.artist)
+				);
 				let changed = false;
 				if (title || artist || album) {
 					hasStreamTags = true;
-					if (streamTags.title !== title || streamTags.artist !== artist || streamTags.album !== album) {
-						streamTags = { title, artist, album };
+					if (streamTags.title !== nextTitle || streamTags.artist !== nextArtist || streamTags.album !== nextAlbum) {
+						streamTags = { title: nextTitle, artist: nextArtist, album: nextAlbum };
 						changed = true;
 					}
 				}
-				const cover = selectCover(common.picture);
+				if (first || songChanged) {
+					clockPos = 0;
+					clockWall = Date.now();
+					if (wantPlay && icePlaying()) {
+						clockFrozen = false;
+					}
+					setStreamCover(null);
+					changed = true;
+				}
+				if (durationMS > 0 && durationMS !== streamDurationMS) {
+					streamDurationMS = durationMS;
+					changed = true;
+				}
 				if (cover && cover.data) {
 					changed = setStreamCover(cover) || changed;
 				}
 				if (changed) {
 					renderNowPlaying();
-				}
-				if (hasStreamTags) {
-					lockHeardIdentity();
+					paintClock();
 				}
 			}
 
-			function applyIcecastMetadata(meta) {
-				if (!wantPlay || tagsLocked || !meta) {
-					return;
-				}
-				const title = meta.TITLE || meta.title || meta.StreamTitle || "";
-				const artist = meta.ARTIST || meta.artist || "";
-				const album = meta.ALBUM || meta.album || "";
-				let changed = false;
-				if (title || artist || album) {
-					hasStreamTags = true;
-					if (streamTags.title !== title || streamTags.artist !== artist || streamTags.album !== album) {
-						streamTags = { title, artist, album };
-						changed = true;
-					}
-				}
-				if (meta.METADATA_BLOCK_PICTURE) {
-					try {
-						changed = setStreamCover(VorbisPictureToken.fromBase64(String(meta.METADATA_BLOCK_PICTURE).split(";")[0])) || changed;
-					} catch (err) {
-						// Keep the last good cover; websocket fallback stays if none.
-					}
-				}
-				if (changed) {
-					renderNowPlaying();
-				}
-				if (hasStreamTags) {
-					lockHeardIdentity();
-				}
+			function icePlaying() {
+				const state = ice && ice.state;
+				return state === "playing" || state === "loading" || state === "retrying";
 			}
 
-			function listenSrc() {
-				return listenURL + "?t=" + Date.now();
-			}
-
-			function startTagReader() {
-				if (tagsLocked || tagAbort) {
-					return;
+			function ensureIcecastPlayer() {
+				if (ice) {
+					return ice;
 				}
-				tagAbort = new AbortController();
-				resetTagBuffer();
-				const signal = tagAbort.signal;
-				fetch(listenURL, { signal }).then(async (res) => {
-					const icecast = new IcecastReadableStream(res, {
-						metadataTypes: isOpus ? ["ogg"] : [],
-						icyDetectionTimeout: 0,
-						onMetadata: (value) => {
-							applyIcecastMetadata(value && (value.metadata || value));
-						},
-						onStream: (value) => {
-							const chunk = value && value.stream;
-							if (chunk && chunk.length) {
-								appendTagBytes(chunk);
-							}
-						},
-					});
-					await icecast.startReading();
-				}).catch((err) => {
-					if (err && err.name === "AbortError") {
-						return;
-					}
-					console.error("stream tags", err);
+				const IcecastMetadataPlayer = window.IcecastMetadataPlayer;
+				if (typeof IcecastMetadataPlayer !== "function") {
+					throw new Error("IcecastMetadataPlayer failed to load");
+				}
+				ice = new IcecastMetadataPlayer(listenURL, {
+					audioElement: player,
+					metadataTypes: isOpus ? ["ogg"] : [],
+					icyDetectionTimeout: 0,
+					playbackMethod: "mediasource",
+					enableCodecUpdate: true,
+					onMetadata: applyIcecastMetadata,
+					onStream: (data) => {
+						let chunk = data && (data.stream || data);
+						if (chunk instanceof ArrayBuffer) {
+							chunk = new Uint8Array(chunk);
+						} else if (chunk && !(chunk instanceof Uint8Array) && ArrayBuffer.isView(chunk)) {
+							chunk = new Uint8Array(chunk.buffer, chunk.byteOffset, chunk.byteLength);
+						}
+						if (chunk && chunk.length) {
+							appendTagBytes(chunk);
+						}
+					},
+					onPlay: () => {
+						unfreezeClock();
+						syncPlayButton();
+					},
+					onStop: () => {
+						syncPlayButton();
+						if (!wantPlay) {
+							freezeClock();
+						}
+					},
+					onError: (message, err) => {
+						console.error("stream", message, err || "");
+					},
 				});
+				return ice;
 			}
 
 			function startAudio() {
 				wantPlay = true;
-				tagReaderStarted = false;
-				syncClockToStation();
-				player.src = listenSrc();
-				player.play().then(syncPlayButton).catch(syncPlayButton);
-			}
-
-			function onListenEOF() {
-				if (tagAbort) {
-					tagAbort.abort();
-					tagAbort = null;
+				if (!hasStreamTags) {
+					syncClockToStation();
 				}
-				if (!wantPlay) {
-					return;
-				}
-				resetStreamIdentity();
-				if (liveSnap) {
-					applySnapshot(liveSnap);
-				} else {
-					renderNowPlaying();
-				}
-				startAudio();
+				ensureIcecastPlayer().play().then(syncPlayButton).catch(syncPlayButton);
 			}
 
 			function toggleAudio() {
-				if (!player.paused) {
+				if (icePlaying()) {
 					wantPlay = false;
-					if (tagAbort) {
-						tagAbort.abort();
-						tagAbort = null;
+					if (ice) {
+						ice.stop();
+					} else {
+						player.pause();
 					}
-					player.pause();
 					freezeClock();
 					syncPlayButton();
 					return;
 				}
 				wantPlay = true;
-				heardLocked = false;
 				if (liveSnap) {
 					applySnapshot(liveSnap);
 				}
@@ -748,20 +811,6 @@
 					freezeClock();
 				}
 				syncPlayButton();
-			});
-			function maybeStartTagReader() {
-				if (wantPlay && !tagReaderStarted) {
-					tagReaderStarted = true;
-					startTagReader();
-				}
-			}
-			player.addEventListener("playing", maybeStartTagReader);
-			player.addEventListener("canplay", maybeStartTagReader);
-			player.addEventListener("ended", onListenEOF);
-			player.addEventListener("error", () => {
-				if (wantPlay) {
-					window.setTimeout(onListenEOF, 1500);
-				}
 			});
 
 			function connect() {

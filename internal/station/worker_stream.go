@@ -4,6 +4,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/jgilman1337/goradio/internal/queue"
@@ -139,14 +140,11 @@ func (s *Station) finishCurrentSong(source io.Closer, opusHeaders *stream.OpusPr
 	if source != nil {
 		source.Close()
 	}
-	if s.Stream != nil {
+	if s.Stream != nil && opusHeaders != nil {
 		if eos := opusHeaders.EndOfStream(); len(eos) > 0 {
 			// Ogg EOS is the song-boundary pulse for Opus listeners.
 			s.Stream.Publish(eos)
 		}
-		// HTML5 <audio> will not start the next Ogg logical stream on the
-		// same HTTP body. End the response so the player reconnects.
-		s.Stream.DisconnectListeners()
 	}
 
 	logger := s.Logger.With("worker", "stream")
@@ -173,5 +171,31 @@ func encodeSongID3(song *ffmpeg.Metadata) []byte {
 			mime = http.DetectContentType(picture)
 		}
 	}
-	return stream.EncodeID3v2(song.Title, song.Artist, song.Album, picture, mime)
+	date := song.Date
+	if date == "" && song.Year > 0 {
+		date = strconv.Itoa(song.Year)
+	}
+	track := song.Track
+	if track == "" && song.TrackNumber > 0 {
+		track = strconv.Itoa(song.TrackNumber)
+	}
+	disc := song.Disc
+	if disc == "" && song.DiscNumber > 0 {
+		disc = strconv.Itoa(song.DiscNumber)
+	}
+	return stream.EncodeID3v2(stream.ID3Tag{
+		Title:       song.Title,
+		Artist:      song.Artist,
+		Album:       song.Album,
+		AlbumArtist: song.AlbumArtist,
+		Composer:    song.Composer,
+		Genre:       song.Genre,
+		Date:        date,
+		Copyright:   song.Copyright,
+		Track:       track,
+		Disc:        disc,
+		LengthMS:    song.PlayableDuration().Milliseconds(),
+		Picture:     picture,
+		PictureMIME: mime,
+	})
 }
