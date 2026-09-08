@@ -355,6 +355,34 @@ func (p *Playhead) TotalLength() time.Duration {
 	return p.config.TotalLength
 }
 
+// Snapshot is a consistent view of playhead clock state. HTTP and a future
+// websocket handler should read this instead of calling Position, Remaining,
+// and Playing separately.
+type Snapshot struct {
+	Playing     bool
+	Position    time.Duration
+	Remaining   time.Duration
+	TotalLength time.Duration
+	Listeners   int
+	HasSong     bool
+}
+
+// Snapshot returns position, remaining time, and listener state from one lock.
+func (p *Playhead) Snapshot() Snapshot {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+
+	position := p.positionLocked()
+	return Snapshot{
+		Playing:     p.running,
+		Position:    position,
+		Remaining:   p.remainingLocked(position),
+		TotalLength: p.config.TotalLength,
+		Listeners:   p.listeners,
+		HasSong:     p.hasSong,
+	}
+}
+
 // pauseIfIdle announces the current position if the same idle period is
 // still active when the timer fires.
 func (p *Playhead) pauseIfIdle(token uint64) {

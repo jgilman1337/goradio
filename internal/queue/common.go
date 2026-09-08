@@ -46,6 +46,19 @@ func randomIndex(count int) (int, error) {
 	return int(value.Int64()), nil
 }
 
+func hasArtwork(art *ffmpeg.Artwork) bool {
+	return art != nil && (len(art.Data) > 0 || art.MimeType != "")
+}
+
+// ensureArtwork copies station fallback onto a song that has no art.
+func (q *Queue) ensureArtwork(song *Song) {
+	if q == nil || song == nil || hasArtwork(song.Artwork) || !hasArtwork(q.artwork) {
+		return
+	}
+	art := *q.artwork
+	song.Artwork = &art
+}
+
 // resolveArtwork resolves the artwork for a song.
 func resolveArtwork(source *ffmpeg.Artwork, fallback *ffmpeg.Artwork) (*ffmpeg.Artwork, error) {
 	if fallback == nil {

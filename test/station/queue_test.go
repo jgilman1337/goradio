@@ -148,6 +148,74 @@ func TestPlayRewindsToPlayableDuration(t *testing.T) {
 	}
 }
 
+func TestQueueSnapshotOrdersHistoryAndUpcoming(t *testing.T) {
+	q := queue.New(queue.Config{PrevQueueSize: 2, NextQueueSize: 2})
+	current := &queue.Song{Path: "now.mp3", Title: "Now"}
+	older := &queue.Song{Path: "older.mp3", Title: "Older"}
+	newer := &queue.Song{Path: "newer.mp3", Title: "Newer"}
+	firstNext := &queue.Song{Path: "next1.mp3", Title: "Next1"}
+	secondNext := &queue.Song{Path: "next2.mp3", Title: "Next2"}
+
+	q.CurrentSong = current
+	q.PrevSongs.TryWriteOne(older)
+	q.PrevSongs.TryWriteOne(newer)
+	q.NextSongs.TryWriteOne(firstNext)
+	q.NextSongs.TryWriteOne(secondNext)
+
+	snap := q.Snapshot()
+	if snap.Current != current {
+		t.Fatal("snapshot current is not the playing song")
+	}
+	if len(snap.Previous) != 2 || snap.Previous[0] != newer || snap.Previous[1] != older {
+		t.Fatalf("previous = %v, want newest first", titles(snap.Previous))
+	}
+	if len(snap.Next) != 2 || snap.Next[0] != firstNext || snap.Next[1] != secondNext {
+		t.Fatalf("next = %v, want play order", titles(snap.Next))
+	}
+}
+
+func TestEnqueueAppliesFallbackArtwork(t *testing.T) {
+	fallback := &ffmpeg.Artwork{MimeType: "image/png", Width: 320, Height: 180}
+	q := queue.New(queue.Config{
+		PrevQueueSize: 1,
+		NextQueueSize: 1,
+		Artwork:       fallback,
+	})
+
+	q.SetCurrent(&queue.Song{Path: "now.mp3"})
+	if err := q.EnqueueNext(&queue.Song{Path: "next.mp3"}); err != nil {
+		t.Fatalf("EnqueueNext: %v", err)
+	}
+
+	if q.CurrentSong.Artwork == nil || q.CurrentSong.Artwork.MimeType != "image/png" {
+		t.Fatalf("current artwork = %+v, want fallback", q.CurrentSong.Artwork)
+	}
+	next, err := q.NextSongs.TryReadOne()
+	if err != nil {
+		t.Fatalf("read next: %v", err)
+	}
+	if next.Artwork == nil || next.Artwork.Width != 320 || next.Artwork.Height != 180 {
+		t.Fatalf("next artwork = %+v, want fallback dimensions", next.Artwork)
+	}
+
+	embedded := &queue.Song{
+		Path:    "cover.mp3",
+		Artwork: &ffmpeg.Artwork{MimeType: "image/jpeg", Width: 100, Height: 100, Data: []byte{1}},
+	}
+	q.SetCurrent(embedded)
+	if q.CurrentSong.Artwork.MimeType != "image/jpeg" || q.CurrentSong.Artwork.Width != 100 {
+		t.Fatalf("embedded artwork was replaced: %+v", q.CurrentSong.Artwork)
+	}
+}
+
+func titles(songs []*queue.Song) []string {
+	out := make([]string, len(songs))
+	for i, song := range songs {
+		out[i] = song.Title
+	}
+	return out
+}
+
 func TestLoadNextResolvesDemoSong(t *testing.T) {
 	_, testFile, _, ok := runtime.Caller(0)
 	if !ok {

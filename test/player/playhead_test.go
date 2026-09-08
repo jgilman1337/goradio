@@ -213,3 +213,32 @@ func TestPlayheadSeek(t *testing.T) {
 		t.Fatalf("position after seek = %s, want 10.5s", got)
 	}
 }
+
+func TestPlayheadSnapshotIsConsistent(t *testing.T) {
+	clock := &testClock{now: time.Unix(0, 0)}
+	p := player.NewPlayheadWithConfig(player.Config{
+		Clock:       clock,
+		TotalLength: 30 * time.Second,
+		PauseAfter:  -1,
+	})
+	p.Rewind(30 * time.Second)
+	p.AddListener()
+	clock.Advance(5 * time.Second)
+
+	snap := p.Snapshot()
+	if !snap.Playing {
+		t.Fatal("snapshot playing = false")
+	}
+	if snap.Position != 5*time.Second {
+		t.Fatalf("snapshot position = %s, want 5s", snap.Position)
+	}
+	if snap.Remaining != 25*time.Second {
+		t.Fatalf("snapshot remaining = %s, want 25s", snap.Remaining)
+	}
+	if snap.Listeners != 1 {
+		t.Fatalf("snapshot listeners = %d, want 1", snap.Listeners)
+	}
+	if snap.TotalLength != 30*time.Second {
+		t.Fatalf("snapshot length = %s, want 30s", snap.TotalLength)
+	}
+}

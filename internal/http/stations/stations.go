@@ -14,9 +14,10 @@ const (
 	// Prefix is the common path prefix for station routes.
 	Prefix = "/stations"
 
-	listPattern   = "/"
-	infoPattern   = "/{id}/info"
-	listenPattern = "/{id}/listen"
+	listPattern    = "/"
+	infoPattern    = "/{id}/info"
+	listenPattern  = "/{id}/listen"
+	playingPattern = "/{id}/playing"
 
 	// ListPath is the path for the station list handler.
 	ListPath = Prefix
@@ -26,6 +27,9 @@ const (
 
 	// ListenPath is the path for the station audio stream handler.
 	ListenPath = Prefix + listenPattern
+
+	// PlayingPath is the path for the now-playing handler.
+	PlayingPath = Prefix + playingPattern
 )
 
 // Handler serves HTTP routes under /stations.
@@ -61,6 +65,7 @@ func (h *Handler) RegisterRoutes(router chi.Router) {
 	router.Get(ListPath, h.ServeList)
 	router.Route(Prefix, func(r chi.Router) {
 		r.Get(infoPattern, h.ServeInfo)
+		r.Get(playingPattern, h.ServePlaying)
 		r.Get(listenPattern, h.ServeListen)
 	})
 }

@@ -32,12 +32,12 @@ func (q *Queue) Play(playhead *player.Playhead) error {
 	}
 
 	if q.CurrentSong != nil {
-		if err := q.PrevSongs.TryWriteOne(q.CurrentSong); err != nil {
+		if err := q.EnqueuePrev(q.CurrentSong); err != nil {
 			return fmt.Errorf("station: enqueue previous song: %w", err)
 		}
 	}
 
-	q.CurrentSong = next
+	q.setCurrent(next)
 
 	loadErr := q.LoadNext()
 	if playhead != nil {

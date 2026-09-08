@@ -50,8 +50,7 @@ func (q *Queue) LoadNext() error {
 		return fmt.Errorf("station: resolve song %q: %w", path, err)
 	}
 
-	//Enqueue the song in the next-song buffer.
-	if err := q.NextSongs.TryWriteOne(song); err != nil {
+	if err := q.EnqueueNext(song); err != nil {
 		return fmt.Errorf("station: enqueue song %q: %w", path, err)
 	}
 
