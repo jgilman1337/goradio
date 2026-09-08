@@ -20,11 +20,13 @@ var (
 // to the start of the new current song. Call this when playback is ready to
 // start and again when the current song ends.
 func (q *Queue) Play(playhead *player.Playhead) error {
+	// Commit the queue transition while holding q.mu, but do not hold it
+	// while loading metadata for the replacement next song. LoadNext may
+	// call recentSongPaths, which takes q.mu.RLock.
 	q.mu.Lock()
-	defer q.mu.Unlock()
-
 	next, err := q.NextSongs.TryReadOne()
 	if err != nil {
+		q.mu.Unlock()
 		if errors.Is(err, argcv.ErrIsEmpty) {
 			return ErrNoNextSong
 		}
@@ -34,18 +36,22 @@ func (q *Queue) Play(playhead *player.Playhead) error {
 	// Keep the song that just finished in history, with fallback art if needed.
 	if q.CurrentSong != nil {
 		if err := q.EnqueuePrev(q.CurrentSong); err != nil {
+			q.mu.Unlock()
 			return fmt.Errorf("station: enqueue previous song: %w", err)
 		}
 	}
 
 	q.setCurrent(next)
+	current := q.CurrentSong
+	q.mu.Unlock()
 
-	// Refill upcoming after promoting next; Rewind even if refill fails so
-	// the current song can still play.
+	// Refill upcoming after promoting next. This must happen outside q.mu
+	// because LoadNext may inspect the queue under a read lock. Rewind even
+	// if refill fails so the current song can still play.
 	loadErr := q.LoadNext()
 	if playhead != nil {
 		// Rewind uses audible length; OnSong then wakes websocket clients.
-		playhead.Rewind(q.CurrentSong.PlayableDuration())
+		playhead.Rewind(current.PlayableDuration())
 	}
 	if loadErr != nil {
 		return fmt.Errorf("station: replenish next song: %w", loadErr)
@@ -57,7 +63,7 @@ func (q *Queue) Play(playhead *player.Playhead) error {
 // AdvanceAtSongEnd advances to the next song after the current source is exhausted.
 // It returns true when a new song was started.
 func (q *Queue) AdvanceAtSongEnd(playhead *player.Playhead) (bool, error) {
-	if q.CurrentSong == nil {
+	if !q.HasCurrentSong() {
 		return false, nil
 	}
 
