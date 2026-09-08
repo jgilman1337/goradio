@@ -80,6 +80,7 @@ func main() {
 	case sig := <-shutdownSignals:
 		log.Info("shutting down server", "signal", sig.String())
 
+		stationHandler.Close()
 		shutdownContext, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		if err := server.Shutdown(shutdownContext); err != nil {

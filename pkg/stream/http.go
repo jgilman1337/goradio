@@ -177,6 +177,14 @@ func (s *HTTPStream) Publish(audio []byte) {
 	}
 }
 
+// Close disconnects all currently connected clients.
+func (s *HTTPStream) Close() {
+	for item := range s.clients.IterBuffered() {
+		item.Val.Close()
+		s.clients.Remove(item.Key)
+	}
+}
+
 // ServeHTTP registers the request as a client and streams subsequently
 // published audio to it until the request is canceled, the client disconnects,
 // or its queue overflows. It writes the configured headers and flushes every

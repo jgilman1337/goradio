@@ -1,6 +1,7 @@
 package http
 
 import (
+	"encoding/json"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -12,9 +13,12 @@ import (
 	cmap "github.com/orcaman/concurrent-map/v2"
 )
 
-// StationHandlerPath is the path for the station handler.
+// StationListenHandlerPath is the path for the station audio stream handler.
 // The router builder in this package will use this path to build the router.
-const StationHandlerPath = "/stations/{id}"
+const StationListenHandlerPath = "/stations/{id}/listen"
+
+// StationInfoHandlerPath is the path for the station manifest handler.
+const StationInfoHandlerPath = "/stations/{id}/info"
 
 // StationHandler serves the encoded audio stream for a station selected by ID.
 type StationHandler struct {
@@ -40,6 +44,14 @@ func NewStationHandler(store *station.Store, logger *slog.Logger) *StationHandle
 		store:   store,
 		logger:  logger,
 		streams: cmap.New[*stream.HTTPStream](),
+	}
+}
+
+// Close disconnects all clients from all station streams.
+func (h *StationHandler) Close() {
+	for item := range h.streams.IterBuffered() {
+		item.Val.Close()
+		h.streams.Remove(item.Key)
 	}
 }
 
@@ -101,11 +113,31 @@ func (h *StationHandler) Publish(stationID string, audio []byte) bool {
 
 // RegisterRoutes registers the station stream routes on router.
 func (h *StationHandler) RegisterRoutes(router chi.Router) {
-	router.Get(StationHandlerPath, h.ServeHTTP)
+	router.Get(StationListenHandlerPath, h.ServeHTTPListen)
+	router.Get(StationInfoHandlerPath, h.ServeInfoHTTP)
 }
 
-// ServeHTTP selects a station by URL ID and streams its audio.
-func (h *StationHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+// ServeInfoHTTP writes the station manifest as JSON.
+func (h *StationHandler) ServeInfoHTTP(w http.ResponseWriter, r *http.Request) {
+	//Get the station ID from the URL.
+	stationID := chi.URLParam(r, "id")
+
+	//Get the station from the store.
+	current, ok := h.store.Get(stationID)
+	if !ok || current == nil || current.Manifest == nil {
+		http.NotFound(w, r)
+		return
+	}
+
+	//Write the station manifest as JSON.
+	w.Header().Set("Content-Type", "application/json")
+	if err := json.NewEncoder(w).Encode(current.Manifest); err != nil {
+		http.Error(w, "failed to encode station manifest", http.StatusInternalServerError)
+	}
+}
+
+// ServeHTTPListen selects a station by URL ID and streams its audio.
+func (h *StationHandler) ServeHTTPListen(w http.ResponseWriter, r *http.Request) {
 	//Get the station ID from the URL.
 	stationID := chi.URLParam(r, "id")
 	if stationID == "" {
