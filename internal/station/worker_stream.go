@@ -1,9 +1,12 @@
 package station
 
 import (
+	"errors"
 	"io"
-	"os"
 	"time"
+
+	"github.com/jgilman1337/goradio/internal/queue"
+	"github.com/jgilman1337/goradio/pkg/ffmpeg"
 )
 
 const streamPollInterval = 100 * time.Millisecond
@@ -14,12 +17,12 @@ func (s *Station) runStreamWorker() {
 	buffer := make([]byte, s.Stream.ChunkSize())
 	chunkDuration := time.Second
 
-	var file *os.File
+	var source io.ReadCloser
 	var currentPath string
 
 	defer func() {
-		if file != nil {
-			file.Close()
+		if source != nil {
+			source.Close()
 		}
 	}()
 
@@ -35,32 +38,56 @@ func (s *Station) runStreamWorker() {
 			continue
 		}
 
-		path := s.Queue.CurrentSongPath()
+		song := s.Queue.Current()
+		if song == nil {
+			time.Sleep(streamPollInterval)
+			continue
+		}
+		path := song.Path
+		if path == "" {
+			path = song.Filename
+		}
 		if path == "" {
 			time.Sleep(streamPollInterval)
 			continue
 		}
 
 		if path != currentPath {
-			if file != nil {
-				file.Close()
-				file = nil
+			if source != nil {
+				source.Close()
+				source = nil
 			}
 
-			f, err := os.Open(path)
+			if s.Manifest == nil || s.Manifest.AudioStream == nil {
+				s.Logger.Error("missing audio stream configuration")
+				time.Sleep(time.Second)
+				continue
+			}
+
+			audio, err := ffmpeg.OpenAudio(song, ffmpeg.TranscodeOptions{
+				Format:     s.Manifest.AudioStream.Format,
+				Bitrate:    s.Manifest.AudioStream.Bitrate,
+				SampleRate: s.Manifest.AudioStream.SampleRate,
+			})
 			if err != nil {
 				s.Logger.Error("failed to open song", "path", path, "error", err)
 				time.Sleep(time.Second)
 				continue
 			}
 
-			file = f
+			source = audio
 			currentPath = path
 		}
 
-		n, err := file.Read(buffer)
+		n, err := source.Read(buffer)
+		if n > 0 {
+			s.Stream.Publish(buffer[:n])
+			time.Sleep(chunkDuration)
+		}
 		if err == io.EOF {
-			time.Sleep(streamPollInterval)
+			s.finishCurrentSong(source)
+			source = nil
+			currentPath = ""
 			continue
 		}
 		if err != nil {
@@ -68,8 +95,21 @@ func (s *Station) runStreamWorker() {
 			time.Sleep(time.Second)
 			continue
 		}
+	}
+}
 
-		s.Stream.Publish(buffer[:n])
-		time.Sleep(chunkDuration)
+func (s *Station) finishCurrentSong(source io.Closer) {
+	if source != nil {
+		source.Close()
+	}
+
+	logger := s.Logger.With("worker", "stream")
+	advanced, err := s.Queue.AdvanceAtSongEnd(s.Playhead)
+	if err != nil && !errors.Is(err, queue.ErrNoSongs) && !errors.Is(err, queue.ErrNoNextSong) {
+		logger.Error("failed to advance queue", "error", err)
+		return
+	}
+	if advanced {
+		logger.Info("now playing", "song", s.Queue.CurrentSongPath())
 	}
 }

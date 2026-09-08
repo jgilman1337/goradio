@@ -46,10 +46,46 @@ type Artwork struct {
 	Height int `json:"height" yaml:"height" mapstructure:"height"`
 }
 
+// PlaybackBounds returns the audible start and end of the media file.
+// Leading silence is skipped at the start; trailing silence is cut at the end.
+func (m *Metadata) PlaybackBounds() (start, end time.Duration) {
+	if m == nil {
+		return 0, 0
+	}
+	return playbackBounds(m.Duration, m.Silence)
+}
+
+// PlayableDuration is the audible length after boundary silence is removed.
+func (m *Metadata) PlayableDuration() time.Duration {
+	start, end := m.PlaybackBounds()
+	if end <= start {
+		return 0
+	}
+	return end - start
+}
+
+func playbackBounds(duration time.Duration, silence *Silence) (start, end time.Duration) {
+	start = 0
+	end = duration
+	if silence == nil {
+		return start, end
+	}
+	if silence.SilenceStart > 0 && silence.SilenceStart < end {
+		start = silence.SilenceStart
+	}
+	if silence.SilenceEnd > 0 && silence.SilenceEnd < end {
+		end = silence.SilenceEnd
+	}
+	if end <= start {
+		return 0, duration
+	}
+	return start, end
+}
+
 // Silence represents the surrounding silence intervals for a media file.
 type Silence struct {
-	// SilenceStart is the start time of the silence.
+	// SilenceStart is when leading silence ends and audible content begins.
 	SilenceStart time.Duration `json:"silence_start" yaml:"silence_start" mapstructure:"silence_start"`
-	// SilenceEnd is the end time of the silence.
+	// SilenceEnd is when trailing silence begins and audible content ends.
 	SilenceEnd time.Duration `json:"silence_end" yaml:"silence_end" mapstructure:"silence_end"`
 }

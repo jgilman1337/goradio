@@ -70,38 +70,59 @@ func detectSilence(path string, duration time.Duration, silenceParams *SilencePa
 		return nil, fmt.Errorf("ffmpeg silence detection: %w: %s", err, strings.TrimSpace(diagnostics.String()))
 	}
 
-	// Parse the silencedetect filter output and extract the boundary silence.
-	var silence Silence
+	return parseBoundarySilence(diagnostics.String(), duration, silenceParams), nil
+}
+
+// parseBoundarySilence extracts leading and trailing silence from silencedetect output.
+func parseBoundarySilence(output string, duration time.Duration, silenceParams *SilenceParams) *Silence {
+	if silenceParams == nil {
+		silenceParams = DefaultSilenceParams()
+	}
+
 	var leadingEnd, trailingStart time.Duration
 	hasLeading := false
-	for _, line := range strings.Split(diagnostics.String(), "\n") {
-		// Parse the start time of the silence.
+	var lastStart float64
+	hasStart := false
+
+	for _, line := range strings.Split(output, "\n") {
 		if match := silenceStartRE.FindStringSubmatch(line); match != nil {
 			start, _ := strconv.ParseFloat(match[1], 64)
+			lastStart = start
+			hasStart = true
 			if !hasLeading && start <= silenceParams.SilenceTolerance.Seconds() {
 				hasLeading = true
 			}
 			continue
 		}
 
-		// Parse the end time of the silence.
 		if match := silenceEndRE.FindStringSubmatch(line); match != nil {
 			end, _ := strconv.ParseFloat(match[1], 64)
-			endDuration := time.Duration(end * float64(time.Second))
+			endDuration := durationFromSeconds(end)
 			if hasLeading && leadingEnd == 0 {
 				leadingEnd = endDuration
 			}
-			if duration > 0 && absDuration(endDuration-duration) <= silenceParams.SilenceTolerance {
-				trailingStart = endDuration
+			// Trailing silence is the interval that runs through EOF.
+			if hasStart && duration > 0 && absDuration(endDuration-duration) <= silenceParams.SilenceTolerance {
+				trailingStart = durationFromSeconds(lastStart)
 			}
+			hasStart = false
 		}
 	}
 
-	// Set the boundary silence.
-	silence.SilenceStart = leadingEnd
-	silence.SilenceEnd = trailingStart
+	// FFmpeg may omit silence_end when the file finishes while still silent.
+	if hasStart {
+		trailingStart = durationFromSeconds(lastStart)
+	}
 
-	return &silence, nil
+	return &Silence{
+		SilenceStart: leadingEnd,
+		SilenceEnd:   trailingStart,
+	}
+}
+
+// durationFromSeconds converts a floating-point second value to a duration.
+func durationFromSeconds(seconds float64) time.Duration {
+	return time.Duration(seconds * float64(time.Second))
 }
 
 // extractArtwork extracts the artwork from the media file.

@@ -52,6 +52,13 @@ func New(config Config) *Queue {
 	}
 }
 
+// Current returns the song currently loaded for playback.
+func (q *Queue) Current() *Song {
+	q.mu.RLock()
+	defer q.mu.RUnlock()
+	return q.CurrentSong
+}
+
 // CurrentSongPath returns the filesystem path of the current song.
 func (q *Queue) CurrentSongPath() string {
 	q.mu.RLock()

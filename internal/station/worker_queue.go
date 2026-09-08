@@ -111,22 +111,17 @@ func (s *Station) runQueueWorker() {
 }
 
 func (s *Station) maintainQueue(logger *slog.Logger) {
-	if !s.Queue.HasCurrentSong() {
-		if err := s.Queue.LoadNext(); err != nil {
-			logger.Error("failed to load song", "error", err)
-			return
-		}
-		if err := s.Queue.Play(s.Playhead); err != nil {
-			logger.Error("failed to start playback", "error", err)
-		}
+	if s.Queue.HasCurrentSong() {
 		return
 	}
 
-	advanced, err := s.Queue.AdvanceAtSongEnd(s.Playhead)
-	if err != nil && !errors.Is(err, queue.ErrNoSongs) {
-		logger.Error("failed to advance queue", "error", err)
+	if err := s.Queue.LoadNext(); err != nil {
+		logger.Error("failed to load song", "error", err)
+		return
 	}
-	if advanced {
-		logger.Info("now playing", "song", s.Queue.CurrentSongPath())
+	if err := s.Queue.Play(s.Playhead); err != nil {
+		logger.Error("failed to start playback", "error", err)
+		return
 	}
+	logger.Info("now playing", "song", s.Queue.CurrentSongPath())
 }

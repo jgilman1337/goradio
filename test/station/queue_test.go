@@ -10,6 +10,7 @@ import (
 	"github.com/jgilman1337/goradio/internal/player"
 	"github.com/jgilman1337/goradio/internal/queue"
 	"github.com/jgilman1337/goradio/internal/station"
+	"github.com/jgilman1337/goradio/pkg/ffmpeg"
 )
 
 func TestShouldExcludeRecent(t *testing.T) {
@@ -121,6 +122,29 @@ func TestPlayRotatesSongs(t *testing.T) {
 	}
 	if q.PrevSongs.Length() != 1 {
 		t.Fatalf("previous queue length = %d, want 1", q.PrevSongs.Length())
+	}
+}
+
+func TestPlayRewindsToPlayableDuration(t *testing.T) {
+	q := queue.New(queue.Config{
+		SongDir:       t.TempDir(),
+		PrevQueueSize: 1,
+		NextQueueSize: 1,
+	})
+	q.NextSongs.TryWriteOne(&queue.Song{
+		Path:     "outro.mp3",
+		Duration: time.Minute,
+		Silence: &ffmpeg.Silence{
+			SilenceEnd: 50 * time.Second,
+		},
+	})
+
+	playhead := player.NewPlayheadWithConfig(player.Config{PauseAfter: -1})
+	if err := q.Play(playhead); !errors.Is(err, queue.ErrNoSongs) {
+		t.Fatalf("Play() = %v, want ErrNoSongs from replenishing next queue", err)
+	}
+	if playhead.TotalLength() != 50*time.Second {
+		t.Fatalf("playhead length = %s, want 50s", playhead.TotalLength())
 	}
 }
 

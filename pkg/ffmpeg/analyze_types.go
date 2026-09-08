@@ -13,10 +13,13 @@ type SilenceParams struct {
 }
 
 // DefaultSilenceParams returns the default silence parameters.
+//
+// The threshold is well below typical mix levels so quiet outros are not
+// treated as silence. MinimumSilence ignores brief musical pauses.
 func DefaultSilenceParams() *SilenceParams {
 	return &SilenceParams{
-		Threshold:        "-45dB",
-		MinimumSilence:   250 * time.Millisecond,
-		SilenceTolerance: 100 * time.Millisecond,
+		Threshold:        "-70dB",
+		MinimumSilence:   time.Second,
+		SilenceTolerance: 250 * time.Millisecond,
 	}
 }

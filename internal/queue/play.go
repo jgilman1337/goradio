@@ -41,7 +41,7 @@ func (q *Queue) Play(playhead *player.Playhead) error {
 
 	loadErr := q.LoadNext()
 	if playhead != nil {
-		playhead.Rewind(q.CurrentSong.Duration)
+		playhead.Rewind(q.CurrentSong.PlayableDuration())
 	}
 	if loadErr != nil {
 		return fmt.Errorf("station: replenish next song: %w", loadErr)
@@ -50,13 +50,10 @@ func (q *Queue) Play(playhead *player.Playhead) error {
 	return nil
 }
 
-// AdvanceAtSongEnd advances to the next song when the current one has finished.
+// AdvanceAtSongEnd advances to the next song after the current source is exhausted.
 // It returns true when a new song was started.
 func (q *Queue) AdvanceAtSongEnd(playhead *player.Playhead) (bool, error) {
-	if playhead == nil || q.CurrentSong == nil {
-		return false, nil
-	}
-	if playhead.TotalLength() > 0 && playhead.Remaining() > 0 {
+	if q.CurrentSong == nil {
 		return false, nil
 	}
 

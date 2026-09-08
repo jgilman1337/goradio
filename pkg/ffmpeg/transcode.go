@@ -1,0 +1,131 @@
+package ffmpeg
+
+import (
+	"fmt"
+	"io"
+	"os/exec"
+	"strconv"
+	"sync"
+	"time"
+
+	"github.com/jgilman1337/goradio/pkg/atypes"
+	ffmpeggo "github.com/warmans/ffmpeg-go/v2"
+)
+
+// TranscodeOptions configures the encoded station stream.
+type TranscodeOptions struct {
+	Format     atypes.Format
+	Bitrate    atypes.Bitrate
+	SampleRate atypes.SampleRate
+}
+
+// OpenAudio transcodes the audible portion of source to the station format.
+// Playback bounds are applied with FFmpeg's -ss and -to options.
+func OpenAudio(source *Metadata, opts TranscodeOptions) (io.ReadCloser, error) {
+	if source == nil {
+		return nil, fmt.Errorf("ffmpeg: nil source")
+	}
+
+	path := source.Path
+	if path == "" {
+		path = source.Filename
+	}
+	if path == "" {
+		return nil, fmt.Errorf("ffmpeg: empty input path")
+	}
+
+	kwargs, err := transcodeKwArgs(source, opts)
+	if err != nil {
+		return nil, err
+	}
+
+	stream := ffmpeggo.Input(path).
+		Output("-", kwargs).
+		GlobalArgs("-hide_banner", "-nostdin")
+	cmd := stream.Compile()
+	logCompiledStream(cmd.Path, stream.GetArgs())
+
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return nil, fmt.Errorf("ffmpeg: stdout: %w", err)
+	}
+	stderr, err := cmd.StderrPipe()
+	if err != nil {
+		return nil, fmt.Errorf("ffmpeg: stderr: %w", err)
+	}
+
+	if err := cmd.Start(); err != nil {
+		return nil, fmt.Errorf("ffmpeg: start: %w", err)
+	}
+	go io.Copy(io.Discard, stderr)
+
+	return &audioReader{cmd: cmd, stdout: stdout}, nil
+}
+
+func transcodeKwArgs(source *Metadata, opts TranscodeOptions) (ffmpeggo.KwArgs, error) {
+	codec, muxer, err := encoderForFormat(opts.Format)
+	if err != nil {
+		return nil, err
+	}
+
+	bitrate := opts.Bitrate.Bitrate2Int()
+	if bitrate <= 0 {
+		return nil, fmt.Errorf("ffmpeg: invalid bitrate %q", opts.Bitrate)
+	}
+	sampleRate := opts.SampleRate.SampleRate2Int()
+	if sampleRate <= 0 {
+		return nil, fmt.Errorf("ffmpeg: invalid sample rate %q", opts.SampleRate)
+	}
+
+	start, end := source.PlaybackBounds()
+	kwargs := ffmpeggo.KwArgs{
+		"map": "0:a:0",
+		"c:a": codec,
+		"b:a": fmt.Sprintf("%dk", bitrate),
+		"ar":  sampleRate,
+		"f":   muxer,
+		"ss":  formatSeconds(start),
+		"to":  formatSeconds(end),
+	}
+	return kwargs, nil
+}
+
+func encoderForFormat(format atypes.Format) (codec string, muxer string, err error) {
+	switch format {
+	case atypes.FormatAAC:
+		return "aac", "adts", nil
+	case atypes.FormatMP3:
+		return "libmp3lame", "mp3", nil
+	case atypes.FormatOGG:
+		return "libvorbis", "ogg", nil
+	case atypes.FormatOPUS:
+		return "libopus", "opus", nil
+	default:
+		return "", "", fmt.Errorf("ffmpeg: unsupported format %q", format)
+	}
+}
+
+func formatSeconds(value time.Duration) string {
+	return strconv.FormatFloat(value.Seconds(), 'f', 6, 64)
+}
+
+type audioReader struct {
+	cmd    *exec.Cmd
+	stdout io.ReadCloser
+	once   sync.Once
+}
+
+func (r *audioReader) Read(p []byte) (int, error) {
+	return r.stdout.Read(p)
+}
+
+func (r *audioReader) Close() error {
+	r.once.Do(func() {
+		_ = r.stdout.Close()
+		if r.cmd.Process != nil {
+			_ = r.cmd.Process.Kill()
+		}
+		_ = r.cmd.Wait()
+	})
+	return nil
+}

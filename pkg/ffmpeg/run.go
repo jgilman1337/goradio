@@ -13,12 +13,16 @@ func init() {
 
 func runStream(stream *ffmpeggo.Stream) error {
 	cmd := stream.Compile()
+	logCompiledStream(cmd.Path, stream.GetArgs())
+	return cmd.Run()
+}
+
+func logCompiledStream(ffmpegPath string, args []string) {
 	slog.Default().With("logger", "ffmpeg").Debug(
 		"compiled command",
 		"command",
-		formatCompiledCommand(cmd.Path, stream.GetArgs()),
+		formatCompiledCommand(ffmpegPath, args),
 	)
-	return cmd.Run()
 }
 
 func formatCompiledCommand(ffmpegPath string, args []string) string {
