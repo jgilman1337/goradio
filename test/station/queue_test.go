@@ -204,6 +204,39 @@ func TestEnqueueAppliesFallbackArtwork(t *testing.T) {
 		t.Fatalf("next artwork.data = %q, want fallback bytes", next.Artwork.Data)
 	}
 
+	if q.CurrentSong.Artist != "now.mp3" {
+		t.Fatalf("current artist = %q, want filename", q.CurrentSong.Artist)
+	}
+	if q.CurrentSong.Album != "Unknown Album" || q.CurrentSong.Genre != "unknown" {
+		t.Fatalf("current album/genre = %q / %q", q.CurrentSong.Album, q.CurrentSong.Genre)
+	}
+	if q.CurrentSong.Year != 0 || q.CurrentSong.TrackNumber != 0 {
+		t.Fatalf("current year/track = %d / %d, want 0", q.CurrentSong.Year, q.CurrentSong.TrackNumber)
+	}
+	if next.Artist != "next.mp3" {
+		t.Fatalf("next artist = %q, want filename", next.Artist)
+	}
+
+	tagged := &queue.Song{
+		Path:        "tagged.mp3",
+		Artist:      "Lithu",
+		Album:       "Hits",
+		Genre:       "folk",
+		Year:        2004,
+		TrackNumber: 3,
+	}
+	q.SetCurrent(tagged)
+	if q.CurrentSong.Artist != "Lithu" || q.CurrentSong.Album != "Hits" ||
+		q.CurrentSong.Genre != "folk" || q.CurrentSong.Year != 2004 || q.CurrentSong.TrackNumber != 3 {
+		t.Fatalf("tagged metadata was replaced: %+v", q.CurrentSong)
+	}
+
+	orphan := &queue.Song{Title: "No File"}
+	q.SetCurrent(orphan)
+	if q.CurrentSong.Artist != "Unknown Artist" {
+		t.Fatalf("orphan artist = %q, want Unknown Artist", q.CurrentSong.Artist)
+	}
+
 	embedded := &queue.Song{
 		Path:    "cover.mp3",
 		Artwork: &ffmpeg.Artwork{MimeType: "image/jpeg", Width: 100, Height: 100, Data: []byte{1}},

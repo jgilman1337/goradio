@@ -4,12 +4,19 @@ import (
 	"crypto/rand"
 	"errors"
 	"math/big"
+	"path/filepath"
 
 	"github.com/jgilman1337/goradio/pkg/ffmpeg"
 	"github.com/jgilman1337/goradio/pkg/imagemagick"
 )
 
-const recentSongRatio = 1.25
+const (
+	recentSongRatio = 1.25
+
+	unknownArtist = "Unknown Artist"
+	unknownAlbum  = "Unknown Album"
+	unknownGenre  = "unknown"
+)
 
 // Song is a wrapper around the ffmpeg.Metadata type.
 // The FFmpeg library in use is 1 layer deep, and is not intended to be used directly.
@@ -52,14 +59,15 @@ func hasArtwork(art *ffmpeg.Artwork) bool {
 	return art != nil && (len(art.Data) > 0 || art.MimeType != "")
 }
 
-// finalizeArtwork stamps station fallback if the song has no cover.
-// Call this at every enqueue boundary so queued tracks always have art
-// bytes the HTTP layer can copy. Clients turn those bytes into a data URL.
-func (q *Queue) finalizeArtwork(song *Song) {
+// finalizeSong stamps station fallback cover and listener-facing metadata
+// defaults at first contact with the queue. Call this at every enqueue
+// boundary so HTTP can copy the song as-is.
+func (q *Queue) finalizeSong(song *Song) {
 	if song == nil {
 		return
 	}
 	q.ensureArtwork(song)
+	ensureMetadata(song)
 }
 
 // ensureArtwork copies station fallback onto a song that has no art.
@@ -73,6 +81,49 @@ func (q *Queue) ensureArtwork(song *Song) {
 	// the station fallback. The pixel slice is still shared.
 	art := *q.artwork
 	song.Artwork = &art
+}
+
+// ensureMetadata fills missing tags so every queued song has artist, album,
+// genre, year, and track number. Artist prefers the filename when the tag
+// is empty, then "Unknown Artist". Idempotent so Play can move a song from
+// next to current without changing already-stamped values.
+func ensureMetadata(song *Song) {
+	if song == nil {
+		return
+	}
+	if song.Artist == "" {
+		if name := songFilename(song); name != "" {
+			song.Artist = name
+		} else {
+			song.Artist = unknownArtist
+		}
+	}
+	if song.Album == "" {
+		song.Album = unknownAlbum
+	}
+	if song.Genre == "" {
+		song.Genre = unknownGenre
+	}
+	if song.Year < 0 {
+		song.Year = 0
+	}
+	if song.TrackNumber < 0 {
+		song.TrackNumber = 0
+	}
+}
+
+// songFilename is the base name listeners see when a song has no artist tag.
+func songFilename(song *Song) string {
+	if song == nil {
+		return ""
+	}
+	if song.Filename != "" {
+		return filepath.Base(song.Filename)
+	}
+	if song.Path != "" {
+		return filepath.Base(song.Path)
+	}
+	return ""
 }
 
 // resolveArtwork resolves the artwork for a song.

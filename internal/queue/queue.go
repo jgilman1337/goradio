@@ -52,7 +52,8 @@ func New(config Config) *Queue {
 	}
 }
 
-// SetCurrent installs the playing song, applying fallback artwork if needed.
+// SetCurrent installs the playing song, applying fallback artwork and
+// metadata defaults if needed.
 func (q *Queue) SetCurrent(song *Song) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
@@ -61,23 +62,23 @@ func (q *Queue) SetCurrent(song *Song) {
 
 // setCurrent is the unlocked form used by Play, which already holds q.mu.
 func (q *Queue) setCurrent(song *Song) {
-	q.finalizeArtwork(song)
+	q.finalizeSong(song)
 	q.CurrentSong = song
 }
 
-// EnqueueNext appends a song to the upcoming queue, applying fallback artwork
-// if the song has none.
+// EnqueueNext appends a song to the upcoming queue, applying fallback
+// artwork and metadata defaults if the song has none.
 func (q *Queue) EnqueueNext(song *Song) error {
 	// Stamp fallback art before the ring buffer takes the song.
-	q.finalizeArtwork(song)
+	q.finalizeSong(song)
 	return q.NextSongs.TryWriteOne(song)
 }
 
-// EnqueuePrev appends a song to the previous queue, applying fallback artwork
-// if the song has none.
+// EnqueuePrev appends a song to the previous queue, applying fallback
+// artwork and metadata defaults if the song has none.
 func (q *Queue) EnqueuePrev(song *Song) error {
 	// Stamp fallback art before the ring buffer takes the song.
-	q.finalizeArtwork(song)
+	q.finalizeSong(song)
 	return q.PrevSongs.TryWriteOne(song)
 }
 
