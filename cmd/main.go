@@ -1,12 +1,16 @@
 package main
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	stdhttp "net/http"
 	"os"
+	"os/signal"
+	"syscall"
+	"time"
 
 	"github.com/go-chi/chi/v5"
-	"github.com/go-chi/cors"
 	"github.com/jgilman1337/goradio/internal/http"
 	"github.com/jgilman1337/goradio/internal/logger"
 	"github.com/jgilman1337/goradio/internal/station"
@@ -36,27 +40,52 @@ func main() {
 	// Create the Chi router.
 	router := chi.NewRouter()
 
-	//Add CORS (permissive)
-	// Set up CORS middleware
-	router.Use(cors.Handler(cors.Options{
-		AllowedOrigins:   []string{"https://*", "http://*"},
-		AllowedMethods:   []string{"GET", "HEAD", "OPTIONS"},
-		AllowedHeaders:   []string{"Accept", "Content-Type", "Icy-MetaData", "Origin", "X-Requested-With"},
-		AllowCredentials: false,
-		MaxAge:           300,
-	}))
+	// Add middlewares.
+	router.Use(http.AccessLogger)
+	router.Use(http.CORS)
 
-	//Create the station handler.
+	//Create the handlers for the stations.
 	stationHandler := http.NewStationHandler(station.NewStore(), log)
+	stationListHandler := http.NewStationListHandler(station.NewStore())
 
-	//Add the station handler to the router.
-	router.Mount(http.StationHandlerPath, stationHandler.Router())
+	// Register station routes through their respective handlers.
+	stationListHandler.RegisterRoutes(router)
+	stationHandler.RegisterRoutes(router)
 
-	//Start the server.
+	// Create the HTTP server.
 	listenAddress := fmt.Sprintf("%s:%d", opts.ListenAddr, opts.ListenPort)
 	log.Info("starting server", "address", listenAddress, "log_level", opts.LogLevel)
-	if err := stdhttp.ListenAndServe(listenAddress, router); err != nil {
+	server := &stdhttp.Server{
+		Addr:    listenAddress,
+		Handler: router,
+	}
+	serverErrors := make(chan error, 1)
+	go func() {
+		serverErrors <- server.ListenAndServe()
+	}()
+
+	// Create the shutdown signals.
+	shutdownSignals := make(chan os.Signal, 1)
+	signal.Notify(shutdownSignals, os.Interrupt, syscall.SIGTERM)
+	defer signal.Stop(shutdownSignals)
+
+	// Wait for the server to start or for the shutdown signal.
+	select {
+	case err := <-serverErrors:
+		if errors.Is(err, stdhttp.ErrServerClosed) {
+			return
+		}
 		log.Error("unable to start server", "error", err)
 		os.Exit(1)
+	case sig := <-shutdownSignals:
+		log.Info("shutting down server", "signal", sig.String())
+
+		shutdownContext, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if err := server.Shutdown(shutdownContext); err != nil {
+			log.Error("unable to gracefully shut down server", "error", err)
+			return
+		}
+		log.Info("server shut down")
 	}
 }

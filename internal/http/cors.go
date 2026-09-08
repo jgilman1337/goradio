@@ -1,0 +1,18 @@
+package http
+
+import (
+	stdhttp "net/http"
+
+	"github.com/go-chi/cors"
+)
+
+// CORS configures the server's cross-origin request policy.
+func CORS(next stdhttp.Handler) stdhttp.Handler {
+	return cors.Handler(cors.Options{
+		AllowedOrigins:   []string{"https://*", "http://*"},
+		AllowedMethods:   []string{"GET", "HEAD", "OPTIONS"},
+		AllowedHeaders:   []string{"Accept", "Content-Type", "Icy-MetaData", "Origin", "X-Requested-With"},
+		AllowCredentials: false,
+		MaxAge:           300,
+	})(next)
+}

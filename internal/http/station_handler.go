@@ -24,21 +24,21 @@ type StationHandler struct {
 }
 
 // NewStationHandler creates a new station handler.
-func NewStationHandler(store *station.Store, loggerValue *slog.Logger) *StationHandler {
+func NewStationHandler(store *station.Store, logger *slog.Logger) *StationHandler {
 	//If the store is nil, create a new one.
 	if store == nil {
 		store = station.NewStore()
 	}
 
 	//If the logger is nil, use the default logger.
-	if loggerValue == nil {
-		loggerValue = loggerpkg.Get()
+	if logger == nil {
+		logger = loggerpkg.Get()
 	}
 
 	//Create the station handler.
 	return &StationHandler{
 		store:   store,
-		logger:  loggerValue,
+		logger:  logger,
 		streams: cmap.New[*stream.HTTPStream](),
 	}
 }
@@ -99,11 +99,9 @@ func (h *StationHandler) Publish(stationID string, audio []byte) bool {
 	return true
 }
 
-// Router returns a chi router that serves all registered station streams.
-func (h *StationHandler) Router() chi.Router {
-	router := chi.NewRouter()
+// RegisterRoutes registers the station stream routes on router.
+func (h *StationHandler) RegisterRoutes(router chi.Router) {
 	router.Get(StationHandlerPath, h.ServeHTTP)
-	return router
 }
 
 // ServeHTTP selects a station by URL ID and streams its audio.

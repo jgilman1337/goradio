@@ -33,7 +33,7 @@ type Manifest struct {
 	// AudioStream is the audio stream for the station.
 	AudioStream *AudioStream `json:"audio_streams" yaml:"audio_streams" mapstructure:"audio_streams" validate:"required"`
 	// Queues is the queue information for the station.
-	Queues *Queues `json:"queues" yaml:"queues" mapstructure:"queues" validate:"required"`
+	Queues *Queues `json:"queues" yaml:"queues" mapstructure:"queues"`
 }
 
 // Artwork is the artwork for the station. This struct also controls the songs' artwork.
@@ -149,6 +149,17 @@ func applyDefaults(manifest *Manifest) error {
 		manifest.Genre = "Unknown"
 	}
 
+	// Apply the defaults for the queues.
+	if manifest.Queues == nil {
+		manifest.Queues = &Queues{}
+	}
+	if manifest.Queues.PrevQueueSize <= 0 {
+		manifest.Queues.PrevQueueSize = 10
+	}
+	if manifest.Queues.NextQueueSize <= 0 {
+		manifest.Queues.NextQueueSize = 10
+	}
+
 	// Apply the defaults for the audio stream.
 	// AudioStream is required so the nil check is mainly for correctness.
 	if manifest.AudioStream != nil {
@@ -215,16 +226,6 @@ func applyDefaults(manifest *Manifest) error {
 			manifest.Artwork.format = opts.Format
 		}
 
-		// Apply the defaults for the queues.
-		// We ensure that the queue sizes are positive.
-		if manifest.Queues != nil {
-			if manifest.Queues.PrevQueueSize <= 0 {
-				manifest.Queues.PrevQueueSize = 10
-			}
-			if manifest.Queues.NextQueueSize <= 0 {
-				manifest.Queues.NextQueueSize = 10
-			}
-		}
 	}
 
 	return nil
