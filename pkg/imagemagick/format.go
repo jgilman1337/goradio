@@ -6,7 +6,7 @@ import (
 	"strings"
 )
 
-//go:generate go tool go-enum --marshal --sql --forceupper --mustparse --values --names
+//go:generate go tool go-enum --marshal --forceupper --mustparse --values --names
 
 // ENUM(JPG, PNG, WEBP)
 type Format string

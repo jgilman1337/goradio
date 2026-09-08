@@ -2,7 +2,7 @@ package station
 
 import "fmt"
 
-//go:generate go tool go-enum --marshal --sql --forceupper --mustparse --values --names --no-iota
+//go:generate go tool go-enum --marshal --forceupper --mustparse --values --names --no-iota
 
 // ENUM(64, 128, 192, 256, 320)
 type Bitrate string

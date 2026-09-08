@@ -26,7 +26,7 @@ endif
 .PHONY: build
 build:
 	@$(MKDIR)
-	$(GO) build -o $(BIN_DIR)/$(NAME)$(EXE) $(MAIN_DIR)/main.go
+	$(GO) build -o $(BIN_DIR)/$(NAME)$(EXE) $(MAIN_DIR)
 
 # Cleans up build directories
 .PHONY: clean
@@ -41,4 +41,4 @@ enum:
 # Runs the project
 .PHONY: run
 run:
-	$(GO) run $(MAIN_DIR)/main.go
+	$(GO) run $(MAIN_DIR)

@@ -3,7 +3,7 @@ package station
 import (
 	"log/slog"
 
-	"github.com/jgilman1337/goradio/pkg/player"
+	"github.com/jgilman1337/goradio/internal/player"
 )
 
 // Station contains the state owned by one station.

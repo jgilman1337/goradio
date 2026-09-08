@@ -5,7 +5,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/jgilman1337/goradio/pkg/logger"
+	"github.com/jgilman1337/goradio/internal/logger"
 )
 
 // DiscoverStations builds up a registry of stations from the given root directory, storing them

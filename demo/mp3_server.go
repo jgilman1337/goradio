@@ -11,10 +11,10 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/cors"
+	"github.com/jgilman1337/goradio/internal/logger"
+	"github.com/jgilman1337/goradio/internal/player"
+	"github.com/jgilman1337/goradio/internal/station"
 	_ "github.com/jgilman1337/goradio/pkg/ffmpeg"
-	"github.com/jgilman1337/goradio/pkg/logger"
-	"github.com/jgilman1337/goradio/pkg/player"
-	"github.com/jgilman1337/goradio/pkg/station"
 	"github.com/jgilman1337/goradio/pkg/stream"
 )
 

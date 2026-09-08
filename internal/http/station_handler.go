@@ -6,8 +6,8 @@ import (
 	"strings"
 
 	"github.com/go-chi/chi/v5"
-	loggerpkg "github.com/jgilman1337/goradio/pkg/logger"
-	"github.com/jgilman1337/goradio/pkg/station"
+	loggerpkg "github.com/jgilman1337/goradio/internal/logger"
+	"github.com/jgilman1337/goradio/internal/station"
 	"github.com/jgilman1337/goradio/pkg/stream"
 	cmap "github.com/orcaman/concurrent-map/v2"
 )

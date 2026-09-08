@@ -5,8 +5,8 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/jgilman1337/goradio/pkg/logger"
-	"github.com/jgilman1337/goradio/pkg/player"
+	"github.com/jgilman1337/goradio/internal/logger"
+	"github.com/jgilman1337/goradio/internal/player"
 )
 
 // StationBuilder incrementally configures and constructs a Station.

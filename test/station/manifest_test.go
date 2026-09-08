@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/jgilman1337/goradio/pkg/station"
+	"github.com/jgilman1337/goradio/internal/station"
 )
 
 func TestLoadManifestAppliesDefaults(t *testing.T) {

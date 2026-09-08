@@ -4,8 +4,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jgilman1337/goradio/pkg/player"
-	"github.com/jgilman1337/goradio/pkg/station"
+	"github.com/jgilman1337/goradio/internal/player"
+	"github.com/jgilman1337/goradio/internal/station"
 )
 
 func TestStoreReusesStationPlayheads(t *testing.T) {

@@ -7,9 +7,9 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/cors"
-	"github.com/jgilman1337/goradio/pkg/http"
-	"github.com/jgilman1337/goradio/pkg/logger"
-	"github.com/jgilman1337/goradio/pkg/station"
+	"github.com/jgilman1337/goradio/internal/http"
+	"github.com/jgilman1337/goradio/internal/logger"
+	"github.com/jgilman1337/goradio/internal/station"
 )
 
 func main() {

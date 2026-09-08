@@ -15,7 +15,7 @@ package station
 import (
 	"sync"
 
-	"github.com/jgilman1337/goradio/pkg/player"
+	"github.com/jgilman1337/goradio/internal/player"
 	cmap "github.com/orcaman/concurrent-map/v2"
 )
 

@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/jgilman1337/goradio/pkg/station"
+	"github.com/jgilman1337/goradio/internal/station"
 )
 
 func TestDiscoverStationsLoadsManifests(t *testing.T) {

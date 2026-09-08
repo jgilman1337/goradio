@@ -4,7 +4,7 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/jgilman1337/goradio/pkg/logger"
+	"github.com/jgilman1337/goradio/internal/logger"
 )
 
 const defaultPauseAfter = 5 * time.Second

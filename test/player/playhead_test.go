@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jgilman1337/goradio/pkg/player"
+	"github.com/jgilman1337/goradio/internal/player"
 )
 
 type testClock struct {
