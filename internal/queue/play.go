@@ -13,6 +13,41 @@ var (
 	ErrNoNextSong = errors.New("station: no next song available")
 )
 
+// AdvanceAtSongEnd advances to the next song after the current source is exhausted.
+// It returns true when a new song was started.
+func (q *Queue) AdvanceAtSongEnd(playhead *player.Playhead) (bool, error) {
+	if !q.HasCurrentSong() {
+		// Nothing finished; workers should keep waiting rather than Play.
+		return false, nil
+	}
+
+	err := q.Play(playhead)
+	if err != nil {
+		// ErrNoSongs means the new current song started but the next slot
+		// could not be refilled. Still treat that as an advance.
+		if errors.Is(err, ErrNoSongs) {
+			return true, err
+		}
+		return false, err
+	}
+	return true, nil
+}
+
+// MarkCurrentFailed records that the current song could not be encoded.
+func (q *Queue) MarkCurrentFailed() *Song {
+	if q == nil {
+		return nil
+	}
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if q.CurrentSong != nil {
+		// Flag the song so skip/advance logic can distinguish encode failure
+		// from a normal end-of-track.
+		q.CurrentSong.PlaybackFailed = true
+	}
+	return q.CurrentSong
+}
+
 // Play advances the queue to the next song and starts playback on playhead.
 //
 // The current song moves into the previous queue, the next song becomes
@@ -60,38 +95,6 @@ func (q *Queue) Play(playhead *player.Playhead) error {
 	return nil
 }
 
-// AdvanceAtSongEnd advances to the next song after the current source is exhausted.
-// It returns true when a new song was started.
-func (q *Queue) AdvanceAtSongEnd(playhead *player.Playhead) (bool, error) {
-	if !q.HasCurrentSong() {
-		return false, nil
-	}
-
-	err := q.Play(playhead)
-	if err != nil {
-		// ErrNoSongs means the new current song started but the next slot
-		// could not be refilled. Still treat that as an advance.
-		if errors.Is(err, ErrNoSongs) {
-			return true, err
-		}
-		return false, err
-	}
-	return true, nil
-}
-
-// MarkCurrentFailed records that the current song could not be encoded.
-func (q *Queue) MarkCurrentFailed() *Song {
-	if q == nil {
-		return nil
-	}
-	q.mu.Lock()
-	defer q.mu.Unlock()
-	if q.CurrentSong != nil {
-		q.CurrentSong.PlaybackFailed = true
-	}
-	return q.CurrentSong
-}
-
 // RetireCurrentToPrev moves the current song into previous history without
 // starting a replacement. Used when the next queue is empty after a skip.
 func (q *Queue) RetireCurrentToPrev() error {
@@ -106,6 +109,7 @@ func (q *Queue) RetireCurrentToPrev() error {
 	if err := q.EnqueuePrev(q.CurrentSong); err != nil {
 		return err
 	}
+	// Clear current so HasCurrentSong is false until Play or SetCurrent.
 	q.CurrentSong = nil
 	return nil
 }

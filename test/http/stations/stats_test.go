@@ -19,6 +19,7 @@ import (
 	"github.com/jgilman1337/goradio/pkg/stream"
 )
 
+// TestIcecastStatusEndpoints checks 7.html, status-json.xsl, /stats, and /nextsongs.
 func TestIcecastStatusEndpoints(t *testing.T) {
 	store := station.NewStore()
 	const stationID = "icecast-stats-station"
@@ -145,6 +146,7 @@ func TestIcecastStatusEndpoints(t *testing.T) {
 	})
 }
 
+// serve issues GET path against router and returns the recorder.
 func serve(t *testing.T, router http.Handler, path string) *httptest.ResponseRecorder {
 	t.Helper()
 	req := httptest.NewRequest(http.MethodGet, path, nil)

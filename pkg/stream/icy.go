@@ -10,8 +10,95 @@ const (
 	// ICY clients send Icy-MetaData: 1 and expect a metadata block after
 	// this many body bytes that are not themselves metadata.
 	DefaultIcyMetaInt = 16000
-	icyBlockUnit      = 16
+	// icyBlockUnit is the Icecast metadata padding quantum. The length
+	// byte is a count of these 16-byte units, not a raw string length.
+	icyBlockUnit = 16
 )
+
+// icyWriter inserts Icecast metadata blocks into an audio byte stream at a
+// fixed interval so Icy-MetaData: 1 clients can demux StreamTitle.
+type icyWriter struct {
+	// dst is the HTTP response body (or test buffer) that receives framed
+	// audio plus metadata records.
+	dst io.Writer
+	// interval is the number of audio bytes between metadata blocks.
+	interval int
+	// count is audio bytes written since the last metadata block.
+	count int
+	// last is the payload of the previous metadata block so unchanged
+	// titles can be sent as a cheap 0-length record.
+	last string
+	// current returns the StreamTitle payload to insert at the next
+	// interval. It is called under the HTTPStream lock by the caller.
+	current func() string
+}
+
+// newICYWriter wraps dst with ICY framing. A non-positive interval uses
+// DefaultIcyMetaInt. A nil current callback is treated as an empty title.
+func newICYWriter(dst io.Writer, interval int, current func() string) *icyWriter {
+	if interval < 1 {
+		interval = DefaultIcyMetaInt
+	}
+	if current == nil {
+		// Missing callback is an empty title, not a panic on first Write.
+		current = func() string { return "" }
+	}
+	return &icyWriter{dst: dst, interval: interval, current: current}
+}
+
+// Write copies audio to dst, inserting a metadata block whenever count
+// reaches interval. Partial writes still update count so the next call
+// stays aligned with Icy-Metaint.
+func (w *icyWriter) Write(p []byte) (int, error) {
+	written := 0
+	for len(p) > 0 {
+		room := w.interval - w.count
+		if room <= 0 {
+			// Interval already elapsed; emit metadata before more audio.
+			if err := w.writeMeta(); err != nil {
+				return written, err
+			}
+			room = w.interval
+		}
+		n := len(p)
+		if n > room {
+			// Only write up to the next metadata boundary this pass.
+			n = room
+		}
+		nw, err := w.dst.Write(p[:n])
+		written += nw
+		w.count += nw
+		if err != nil {
+			// Partial audio is still counted so the next Write stays aligned.
+			return written, err
+		}
+		p = p[n:]
+		if w.count >= w.interval {
+			if err := w.writeMeta(); err != nil {
+				return written, err
+			}
+		}
+	}
+	return written, nil
+}
+
+// writeMeta emits a padded StreamTitle record, or a single 0x00 if the
+// title has not changed since the last block.
+func (w *icyWriter) writeMeta() error {
+	payload := w.current()
+	var block []byte
+	if payload == w.last {
+		// Unchanged title is a 0-length block so ICY clients stay in sync
+		// without re-parsing StreamTitle.
+		block = []byte{0}
+	} else {
+		block = encodeICYBlock(payload)
+		w.last = payload
+	}
+	w.count = 0
+	_, err := w.dst.Write(block)
+	return err
+}
 
 // FormatICYStreamTitle builds an Icecast in-band metadata payload.
 // Empty artist/title produce an empty string, which is sent as a 0-length
@@ -54,66 +141,4 @@ func encodeICYBlock(payload string) []byte {
 	block[0] = byte(n)
 	copy(block[1:], raw)
 	return block
-}
-
-type icyWriter struct {
-	dst      io.Writer
-	interval int
-	count    int
-	last     string
-	current  func() string
-}
-
-func newICYWriter(dst io.Writer, interval int, current func() string) *icyWriter {
-	if interval < 1 {
-		interval = DefaultIcyMetaInt
-	}
-	if current == nil {
-		current = func() string { return "" }
-	}
-	return &icyWriter{dst: dst, interval: interval, current: current}
-}
-
-func (w *icyWriter) Write(p []byte) (int, error) {
-	written := 0
-	for len(p) > 0 {
-		room := w.interval - w.count
-		if room <= 0 {
-			if err := w.writeMeta(); err != nil {
-				return written, err
-			}
-			room = w.interval
-		}
-		n := len(p)
-		if n > room {
-			n = room
-		}
-		nw, err := w.dst.Write(p[:n])
-		written += nw
-		w.count += nw
-		if err != nil {
-			return written, err
-		}
-		p = p[n:]
-		if w.count >= w.interval {
-			if err := w.writeMeta(); err != nil {
-				return written, err
-			}
-		}
-	}
-	return written, nil
-}
-
-func (w *icyWriter) writeMeta() error {
-	payload := w.current()
-	var block []byte
-	if payload == w.last {
-		block = []byte{0}
-	} else {
-		block = encodeICYBlock(payload)
-		w.last = payload
-	}
-	w.count = 0
-	_, err := w.dst.Write(block)
-	return err
 }

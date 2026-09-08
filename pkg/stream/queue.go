@@ -67,18 +67,23 @@ func (q *Queue[T]) Push(item T) bool {
 		item = q.hooks.OnEnqueue(item)
 	}
 
+	// Reject immediately if Close already ran, so a full queue is not
+	// confused with a shutdown queue.
 	select {
 	case <-q.done:
 		return false
 	default:
+		// Still open; try the bounded send next.
 	}
 
 	select {
 	case q.items <- item:
 		return true
 	case <-q.done:
+		// Closed while waiting for buffer space.
 		return false
 	default:
+		// Buffer is full; the producer must drop this client.
 		return false
 	}
 }
@@ -94,8 +99,11 @@ func (q *Queue[T]) Receive(ctx context.Context) (item T, ok bool) {
 			}
 			return item, true
 		case <-ctx.Done():
+			// Listener canceled; leave remaining items for Close/drain.
 			return item, false
 		case <-q.done:
+			// Drain remaining items after Close so a client still
+			// receives audio that was queued before disconnect.
 			select {
 			case item = <-q.items:
 				if q.hooks.OnDequeue != nil {
@@ -103,6 +111,7 @@ func (q *Queue[T]) Receive(ctx context.Context) (item T, ok bool) {
 				}
 				return item, true
 			default:
+				// Queue is empty and closed.
 				return item, false
 			}
 		}

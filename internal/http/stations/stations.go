@@ -14,15 +14,32 @@ const (
 	// Prefix is the common path prefix for station routes.
 	Prefix = "/stations"
 
-	listPattern       = "/"
-	infoPattern       = "/{id}/info"
-	listenPattern     = "/{id}/listen"
-	playingPattern    = "/{id}/playing"
-	wsPattern         = "/{id}/ws"
-	sevenHTMLPattern  = "/{id}/7.html"
+	// listPattern is the Chi pattern for GET /stations.
+	listPattern = "/"
+
+	// infoPattern is the Chi pattern for the station manifest.
+	infoPattern = "/{id}/info"
+
+	// listenPattern is the Chi pattern for the audio stream.
+	listenPattern = "/{id}/listen"
+
+	// playingPattern is the Chi pattern for now-playing JSON.
+	playingPattern = "/{id}/playing"
+
+	// wsPattern is the Chi pattern for now-playing websockets.
+	wsPattern = "/{id}/ws"
+
+	// sevenHTMLPattern is the Chi pattern for Icecast 7.html.
+	sevenHTMLPattern = "/{id}/7.html"
+
+	// statusJSONPattern is the Chi pattern for Icecast status-json.xsl.
 	statusJSONPattern = "/{id}/status-json.xsl"
-	statsPattern      = "/{id}/stats"
-	nextSongsPattern  = "/{id}/nextsongs"
+
+	// statsPattern is the Chi pattern for SHOUTcast /stats XML.
+	statsPattern = "/{id}/stats"
+
+	// nextSongsPattern is the Chi pattern for SHOUTcast /nextsongs XML.
+	nextSongsPattern = "/{id}/nextsongs"
 
 	// ListPath is the path for the station list handler.
 	ListPath = Prefix
@@ -42,7 +59,10 @@ const (
 
 // Handler serves HTTP routes under /stations.
 type Handler struct {
-	store  *station.Store
+	// store is the process-wide station registry.
+	store *station.Store
+
+	// logger records listen and websocket diagnostics.
 	logger *slog.Logger
 }
 

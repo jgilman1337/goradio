@@ -19,6 +19,14 @@ import (
 	cmap "github.com/orcaman/concurrent-map/v2"
 )
 
+var (
+	// storeOnce initializes the process-wide station store exactly once.
+	storeOnce sync.Once
+
+	// storeInstance is the singleton store shared by every caller of NewStore.
+	storeInstance *Store
+)
+
 // Store keeps stations in a concurrency-safe, generic in-memory map.
 // Using a mutex in store is not necessary; the concurrent-map library is already thread-safe.
 type Store struct {
@@ -27,14 +35,10 @@ type Store struct {
 	stations cmap.ConcurrentMap[string, *Station]
 }
 
-var (
-	storeOnce     sync.Once
-	storeInstance *Store
-)
-
 // NewStore returns the process-wide station store. The store is initialized
 // lazily and is shared by every caller.
 func NewStore() *Store {
+	// Build the empty concurrent map on first use so tests and main share it.
 	storeOnce.Do(func() {
 		storeInstance = &Store{
 			stations: cmap.New[*Station](),
@@ -46,6 +50,7 @@ func NewStore() *Store {
 // Add adds a station to the store. This function transfers ownership of the
 // station to the store and returns true if the station was added successfully.
 func (s *Store) Add(station *Station) bool {
+	// Nil stations are never stored; callers treat false as a failed insert.
 	if station == nil {
 		return false
 	}
@@ -59,6 +64,7 @@ func (s *Store) Get(stationID string) (*Station, bool) {
 
 // GetPlayhead returns the playhead for stationID.
 func (s *Store) GetPlayhead(stationID string) (*player.Playhead, bool) {
+	// Look up the station first so a missing ID is distinct from a nil playhead.
 	station, ok := s.Get(stationID)
 	if !ok {
 		return nil, false

@@ -11,15 +11,18 @@ import (
 	"github.com/jgilman1337/goradio/pkg/stream"
 )
 
+// queuePollInterval is how often idle queue workers re-check for work.
 const queuePollInterval = 100 * time.Millisecond
 
 // Start launches the station's queue and stream workers.
 func (s *Station) Start() {
+	// A station without stream settings cannot encode; leave workers unstarted.
 	if s.Manifest == nil || s.Manifest.AudioStream == nil {
 		return
 	}
 
 	s.startOnce.Do(func() {
+		// Build queue and HTTP stream once so all workers share them.
 		s.Queue = NewQueueFromManifest(s.Manifest)
 		s.Stream = newHTTPStream(s.Manifest)
 		s.stop = make(chan struct{})
@@ -34,6 +37,7 @@ func (s *Station) Start() {
 // Stop shuts down the station's background workers and disconnects stream clients.
 func (s *Station) Stop() {
 	s.stopOnce.Do(func() {
+		// Closing stop unblocks the worker select loops.
 		if s.stop != nil {
 			close(s.stop)
 		}
@@ -47,6 +51,87 @@ func (s *Station) Stop() {
 	s.closePlayingSubs()
 }
 
+// runQueueFiller keeps the next-song queue topped up in the background.
+func (s *Station) runQueueFiller() {
+	defer s.wg.Done()
+
+	logger := s.Logger.With("worker", "queue-filler")
+
+	for {
+		select {
+		case <-s.stop:
+			return
+		default:
+			// Keep filling; stop is checked every loop, not only on sleep.
+		}
+
+		// Sleep when the upcoming queue is already full so we do not spin.
+		if s.Queue.NextSongs.IsFull() {
+			time.Sleep(queuePollInterval)
+			continue
+		}
+
+		if err := s.Queue.LoadNext(); err != nil {
+			// Empty libraries are expected; other errors are logged and retried.
+			if !errors.Is(err, queue.ErrNoSongs) {
+				logger.Error("failed to load next song", "error", err)
+			}
+			time.Sleep(queuePollInterval)
+			continue
+		}
+		// Upcoming queue membership changed; push now-playing to websocket clients.
+		s.NotifyPlaying()
+	}
+}
+
+// runQueueWorker starts the first song and advances when the playhead is empty.
+func (s *Station) runQueueWorker() {
+	defer s.wg.Done()
+
+	logger := s.Logger.With("worker", "queue")
+
+	// Load and play the first track so the station is not silent after Start.
+	if err := s.Queue.LoadNext(); err != nil {
+		logger.Error("failed to load first song", "error", err)
+	} else if err := s.Queue.Play(s.Playhead); err != nil {
+		logger.Error("failed to start playback", "error", err)
+	} else {
+		logger.Info("now playing", "song", s.Queue.CurrentSongPath())
+	}
+
+	ticker := time.NewTicker(queuePollInterval)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-s.stop:
+			// Station.Stop closed the worker channel.
+			return
+		case <-ticker.C:
+			s.maintainQueue(logger)
+		}
+	}
+}
+
+// maintainQueue starts the next song when the playhead has nothing current.
+func (s *Station) maintainQueue(logger *slog.Logger) {
+	// The stream worker owns song-end advance; this only recovers a gap.
+	if s.Queue.HasCurrentSong() {
+		return
+	}
+
+	if err := s.Queue.LoadNext(); err != nil {
+		logger.Error("failed to load song", "error", err)
+		return
+	}
+	if err := s.Queue.Play(s.Playhead); err != nil {
+		logger.Error("failed to start playback", "error", err)
+		return
+	}
+	logger.Info("now playing", "song", s.Queue.CurrentSongPath())
+}
+
+// newHTTPStream builds the listener-facing stream with Icecast-style headers.
 func newHTTPStream(manifest *Manifest) *stream.HTTPStream {
 	bitrate := manifest.AudioStream.Bitrate.Bitrate2Int()
 	sampleRate := manifest.AudioStream.SampleRate.SampleRate2Int()
@@ -71,76 +156,4 @@ func newHTTPStream(manifest *Manifest) *stream.HTTPStream {
 		Format:      manifest.AudioStream.Format,
 		Headers:     headers,
 	})
-}
-
-// runQueueFiller keeps the next-song queue topped up in the background.
-func (s *Station) runQueueFiller() {
-	defer s.wg.Done()
-
-	logger := s.Logger.With("worker", "queue-filler")
-
-	for {
-		select {
-		case <-s.stop:
-			return
-		default:
-		}
-
-		if s.Queue.NextSongs.IsFull() {
-			time.Sleep(queuePollInterval)
-			continue
-		}
-
-		if err := s.Queue.LoadNext(); err != nil {
-			if !errors.Is(err, queue.ErrNoSongs) {
-				logger.Error("failed to load next song", "error", err)
-			}
-			time.Sleep(queuePollInterval)
-			continue
-		}
-		// Upcoming queue membership changed; push now-playing to websocket clients.
-		s.NotifyPlaying()
-	}
-}
-
-func (s *Station) runQueueWorker() {
-	defer s.wg.Done()
-
-	logger := s.Logger.With("worker", "queue")
-
-	if err := s.Queue.LoadNext(); err != nil {
-		logger.Error("failed to load first song", "error", err)
-	} else if err := s.Queue.Play(s.Playhead); err != nil {
-		logger.Error("failed to start playback", "error", err)
-	} else {
-		logger.Info("now playing", "song", s.Queue.CurrentSongPath())
-	}
-
-	ticker := time.NewTicker(queuePollInterval)
-	defer ticker.Stop()
-
-	for {
-		select {
-		case <-s.stop:
-			return
-		case <-ticker.C:
-			s.maintainQueue(logger)
-		}
-	}
-}
-
-func (s *Station) maintainQueue(logger *slog.Logger) {
-	if s.Queue.HasCurrentSong() {
-		return
-	}
-
-	if err := s.Queue.LoadNext(); err != nil {
-		logger.Error("failed to load song", "error", err)
-		return
-	}
-	if err := s.Queue.Play(s.Playhead); err != nil {
-		logger.Error("failed to start playback", "error", err)
-		return
-	}
-	logger.Info("now playing", "song", s.Queue.CurrentSongPath())
 }

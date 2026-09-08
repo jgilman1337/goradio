@@ -11,6 +11,7 @@ import (
 	"github.com/jgilman1337/goradio/pkg/atypes"
 )
 
+// TestLoadManifestAppliesDefaults fills display name, genre, stream, and artwork size.
 func TestLoadManifestAppliesDefaults(t *testing.T) {
 	manifest, err := station.LoadManifestFromYaml(testDataPath(t, "manifest_defaults.yaml"))
 	if err != nil {
@@ -44,6 +45,7 @@ func TestLoadManifestAppliesDefaults(t *testing.T) {
 	}
 }
 
+// TestLoadManifestWithFallbackArtwork converts a YAML fallback image to station artwork.
 func TestLoadManifestWithFallbackArtwork(t *testing.T) {
 	fixture, err := os.ReadFile(testDataPath(t, "manifest_with_fallback.yaml"))
 	if err != nil {
@@ -81,12 +83,14 @@ func TestLoadManifestWithFallbackArtwork(t *testing.T) {
 	}
 }
 
+// TestLoadManifestRequiresRequiredFields rejects YAML missing required keys.
 func TestLoadManifestRequiresRequiredFields(t *testing.T) {
 	if _, err := station.LoadManifestFromYaml(testDataPath(t, "manifest_invalid.yaml")); err == nil {
 		t.Fatal("expected missing required fields to return an error")
 	}
 }
 
+// testDataPath returns a file under test/test_data relative to this test package.
 func testDataPath(t *testing.T, name string) string {
 	t.Helper()
 

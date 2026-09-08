@@ -13,6 +13,7 @@ import (
 	"github.com/jgilman1337/goradio/pkg/ffmpeg"
 )
 
+// TestShouldExcludeRecent documents when recent-song exclusion can actually fire.
 func TestShouldExcludeRecent(t *testing.T) {
 	tests := []struct {
 		name          string
@@ -54,6 +55,7 @@ func TestShouldExcludeRecent(t *testing.T) {
 	}
 }
 
+// TestPickSongPathAvoidsRecentSongs picks a path that is not current, next, or prev.
 func TestPickSongPathAvoidsRecentSongs(t *testing.T) {
 	q := queue.New(queue.Config{PrevQueueSize: 2, NextQueueSize: 2})
 	q.CurrentSong = &queue.Song{Path: "current.mp3"}
@@ -74,6 +76,7 @@ func TestPickSongPathAvoidsRecentSongs(t *testing.T) {
 	}
 }
 
+// TestPickSongPathAllowsRepeatsWhenLibraryIsSmall repeats the only available file.
 func TestPickSongPathAllowsRepeatsWhenLibraryIsSmall(t *testing.T) {
 	q := queue.New(queue.Config{PrevQueueSize: 10, NextQueueSize: 10})
 	q.CurrentSong = &queue.Song{Path: "only.mp3"}
@@ -87,6 +90,7 @@ func TestPickSongPathAllowsRepeatsWhenLibraryIsSmall(t *testing.T) {
 	}
 }
 
+// TestPlayRotatesSongs moves the current song to prev when advancing at song end.
 func TestPlayRotatesSongs(t *testing.T) {
 	q := queue.New(queue.Config{
 		SongDir:       t.TempDir(),
@@ -125,6 +129,7 @@ func TestPlayRotatesSongs(t *testing.T) {
 	}
 }
 
+// TestSkipFailedSongGoesToPrev marks a broken current song failed and still advances.
 func TestSkipFailedSongGoesToPrev(t *testing.T) {
 	q := queue.New(queue.Config{
 		SongDir:       t.TempDir(),
@@ -158,6 +163,7 @@ func TestSkipFailedSongGoesToPrev(t *testing.T) {
 	}
 }
 
+// TestRetireCurrentToPrevWhenNoNext retires a failed current song when next is empty.
 func TestRetireCurrentToPrevWhenNoNext(t *testing.T) {
 	q := queue.New(queue.Config{PrevQueueSize: 2, NextQueueSize: 1})
 	q.SetCurrent(&queue.Song{Path: "gone.flac", Title: "Gone"})
@@ -177,6 +183,7 @@ func TestRetireCurrentToPrevWhenNoNext(t *testing.T) {
 	}
 }
 
+// TestPlayRewindsToPlayableDuration rewinds using silence-trimmed audible length.
 func TestPlayRewindsToPlayableDuration(t *testing.T) {
 	q := queue.New(queue.Config{
 		SongDir:       t.TempDir(),
@@ -200,6 +207,7 @@ func TestPlayRewindsToPlayableDuration(t *testing.T) {
 	}
 }
 
+// TestQueueSnapshotOrdersHistoryAndUpcoming returns newest-first prev and play-order next.
 func TestQueueSnapshotOrdersHistoryAndUpcoming(t *testing.T) {
 	q := queue.New(queue.Config{PrevQueueSize: 2, NextQueueSize: 2})
 	current := &queue.Song{Path: "now.mp3", Title: "Now"}
@@ -226,6 +234,7 @@ func TestQueueSnapshotOrdersHistoryAndUpcoming(t *testing.T) {
 	}
 }
 
+// TestEnqueueAppliesFallbackArtwork stamps station cover and filename metadata defaults.
 func TestEnqueueAppliesFallbackArtwork(t *testing.T) {
 	fallback := &ffmpeg.Artwork{MimeType: "image/png", Width: 320, Height: 180, Data: []byte("png")}
 	q := queue.New(queue.Config{
@@ -314,14 +323,7 @@ func TestEnqueueAppliesFallbackArtwork(t *testing.T) {
 	}
 }
 
-func titles(songs []*queue.Song) []string {
-	out := make([]string, len(songs))
-	for i, song := range songs {
-		out[i] = song.Title
-	}
-	return out
-}
-
+// TestLoadNextResolvesDemoSong loads a real demo track with duration, silence, and art.
 func TestLoadNextResolvesDemoSong(t *testing.T) {
 	_, testFile, _, ok := runtime.Caller(0)
 	if !ok {
@@ -361,4 +363,13 @@ func TestLoadNextResolvesDemoSong(t *testing.T) {
 			song.Artwork.Width, song.Artwork.Height,
 			manifest.Artwork.Width, manifest.Artwork.Height)
 	}
+}
+
+// titles returns the Title of each song for assertion messages.
+func titles(songs []*queue.Song) []string {
+	out := make([]string, len(songs))
+	for i, song := range songs {
+		out[i] = song.Title
+	}
+	return out
 }

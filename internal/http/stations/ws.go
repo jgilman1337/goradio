@@ -30,7 +30,9 @@ var playingUpgrader = websocket.Upgrader{
 	CheckOrigin: func(*http.Request) bool { return true },
 }
 
+// playingClientMessage is a JSON frame from a now-playing websocket client.
 type playingClientMessage struct {
+	// Type is the client event name, currently only "caught_up".
 	Type string `json:"type"`
 }
 
@@ -47,6 +49,7 @@ func (h *Handler) ServePlayingWS(w http.ResponseWriter, r *http.Request) {
 	// Resolve the station the same way as GET /playing.
 	stationID := chi.URLParam(r, "id")
 	if stationID == "" {
+		// Chi missed the {id} param; parse the path the same way as other handlers.
 		stationID = stationIDFromPath(r.URL.Path)
 	}
 
@@ -79,6 +82,7 @@ func (h *Handler) ServePlayingWS(w http.ResponseWriter, r *http.Request) {
 
 	// Send the same payload GET /playing would, so the UI can render immediately.
 	if err := writePlaying(conn, current); err != nil {
+		// The client left before the first snapshot; skip the write loop.
 		return
 	}
 
@@ -91,15 +95,20 @@ func (h *Handler) ServePlayingWS(w http.ResponseWriter, r *http.Request) {
 		for {
 			_, payload, err := conn.ReadMessage()
 			if err != nil {
+				// A read error is a closed socket or an expired pong deadline.
 				return
 			}
 			var msg playingClientMessage
 			if json.Unmarshal(payload, &msg) != nil || msg.Type == "" {
+				// Ignore non-JSON and empty type so a noisy client cannot
+				// stall the write loop.
 				continue
 			}
 			select {
 			case incoming <- msg.Type:
+				// Hand the event to the write loop; only one writer is allowed.
 			default:
+				// Drop if the write loop is already handling a client event.
 			}
 		}
 	}()
@@ -118,11 +127,14 @@ func (h *Handler) ServePlayingWS(w http.ResponseWriter, r *http.Request) {
 			return
 		case kind := <-incoming:
 			if kind != wsCaughtUp {
+				// Unknown client events are ignored so a future type cannot
+				// be treated as speaker EOF.
 				continue
 			}
 			// Speaker-side EOF: reply with the clock as it is now, not the
 			// snapshot from when the previous encode started.
 			if err := writePlaying(conn, current); err != nil {
+				// Write failed; the socket is gone.
 				return
 			}
 		case _, ok := <-updates:
@@ -132,6 +144,7 @@ func (h *Handler) ServePlayingWS(w http.ResponseWriter, r *http.Request) {
 			}
 			// Push a fresh snapshot on song/pause/resume/queue change.
 			if err := writePlaying(conn, current); err != nil {
+				// Write failed; the socket is gone.
 				return
 			}
 		case <-ticker.C:

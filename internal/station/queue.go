@@ -8,10 +8,12 @@ import (
 
 // NewQueueFromManifest creates a queue from a station manifest.
 func NewQueueFromManifest(manifest *Manifest) *queue.Queue {
+	// A missing manifest still yields a usable empty queue for tests.
 	if manifest == nil {
 		return queue.New(queue.Config{})
 	}
 
+	// Queue sizes default to zero when the YAML omitted the queues block.
 	prevQueueSize := 0
 	nextQueueSize := 0
 	if manifest.Queues != nil {
@@ -19,6 +21,7 @@ func NewQueueFromManifest(manifest *Manifest) *queue.Queue {
 		nextQueueSize = manifest.Queues.NextQueueSize
 	}
 
+	// Station artwork is the fallback when a song has no embedded cover.
 	var artwork *ffmpeg.Artwork
 	if manifest.Artwork != nil {
 		artwork = &manifest.Artwork.Artwork

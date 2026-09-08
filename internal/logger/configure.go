@@ -9,21 +9,21 @@ import (
 
 // Configure sets the process-wide log level and resets cached package loggers.
 func Configure(level string) error {
-	//Parse the log level.
+	// Parse the log level before mutating process-wide logger state.
 	slogLevel, err := parseLevel(level)
 	if err != nil {
 		return err
 	}
 
-	//Lock the loggers mutex.
+	// Hold loggersMu so Get cannot observe a half-replaced cache.
 	loggersMu.Lock()
 	defer loggersMu.Unlock()
 
-	//If the package log is nil, create a new map.
+	// If the package log is nil, create a new map.
 	if packageLog == nil {
 		packageLog = make(map[string]*slog.Logger)
 	}
-	//Create a new base logger and set it as the default logger.
+	// Create a new base logger and set it as the default logger.
 	baseLog = slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slogLevel}))
 	packageLog = make(map[string]*slog.Logger)
 	slog.SetDefault(baseLog)

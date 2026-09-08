@@ -9,17 +9,23 @@ import (
 
 // Config configures a song queue.
 type Config struct {
-	SongDir       string
+	// SongDir is the station data directory walked for audio files.
+	SongDir string
+	// PrevQueueSize is the capacity of the previous-song ring buffer.
 	PrevQueueSize int
+	// NextQueueSize is the capacity of the next-song ring buffer.
 	NextQueueSize int
-	Artwork       *ffmpeg.Artwork
-	IsAudioFile   func(ext string) bool
+	// Artwork is optional station fallback cover copied onto songs that have none.
+	Artwork *ffmpeg.Artwork
+	// IsAudioFile reports whether a file extension is a playable audio type.
+	IsAudioFile func(ext string) bool
 }
 
 // Queue is a queue of songs containing the current song and the next and
 // previous songs. The queue is responsible for managing the queue of songs
 // and fully resolving the song metadata (including artwork bytes).
 type Queue struct {
+	// mu protects CurrentSong and the next/prev ring buffers during Play.
 	mu sync.RWMutex
 
 	// CurrentSong is the current song in the queue.
@@ -29,15 +35,34 @@ type Queue struct {
 	// PrevSongs is a fixed queue of the previous songs in the queue.
 	PrevSongs *ringbuffer.RingBuffer[*Song]
 
-	songDir       string
-	artwork       *ffmpeg.Artwork
-	isAudioFile   func(ext string) bool
+	// songDir is the station data directory walked by LoadNext.
+	songDir string
+	// artwork is station fallback cover copied onto songs without art.
+	artwork *ffmpeg.Artwork
+	// isAudioFile reports whether a path extension is playable.
+	isAudioFile func(ext string) bool
+	// prevQueueSize is the configured previous-queue capacity.
 	prevQueueSize int
+	// nextQueueSize is the configured next-queue capacity.
 	nextQueueSize int
+}
+
+// Snapshot is a consistent view of the current, upcoming, and previous songs.
+// Previous songs are ordered most recently finished first. Next songs are in
+// play order.
+type Snapshot struct {
+	// Current is the song on the playhead.
+	Current *Song
+	// Next is upcoming songs in play order.
+	Next []*Song
+	// Previous is finished songs, most recently finished first.
+	Previous []*Song
 }
 
 // New creates a new queue.
 func New(config Config) *Queue {
+	// Overwrite oldest history when prev is full; the next buffer is also
+	// overwrite so a stalled consumer cannot block LoadNext forever.
 	prevSongs := ringbuffer.New[*Song](config.PrevQueueSize).SetOverwrite(true)
 	nextSongs := ringbuffer.New[*Song](config.NextQueueSize).SetOverwrite(true)
 
@@ -52,18 +77,18 @@ func New(config Config) *Queue {
 	}
 }
 
-// SetCurrent installs the playing song, applying fallback artwork and
-// metadata defaults if needed.
-func (q *Queue) SetCurrent(song *Song) {
-	q.mu.Lock()
-	defer q.mu.Unlock()
-	q.setCurrent(song)
+// Current returns the song currently loaded for playback.
+func (q *Queue) Current() *Song {
+	q.mu.RLock()
+	defer q.mu.RUnlock()
+	return q.CurrentSong
 }
 
-// setCurrent is the unlocked form used by Play, which already holds q.mu.
-func (q *Queue) setCurrent(song *Song) {
-	q.finalizeSong(song)
-	q.CurrentSong = song
+// CurrentSongPath returns the filesystem path of the current song.
+func (q *Queue) CurrentSongPath() string {
+	q.mu.RLock()
+	defer q.mu.RUnlock()
+	return songPath(q.CurrentSong)
 }
 
 // EnqueueNext appends a song to the upcoming queue, applying fallback
@@ -82,20 +107,6 @@ func (q *Queue) EnqueuePrev(song *Song) error {
 	return q.PrevSongs.TryWriteOne(song)
 }
 
-// Current returns the song currently loaded for playback.
-func (q *Queue) Current() *Song {
-	q.mu.RLock()
-	defer q.mu.RUnlock()
-	return q.CurrentSong
-}
-
-// CurrentSongPath returns the filesystem path of the current song.
-func (q *Queue) CurrentSongPath() string {
-	q.mu.RLock()
-	defer q.mu.RUnlock()
-	return songPath(q.CurrentSong)
-}
-
 // HasCurrentSong reports whether a song is currently loaded for playback.
 func (q *Queue) HasCurrentSong() bool {
 	q.mu.RLock()
@@ -103,22 +114,19 @@ func (q *Queue) HasCurrentSong() bool {
 	return q.CurrentSong != nil
 }
 
-// Snapshot is a consistent view of the current, upcoming, and previous songs.
-// Previous songs are ordered most recently finished first. Next songs are in
-// play order.
-type Snapshot struct {
-	// Current is the song on the playhead.
-	Current *Song
-	// Next is upcoming songs in play order.
-	Next []*Song
-	// Previous is finished songs, most recently finished first.
-	Previous []*Song
+// SetCurrent installs the playing song, applying fallback artwork and
+// metadata defaults if needed.
+func (q *Queue) SetCurrent(song *Song) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	q.setCurrent(song)
 }
 
 // Snapshot copies queue membership under one lock so HTTP and websocket
 // handlers cannot see a song in both current and next during Play.
 func (q *Queue) Snapshot() Snapshot {
 	if q == nil {
+		// HTTP handlers may read a station with no queue yet.
 		return Snapshot{}
 	}
 
@@ -139,6 +147,12 @@ func (q *Queue) Snapshot() Snapshot {
 	}
 }
 
+// setCurrent is the unlocked form used by Play, which already holds q.mu.
+func (q *Queue) setCurrent(song *Song) {
+	q.finalizeSong(song)
+	q.CurrentSong = song
+}
+
 // collectSongs copies non-nil songs from a ring buffer in insertion order.
 func collectSongs(buf *ringbuffer.RingBuffer[*Song]) []*Song {
 	if buf == nil {
@@ -147,6 +161,7 @@ func collectSongs(buf *ringbuffer.RingBuffer[*Song]) []*Song {
 	songs := make([]*Song, 0, buf.Length())
 	for song := range buf.All() {
 		if song != nil {
+			// Skip holes so HTTP snapshots never include a nil song pointer.
 			songs = append(songs, song)
 		}
 	}

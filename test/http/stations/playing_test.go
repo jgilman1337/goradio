@@ -16,6 +16,29 @@ import (
 	"github.com/jgilman1337/goradio/pkg/ffmpeg"
 )
 
+// playingClock is a mutex-protected fake player.Clock for advancing playhead time.
+type playingClock struct {
+	// mu guards now.
+	mu sync.Mutex
+	// now is the current fake wall time.
+	now time.Time
+}
+
+// Now returns the fake clock's current time.
+func (c *playingClock) Now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.now
+}
+
+// Advance moves the fake clock forward by d.
+func (c *playingClock) Advance(d time.Duration) {
+	c.mu.Lock()
+	c.now = c.now.Add(d)
+	c.mu.Unlock()
+}
+
+// TestServePlayingUsesTrimmedDurationAndQueues returns audible length, queues, and fallback art.
 func TestServePlayingUsesTrimmedDurationAndQueues(t *testing.T) {
 	store := station.NewStore()
 	const stationID = "playing-test-station"
@@ -131,6 +154,7 @@ func TestServePlayingUsesTrimmedDurationAndQueues(t *testing.T) {
 	}
 }
 
+// TestServePlayingUnknownStation returns 404 for an unknown station ID.
 func TestServePlayingUnknownStation(t *testing.T) {
 	router := chi.NewRouter()
 	stations.New(station.NewStore(), nil).RegisterRoutes(router)
@@ -143,6 +167,7 @@ func TestServePlayingUnknownStation(t *testing.T) {
 	}
 }
 
+// TestServePlayingDurationAdvancesWithoutListeners keeps the playhead moving with PauseAfter -1.
 func TestServePlayingDurationAdvancesWithoutListeners(t *testing.T) {
 	store := station.NewStore()
 	const stationID = "playing-clock-station"
@@ -201,6 +226,7 @@ func TestServePlayingDurationAdvancesWithoutListeners(t *testing.T) {
 	}
 }
 
+// getPlaying issues GET /playing and decodes the JSON snapshot.
 func getPlaying(t *testing.T, router chi.Router, stationID string) stations.PlayingResponse {
 	t.Helper()
 	req := httptest.NewRequest(http.MethodGet, "/stations/"+stationID+"/playing", nil)
@@ -216,23 +242,7 @@ func getPlaying(t *testing.T, router chi.Router, stationID string) stations.Play
 	return got
 }
 
-type playingClock struct {
-	mu  sync.Mutex
-	now time.Time
-}
-
-func (c *playingClock) Now() time.Time {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.now
-}
-
-func (c *playingClock) Advance(d time.Duration) {
-	c.mu.Lock()
-	c.now = c.now.Add(d)
-	c.mu.Unlock()
-}
-
+// ptrMS returns *v, or -1 when v is nil, for assertion messages.
 func ptrMS(v *int64) int64 {
 	if v == nil {
 		return -1

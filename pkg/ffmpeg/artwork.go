@@ -18,7 +18,9 @@ const (
 	// put in a live Opus stream. Larger source art is JPEG-compressed to
 	// fit so the cover still travels in OpusTags, not on the websocket.
 	maxVorbisPictureBytes = 48 * 1024
-	maxCoverEdge          = 320
+	// maxCoverEdge is the first (largest) resize edge tried when compressing
+	// artwork that exceeds maxVorbisPictureBytes.
+	maxCoverEdge = 320
 )
 
 // vorbisPicture encodes album art as a base64 FLAC picture block for
@@ -38,6 +40,8 @@ func vorbisPicture(art *Artwork) string {
 	return encodeVorbisPicture(compressed, "image/jpeg")
 }
 
+// encodeVorbisPicture builds a METADATA_BLOCK_PICTURE comment value, or
+// empty if the image cannot be wrapped or the base64 payload is too large.
 func encodeVorbisPicture(data []byte, mime string) string {
 	if len(data) == 0 {
 		return ""
@@ -64,6 +68,8 @@ func encodeVorbisPicture(data []byte, mime string) string {
 	return encoded
 }
 
+// compressArtwork JPEG-encodes art at shrinking sizes until it fits the
+// Vorbis picture cap, or returns nil if no candidate encodes successfully.
 func compressArtwork(data []byte) []byte {
 	img, _, err := image.Decode(bytes.NewReader(data))
 	if err != nil {
@@ -86,6 +92,8 @@ func compressArtwork(data []byte) []byte {
 	return nil
 }
 
+// resizeImage scales src so the longest edge is at most maxEdge, preserving
+// aspect ratio. Images already within the box are returned unchanged.
 func resizeImage(src image.Image, maxEdge int) image.Image {
 	b := src.Bounds()
 	w, h := b.Dx(), b.Dy()

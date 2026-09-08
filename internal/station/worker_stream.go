@@ -11,11 +11,14 @@ import (
 	"github.com/jgilman1337/goradio/pkg/stream"
 )
 
+// streamPollInterval is how long the encoder waits when paused or between songs.
 const streamPollInterval = 100 * time.Millisecond
 
+// runStreamWorker transcodes the current song and publishes encoded chunks.
 func (s *Station) runStreamWorker() {
 	defer s.wg.Done()
 
+	// One chunk buffer is reused so Publish copies bytes before the next Read.
 	buffer := make([]byte, s.Stream.ChunkSize())
 	chunkDuration := time.Second
 
@@ -35,8 +38,10 @@ func (s *Station) runStreamWorker() {
 		case <-s.stop:
 			return
 		default:
+			// Keep encoding; stop is checked every chunk, not only on sleep.
 		}
 
+		// Do not consume FFmpeg while the shared playhead is paused.
 		if !s.Playhead.Playing() {
 			time.Sleep(streamPollInterval)
 			continue
@@ -44,14 +49,17 @@ func (s *Station) runStreamWorker() {
 
 		song := s.Queue.Current()
 		if song == nil {
+			// Nothing loaded yet; wait for the queue worker.
 			time.Sleep(streamPollInterval)
 			continue
 		}
+		// Prefer the resolved filesystem path; filename is the fallback.
 		path := song.Path
 		if path == "" {
 			path = song.Filename
 		}
 		if path == "" {
+			// Analyze never resolved a file; skip so the queue can advance.
 			s.skipUnplayable(nil, opusHeaders, false, errors.New("empty audio path"))
 			source = nil
 			currentPath = ""
@@ -61,6 +69,7 @@ func (s *Station) runStreamWorker() {
 
 		if path != currentPath {
 			if source != nil {
+				// Close the previous encode before opening the next song.
 				source.Close()
 				source = nil
 			}
@@ -77,6 +86,7 @@ func (s *Station) runStreamWorker() {
 				SampleRate: s.Manifest.AudioStream.SampleRate,
 			})
 			if err != nil {
+				// Unreadable source; mark failed and try the next queue item.
 				s.skipUnplayable(nil, opusHeaders, false, err)
 				currentPath = ""
 				published = false
@@ -84,6 +94,7 @@ func (s *Station) runStreamWorker() {
 			}
 
 			if s.Manifest.AudioStream.Format == atypes.FormatOPUS {
+				// Replay OpusHead/OpusTags for late Icecast-style joiners.
 				if opusHeaders == nil {
 					opusHeaders = stream.NewOpusPreamble()
 				} else {
@@ -107,6 +118,7 @@ func (s *Station) runStreamWorker() {
 		if n > 0 && s.publishEncoded(buffer[:n], opusHeaders) {
 			published = true
 			if s.Playhead != nil {
+				// Stamp late-join ID3/OpusTags with the encoder clock, not 0.
 				s.Stream.SetPlayheadMS(s.Playhead.Position().Milliseconds())
 			}
 			time.Sleep(chunkDuration)
@@ -132,11 +144,13 @@ func (s *Station) runStreamWorker() {
 	}
 }
 
+// publishEncoded sends one encoded chunk to listeners, extracting Opus headers first.
 func (s *Station) publishEncoded(chunk []byte, opusHeaders *stream.OpusPreamble) bool {
 	// Opus needs Icecast-style header replay; FFmpeg already framed the Ogg
 	// pages but only wrote OpusHead/OpusTags at the start of this encode.
 	if s.Manifest.AudioStream.Format == atypes.FormatOPUS {
 		if opusHeaders == nil {
+			// Feed cannot collect headers without a collector for this encode.
 			return false
 		}
 		headers, body := opusHeaders.Feed(chunk)
@@ -144,6 +158,7 @@ func (s *Station) publishEncoded(chunk []byte, opusHeaders *stream.OpusPreamble)
 			s.Stream.SetPreamble(headers)
 		}
 		if len(body) == 0 {
+			// This write was only OpusHead/OpusTags; wait for audio pages.
 			return false
 		}
 		s.Stream.Publish(body)
@@ -154,6 +169,7 @@ func (s *Station) publishEncoded(chunk []byte, opusHeaders *stream.OpusPreamble)
 	return true
 }
 
+// finishCurrentSong closes the encoder and advances the queue after a full song.
 func (s *Station) finishCurrentSong(source io.Closer, opusHeaders *stream.OpusPreamble) {
 	if source != nil {
 		source.Close()
@@ -162,6 +178,7 @@ func (s *Station) finishCurrentSong(source io.Closer, opusHeaders *stream.OpusPr
 	s.advanceAfterSong()
 }
 
+// skipUnplayable marks the current song failed and tries to move to the next.
 func (s *Station) skipUnplayable(source io.Closer, opusHeaders *stream.OpusPreamble, published bool, reason error) {
 	if source != nil {
 		source.Close()
@@ -181,6 +198,7 @@ func (s *Station) skipUnplayable(source io.Closer, opusHeaders *stream.OpusPream
 	}
 }
 
+// publishOpusEOS writes an Ogg end-of-stream page so players finish the song cleanly.
 func (s *Station) publishOpusEOS(opusHeaders *stream.OpusPreamble) {
 	if s.Stream == nil || opusHeaders == nil {
 		return
@@ -190,6 +208,7 @@ func (s *Station) publishOpusEOS(opusHeaders *stream.OpusPreamble) {
 	}
 }
 
+// advanceAfterSong moves the queue after encode end or a skip.
 func (s *Station) advanceAfterSong() bool {
 	logger := s.Logger.With("worker", "stream")
 	advanced, err := s.Queue.AdvanceAtSongEnd(s.Playhead)
@@ -210,6 +229,7 @@ func (s *Station) advanceAfterSong() bool {
 	return advanced
 }
 
+// songPath returns the filesystem path used in stream-worker logs.
 func songPath(song *ffmpeg.Metadata) string {
 	if song == nil {
 		return ""

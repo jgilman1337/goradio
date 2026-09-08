@@ -50,9 +50,11 @@ import (
 )
 
 const (
-	// These defaults apply only to durations. The audio bitrate is always
-	// supplied by the caller because it describes the caller's encoder.
+	// defaultChunkDuration is the Publish window when HTTPConfig leaves
+	// ChunkDuration unset. It is a pacing hint, not an encoder setting.
 	defaultChunkDuration = time.Second
+	// defaultQueueDuration is how much audio a slow client may buffer
+	// before it is disconnected rather than blocking the publisher.
 	defaultQueueDuration = 5 * time.Second
 	// opusBurstChunks is how many recent Opus audio publishes a late joiner
 	// gets after codec headers. One live chunk is not enough for browsers
@@ -108,7 +110,7 @@ type HTTPStream struct {
 	// clients contains one queue for each active HTTP request. The concurrent
 	// map permits publishing while clients connect and disconnect.
 	clients cmap.ConcurrentMap[uint64, *Queue[[]byte]]
-	// headers contains the private copy of HTTPConfig. Headers used for each
+	// headers contains the private copy of HTTPConfig.Headers used for each
 	// response. It is not modified after construction, so a concurrent map is
 	// not necessary for this field.
 	headers map[string]string
@@ -142,36 +144,6 @@ type HTTPStream struct {
 	peakClients atomic.Int64
 	// nextID is only a fallback if secure client ID generation fails.
 	nextID atomic.Uint64
-}
-
-// ClientCount is the number of open HTTP /listen bodies. It does not
-// reflect whether a client has paused its speakers.
-func (s *HTTPStream) ClientCount() int {
-	if s == nil {
-		return 0
-	}
-	return s.clients.Count()
-}
-
-// PeakClientCount is the highest simultaneous /listen count since the
-// stream started.
-func (s *HTTPStream) PeakClientCount() int {
-	if s == nil {
-		return 0
-	}
-	return int(s.peakClients.Load())
-}
-
-func (s *HTTPStream) noteClientPeak(n int) {
-	for {
-		old := s.peakClients.Load()
-		if int64(n) <= old {
-			return
-		}
-		if s.peakClients.CompareAndSwap(old, int64(n)) {
-			return
-		}
-	}
 }
 
 // NewHTTPStream creates an HTTP audio stream with bounded client queues.
@@ -240,6 +212,24 @@ func NewHTTPStream(config HTTPConfig) *HTTPStream {
 		queueSize:  queueSize,
 		icyMetaInt: icyMetaInt,
 	}
+}
+
+// ClientCount is the number of open HTTP /listen bodies. It does not
+// reflect whether a client has paused its speakers.
+func (s *HTTPStream) ClientCount() int {
+	if s == nil {
+		return 0
+	}
+	return s.clients.Count()
+}
+
+// PeakClientCount is the highest simultaneous /listen count since the
+// stream started.
+func (s *HTTPStream) PeakClientCount() int {
+	if s == nil {
+		return 0
+	}
+	return int(s.peakClients.Load())
 }
 
 // ChunkSize returns the recommended number of encoded bytes to read for one
@@ -340,64 +330,6 @@ func (s *HTTPStream) SetPreamble(p []byte) {
 	}
 }
 
-func (s *HTTPStream) burstOnConnectLocked() bool {
-	return s.format == atypes.FormatMP3 || s.format == atypes.FormatAAC
-}
-
-func (s *HTTPStream) rememberBurstLocked(chunk []byte) {
-	if s.format == atypes.FormatOPUS {
-		s.recent = append(s.recent, chunk)
-		if len(s.recent) > opusBurstChunks {
-			s.recent = append([][]byte(nil), s.recent[len(s.recent)-opusBurstChunks:]...)
-		}
-		return
-	}
-	if s.burstOnConnectLocked() {
-		s.burst = chunk
-	}
-}
-
-func (s *HTTPStream) snapshotIntroLocked() (intro, pending []byte, alignOgg bool) {
-	positionMS := s.playheadMS.Load()
-	if len(s.preamble) > 0 {
-		intro = append([]byte(nil), s.preamble...)
-		if s.format == atypes.FormatOPUS {
-			intro = stampOpusPosition(intro, positionMS)
-			var body []byte
-			for _, chunk := range s.recent {
-				body = append(body, chunk...)
-			}
-			out, done := alignOpusJoin(body)
-			if done && len(out) > 0 {
-				return append(intro, out...), nil, false
-			}
-			if !done {
-				return intro, body, true
-			}
-			return intro, nil, true
-		}
-		if s.listenSong != nil {
-			if tagged := EncodeID3v2(s.listenSong, positionMS); len(tagged) > 0 {
-				intro = tagged
-			}
-		}
-		if s.burstOnConnectLocked() && len(s.burst) > 0 {
-			intro = append(intro, s.burst...)
-		}
-		return intro, nil, false
-	}
-	if s.burstOnConnectLocked() && len(s.burst) > 0 {
-		intro = append([]byte(nil), s.burst...)
-		if s.listenSong != nil {
-			if tagged := EncodeID3v2(s.listenSong, positionMS); len(tagged) > 0 {
-				return append(tagged, intro...), nil, false
-			}
-		}
-		return intro, nil, false
-	}
-	return nil, nil, s.format == atypes.FormatOPUS
-}
-
 // DisconnectListeners ends every current HTTP body once queued audio is
 // drained. Close uses this when the station stops. Song boundaries stay on
 // the same HTTP body: next-song headers are pushed with SetPreamble.
@@ -479,6 +411,7 @@ func (s *HTTPStream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	if len(intro) > 0 {
 		if _, err := out.Write(intro); err != nil {
+			// The client disconnected before live audio; drop this queue.
 			return
 		}
 		flusher.Flush()
@@ -491,18 +424,21 @@ func (s *HTTPStream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// request is canceled. It returns chunks in publication order.
 		audio, ok := client.Receive(r.Context())
 		if !ok {
+			// Context canceled, client gone, or this queue was closed.
 			return
 		}
 		if alignOgg {
 			pending = append(pending, audio...)
 			out, done := alignOpusJoin(pending)
 			if !done {
+				// Still mid-page; wait for the next Publish before writing.
 				continue
 			}
 			alignOgg = false
 			pending = nil
 			audio = out
 			if len(audio) == 0 {
+				// Headers-only join; live pages follow on later Receives.
 				continue
 			}
 		}
@@ -510,6 +446,7 @@ func (s *HTTPStream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// Write hands the encoded bytes to net/http, which sends them over
 		// the response's underlying TCP connection.
 		if _, err := out.Write(audio); err != nil {
+			// The TCP write failed; stop rather than blocking Publish.
 			return
 		}
 
@@ -517,6 +454,90 @@ func (s *HTTPStream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// waiting for net/http's normal response buffering.
 		flusher.Flush()
 	}
+}
+
+// noteClientPeak records n if it is a new high-water mark of simultaneous
+// /listen bodies. CompareAndSwap retries if another client connected first.
+func (s *HTTPStream) noteClientPeak(n int) {
+	for {
+		old := s.peakClients.Load()
+		if int64(n) <= old {
+			// Another client already recorded an equal or higher peak.
+			return
+		}
+		if s.peakClients.CompareAndSwap(old, int64(n)) {
+			return
+		}
+		// Lost the race; reload and try again.
+	}
+}
+
+// burstOnConnectLocked reports whether late joiners should receive the
+// latest framed MP3/AAC chunk. The caller must hold mu.
+func (s *HTTPStream) burstOnConnectLocked() bool {
+	return s.format == atypes.FormatMP3 || s.format == atypes.FormatAAC
+}
+
+// rememberBurstLocked stores the latest chunk for late-join replay. Opus
+// keeps a short ring of recent pages; MP3/AAC keep only the last frame burst.
+func (s *HTTPStream) rememberBurstLocked(chunk []byte) {
+	if s.format == atypes.FormatOPUS {
+		s.recent = append(s.recent, chunk)
+		if len(s.recent) > opusBurstChunks {
+			s.recent = append([][]byte(nil), s.recent[len(s.recent)-opusBurstChunks:]...)
+		}
+		return
+	}
+	if s.burstOnConnectLocked() {
+		s.burst = chunk
+	}
+}
+
+// snapshotIntroLocked returns bytes a new client should hear immediately,
+// plus any Opus audio that still needs a fresh-page join. The caller must
+// hold mu.
+func (s *HTTPStream) snapshotIntroLocked() (intro, pending []byte, alignOgg bool) {
+	positionMS := s.playheadMS.Load()
+	if len(s.preamble) > 0 {
+		intro = append([]byte(nil), s.preamble...)
+		if s.format == atypes.FormatOPUS {
+			intro = stampOpusPosition(intro, positionMS)
+			var body []byte
+			for _, chunk := range s.recent {
+				body = append(body, chunk...)
+			}
+			out, done := alignOpusJoin(body)
+			if done && len(out) > 0 {
+				// Burst already starts on a fresh page; send it with headers.
+				return append(intro, out...), nil, false
+			}
+			if !done {
+				// Hold a truncated page until ServeHTTP sees more audio.
+				return intro, body, true
+			}
+			return intro, nil, true
+		}
+		if s.listenSong != nil {
+			if tagged := EncodeID3v2(s.listenSong, positionMS); len(tagged) > 0 {
+				intro = tagged
+			}
+		}
+		if s.burstOnConnectLocked() && len(s.burst) > 0 {
+			intro = append(intro, s.burst...)
+		}
+		return intro, nil, false
+	}
+	if s.burstOnConnectLocked() && len(s.burst) > 0 {
+		intro = append([]byte(nil), s.burst...)
+		if s.listenSong != nil {
+			if tagged := EncodeID3v2(s.listenSong, positionMS); len(tagged) > 0 {
+				// Stamp POSITION_MS on the ID3 preamble for this joiner only.
+				return append(tagged, intro...), nil, false
+			}
+		}
+		return intro, nil, false
+	}
+	return nil, nil, s.format == atypes.FormatOPUS
 }
 
 // newClientID returns a random ID for a connected client. The atomic fallback
@@ -530,6 +551,7 @@ func (s *HTTPStream) newClientID() uint64 {
 	return s.nextID.Add(1)
 }
 
+// wantsICY reports whether the client asked for Icecast in-band metadata.
 func wantsICY(r *http.Request) bool {
 	if r == nil {
 		return false

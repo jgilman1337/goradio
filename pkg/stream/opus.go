@@ -24,12 +24,21 @@ import (
 // MP3 and AAC do not use this path: every FFmpeg frame already carries a
 // sync header, so pass-through is enough.
 type OpusPreamble struct {
-	buf        []byte
-	headers    []byte
+	// buf holds bytes that are not yet a complete Ogg page, plus any
+	// remainder after a successful decode.
+	buf []byte
+	// headers is the concatenated identification and comment pages for
+	// the current logical bitstream.
+	headers []byte
+	// headerDone is true after the first audio (non-header) page, so
+	// later pages are treated as body rather than comments.
 	headerDone bool
-	sawBOS     bool
-	serial     uint32
-	hasSerial  bool
+	// sawBOS is true after the identification page of this bitstream.
+	sawBOS bool
+	// serial is the Ogg serial from the last fully decoded page.
+	serial uint32
+	// hasSerial is true once serial is known, so EndOfStream can emit EOS.
+	hasSerial bool
 }
 
 // NewOpusPreamble returns an empty Opus header collector.
@@ -67,6 +76,7 @@ func (p *OpusPreamble) EndOfStream() []byte {
 // headers plus the remaining audio pages. headers is nil when the preamble
 // is unchanged. Incomplete trailing pages are held until a later Feed call.
 func (p *OpusPreamble) Feed(b []byte) (headers, body []byte) {
+	// Accumulate the next FFmpeg write; a page often straddles two reads.
 	if len(b) > 0 {
 		p.buf = append(p.buf, b...)
 	}
@@ -74,10 +84,14 @@ func (p *OpusPreamble) Feed(b []byte) (headers, body []byte) {
 	for len(p.buf) > 0 {
 		in := &sliceReader{b: p.buf}
 		page, err := ogg.NewDecoder(in).Decode()
+		// An incomplete page is not an error: wait for more bytes rather
+		// than treating a truncated capture pattern as garbage.
 		if isIncompleteOgg(err) {
 			return headers, body
 		}
 		if err != nil {
+			// Skip one byte and resync; live pipes can contain junk
+			// before the next OggS capture pattern.
 			p.buf = p.buf[1:]
 			continue
 		}
@@ -87,8 +101,13 @@ func (p *OpusPreamble) Feed(b []byte) (headers, body []byte) {
 		p.serial = page.Serial
 		p.hasSerial = true
 
+		// A new BOS after headers means FFmpeg started another logical
+		// stream (song boundary). Return the previous body first so the
+		// caller can flush it, then collect the new identification page.
 		if page.Type&ogg.BOS != 0 && p.headerDone {
 			if len(body) > 0 {
+				// Flush audio from the previous bitstream before collecting
+				// the new identification page on the next Feed.
 				p.buf = append(raw, p.buf...)
 				return headers, body
 			}
@@ -99,6 +118,8 @@ func (p *OpusPreamble) Feed(b []byte) (headers, body []byte) {
 
 		if !p.headerDone {
 			if !p.sawBOS {
+				// Drop pages until identification so a mid-stream
+				// join does not treat audio as OpusHead.
 				if page.Type&ogg.BOS == 0 {
 					continue
 				}
@@ -106,6 +127,8 @@ func (p *OpusPreamble) Feed(b []byte) (headers, body []byte) {
 				p.headers = append(p.headers, raw...)
 				continue
 			}
+			// Comment pages have granule 0 and are not EOS; the first
+			// audio page ends the preamble and is also copied to body.
 			if page.Granule == 0 && page.Type&ogg.EOS == 0 {
 				p.headers = append(p.headers, raw...)
 				continue
@@ -119,10 +142,35 @@ func (p *OpusPreamble) Feed(b []byte) (headers, body []byte) {
 	return headers, body
 }
 
+// sliceReader is an io.Reader over a byte slice that records how many bytes
+// the Ogg decoder consumed, so the caller can drop a finished page from buf.
+type sliceReader struct {
+	// b is the unread page stream.
+	b []byte
+	// n is the number of bytes already delivered to Read.
+	n int
+}
+
+// Read copies unread bytes into p and advances n so Decode's consumption
+// can be sliced off the original buffer.
+func (s *sliceReader) Read(p []byte) (int, error) {
+	if s.n >= len(s.b) {
+		// The Ogg decoder has consumed this page; Feed slices buf by n.
+		return 0, io.EOF
+	}
+	n := copy(p, s.b[s.n:])
+	s.n += n
+	return n, nil
+}
+
+// isIncompleteOgg reports whether Decode stopped because the page was
+// truncated, not because the bytes were invalid.
 func isIncompleteOgg(err error) bool {
 	return errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF)
 }
 
+// skipContinuedOggPages drops leading continued Ogg pages so a late joiner
+// starts on a fresh packet. Incomplete input yields nil.
 func skipContinuedOggPages(buf []byte) []byte {
 	out, ok := alignOpusJoin(buf)
 	if !ok {
@@ -139,6 +187,8 @@ func alignOpusJoin(buf []byte) (out []byte, ok bool) {
 	if len(buf) == 0 {
 		return nil, false
 	}
+	// Non-Ogg payloads (tests, or a misconfigured format) should not wait
+	// for a capture pattern that will never arrive.
 	if !bytes.Contains(buf, []byte("OggS")) {
 		return buf, true
 	}
@@ -147,12 +197,16 @@ func alignOpusJoin(buf []byte) (out []byte, ok bool) {
 		in := &sliceReader{b: buf}
 		page, err := ogg.NewDecoder(in).Decode()
 		if isIncompleteOgg(err) {
+			// Need more bytes before this page can be decoded.
 			return nil, false
 		}
 		if err != nil {
+			// Skip a junk byte and hunt for the next OggS capture.
 			buf = buf[1:]
 			continue
 		}
+		// COP pages continue a packet that started before this joiner;
+		// emitting them would make libogg reject the stream.
 		if page.Type&ogg.COP != 0 {
 			buf = buf[in.n:]
 			continue
@@ -160,18 +214,4 @@ func alignOpusJoin(buf []byte) (out []byte, ok bool) {
 		return buf, true
 	}
 	return nil, false
-}
-
-type sliceReader struct {
-	b []byte
-	n int
-}
-
-func (s *sliceReader) Read(p []byte) (int, error) {
-	if s.n >= len(s.b) {
-		return 0, io.EOF
-	}
-	n := copy(p, s.b[s.n:])
-	s.n += n
-	return n, nil
 }

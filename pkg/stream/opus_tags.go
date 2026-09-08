@@ -10,7 +10,18 @@ import (
 	"github.com/mccoyst/ogg"
 )
 
+// opusTagsMagic is the RFC 7845 comment-header identifier at the start of
+// the second Opus codec packet.
 var opusTagsMagic = []byte("OpusTags")
+
+// capturedPage is one decoded Ogg page plus a copy of its packet bytes so
+// comment packets can be rewritten without aliasing the decoder buffer.
+type capturedPage struct {
+	// page is the decoded Ogg page header (type, serial, granule).
+	page ogg.Page
+	// packet is a copy of the codec payload for this page.
+	packet []byte
+}
 
 // stripOpusEncoderTags rebuilds identification + comment pages with an empty
 // vendor string and without encoder-written comments. Listener tags stay.
@@ -23,6 +34,7 @@ func stripOpusEncoderTags(headers []byte) []byte {
 		return headers
 	}
 
+	// Comment packets can span continued pages; gather them before filtering.
 	tags := append([]byte(nil), pages[1].packet...)
 	for i := 2; i < len(pages); i++ {
 		if pages[i].page.Type&ogg.COP == 0 {
@@ -72,6 +84,9 @@ func stampOpusPosition(headers []byte, positionMS int64) []byte {
 	return out
 }
 
+// setOpusComment replaces or appends a KEY=value comment while keeping the
+// vendor string and every other comment. ok is false if the packet is not
+// a well-formed OpusTags blob.
 func setOpusComment(packet []byte, key, value string) ([]byte, bool) {
 	if !bytes.HasPrefix(packet, opusTagsMagic) {
 		return nil, false
@@ -105,6 +120,8 @@ func setOpusComment(packet []byte, key, value string) ([]byte, bool) {
 		}
 		comment := rest[:clen]
 		rest = rest[clen:]
+		// Drop an existing key so POSITION_MS is not duplicated when a
+		// late joiner is stamped more than once from the same headers.
 		if len(comment) >= len(prefix) && bytes.EqualFold(comment[:len(prefix)], prefix) {
 			continue
 		}
@@ -123,11 +140,8 @@ func setOpusComment(packet []byte, key, value string) ([]byte, bool) {
 	return out, true
 }
 
-type capturedPage struct {
-	page   ogg.Page
-	packet []byte
-}
-
+// decodeOggPages splits a header blob into pages. ok is false if any page
+// is truncated or not Ogg, so callers leave the original bytes unchanged.
 func decodeOggPages(buf []byte) ([]capturedPage, bool) {
 	var pages []capturedPage
 	rest := buf
@@ -146,6 +160,9 @@ func decodeOggPages(buf []byte) ([]capturedPage, bool) {
 	return pages, true
 }
 
+// filterOpusComments keeps listener-facing comments, clears the vendor
+// string, and drops encoder/container junk. ok is false if the packet is
+// not a well-formed OpusTags blob.
 func filterOpusComments(packet []byte) ([]byte, bool) {
 	if !bytes.HasPrefix(packet, opusTagsMagic) {
 		return nil, false
@@ -159,6 +176,7 @@ func filterOpusComments(packet []byte) ([]byte, bool) {
 	if uint32(len(rest)) < vendorLen {
 		return nil, false
 	}
+	// Vendor is discarded; IcecastMetadataPlayer should not see Lavf/Lavc.
 	rest = rest[vendorLen:]
 	if len(rest) < 4 {
 		return nil, false
@@ -195,6 +213,8 @@ func filterOpusComments(packet []byte) ([]byte, bool) {
 	return out, true
 }
 
+// dropOpusComment reports whether a Vorbis-style comment is encoder or
+// container metadata that should not reach listeners.
 func dropOpusComment(comment []byte) bool {
 	key := comment
 	if i := bytes.IndexByte(comment, '='); i >= 0 {
@@ -211,6 +231,8 @@ func dropOpusComment(comment []byte) bool {
 	return strings.HasPrefix(name, "SORT_") || isLavfComment(name, comment)
 }
 
+// isLavfComment reports COMMENT/DESCRIPTION values that are FFmpeg
+// encoder banners rather than listener-facing liner notes.
 func isLavfComment(name string, comment []byte) bool {
 	if name != "COMMENT" && name != "DESCRIPTION" {
 		return false

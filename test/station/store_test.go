@@ -8,6 +8,7 @@ import (
 	"github.com/jgilman1337/goradio/internal/station"
 )
 
+// TestStoreReusesStationPlayheads checks NewStore is a singleton and Add/Get share one Station.
 func TestStoreReusesStationPlayheads(t *testing.T) {
 	store := station.NewStore()
 	if station.NewStore() != store {

@@ -7,7 +7,10 @@ import "sync"
 // know about JSON. Each subscriber channel has buffer 1 so a burst of queue
 // fills becomes a single snapshot if the client has not read yet.
 type playingHub struct {
-	mu   sync.Mutex
+	// mu guards subs during subscribe, notify, and shutdown.
+	mu sync.Mutex
+
+	// subs is the set of wakeup channels currently registered.
 	subs map[chan struct{}]struct{}
 }
 
@@ -45,6 +48,7 @@ func (s *Station) SubscribePlaying() (<-chan struct{}, func()) {
 			hub.mu.Lock()
 			defer hub.mu.Unlock()
 			if _, ok := hub.subs[ch]; ok {
+				// Still registered; close so the websocket select unblocks.
 				delete(hub.subs, ch)
 				close(ch)
 			}
@@ -58,6 +62,7 @@ func (s *Station) SubscribePlaying() (<-chan struct{}, func()) {
 // or Queue.mu; this only signals, it does not build JSON.
 func (s *Station) NotifyPlaying() {
 	if s == nil || s.playing == nil {
+		// No hub means there are no websocket subscribers to wake.
 		return
 	}
 

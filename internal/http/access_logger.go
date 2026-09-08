@@ -1,3 +1,4 @@
+// Package http provides Chi middleware shared by the goradio HTTP server.
 package http
 
 import (
@@ -9,16 +10,19 @@ import (
 	loggerpkg "github.com/jgilman1337/goradio/internal/logger"
 )
 
-// AccessLogger is a middleware that logs the access to the server.
-func AccessLogger(next http.Handler) http.Handler {
-	return middleware.RequestLogger(&slogLogFormatter{
-		logger: loggerpkg.Get(),
-	})(next)
-}
-
 // slogLogFormatter is a middleware that logs the access to the server.
 type slogLogFormatter struct {
+	// logger receives one info record per completed request.
 	logger *slog.Logger
+}
+
+// slogLogEntry is a log entry for the slogLogFormatter.
+type slogLogEntry struct {
+	// logger is the process logger used for this request.
+	logger *slog.Logger
+
+	// request is the incoming HTTP request being logged.
+	request *http.Request
 }
 
 // NewLogEntry creates a new log entry.
@@ -27,12 +31,6 @@ func (f *slogLogFormatter) NewLogEntry(r *http.Request) middleware.LogEntry {
 		logger:  f.logger,
 		request: r,
 	}
-}
-
-// slogLogEntry is a log entry for the slogLogFormatter.
-type slogLogEntry struct {
-	logger  *slog.Logger
-	request *http.Request
 }
 
 // Write writes the log entry.
@@ -55,4 +53,12 @@ func (e *slogLogEntry) Panic(value interface{}, stack []byte) {
 		"panic", value,
 		"stack", string(stack),
 	)
+}
+
+// AccessLogger is a middleware that logs the access to the server.
+func AccessLogger(next http.Handler) http.Handler {
+	// Chi's RequestLogger calls NewLogEntry once per request.
+	return middleware.RequestLogger(&slogLogFormatter{
+		logger: loggerpkg.Get(),
+	})(next)
 }

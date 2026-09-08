@@ -51,7 +51,7 @@ func hsvToRGB(h, s, v float64) (r, g, b float64) {
 	return r + m, g + m, b + m
 }
 
-// randomInt returns a random integer between 0 and max.
+// randomInt returns a cryptographically random integer in [0, max).
 func randomInt(max int) int {
 	n, err := rand.Int(rand.Reader, big.NewInt(int64(max)))
 	if err != nil {

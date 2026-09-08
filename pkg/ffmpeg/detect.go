@@ -7,11 +7,10 @@ import (
 	ffprobe "gopkg.in/vansante/go-ffprobe.v2"
 )
 
-// ffmpegPath and ffprobePath contain the binaries resolved from PATH when the
-// package is initialized. They are shared by all operations that use the
-// default Options values.
 var (
-	ffmpegPath  string
+	// ffmpegPath is the ffmpeg binary resolved from PATH at package init.
+	ffmpegPath string
+	// ffprobePath is the ffprobe binary resolved from PATH at package init.
 	ffprobePath string
 )
 

@@ -7,6 +7,7 @@ import "time"
 // Implementations can provide deterministic time in tests. Production code
 // normally uses the default system clock configured by NewPlayhead.
 type Clock interface {
+	// Now returns the current time used for playhead progress.
 	Now() time.Time
 }
 

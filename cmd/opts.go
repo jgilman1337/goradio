@@ -9,15 +9,19 @@ import (
 	"github.com/jessevdk/go-flags"
 )
 
+// stationsRootEnv is the environment variable for the station manifest tree.
 const stationsRootEnv = "GORADIO_STATIONS_ROOT"
 
 // options is the struct that contains the command-line options.
 type options struct {
 	// StationsRoot is the root directory containing station manifests and audio.
 	StationsRoot string `short:"s" long:"stations-root" env:"GORADIO_STATIONS_ROOT" description:"root directory containing station manifests and audio"`
-	ListenAddr   string `short:"l" long:"listen-addr" env:"GORADIO_LISTEN_ADDR" description:"address to listen on"`
-	ListenPort   int    `short:"p" long:"listen-port" env:"GORADIO_LISTEN_PORT" description:"port to listen on"`
-	LogLevel     string `short:"L" long:"log-level" env:"GORADIO_LOG_LEVEL" description:"log level (debug, info, warn, error)" default:"info"`
+	// ListenAddr is the address the HTTP server binds to.
+	ListenAddr string `short:"l" long:"listen-addr" env:"GORADIO_LISTEN_ADDR" description:"address to listen on"`
+	// ListenPort is the TCP port the HTTP server binds to.
+	ListenPort int `short:"p" long:"listen-port" env:"GORADIO_LISTEN_PORT" description:"port to listen on"`
+	// LogLevel is the slog level name (debug, info, warn, error).
+	LogLevel string `short:"L" long:"log-level" env:"GORADIO_LOG_LEVEL" description:"log level (debug, info, warn, error)" default:"info"`
 }
 
 // defaultOptions returns the default options.

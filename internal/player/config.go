@@ -7,6 +7,7 @@ import (
 	"github.com/jgilman1337/goradio/internal/logger"
 )
 
+// defaultPauseAfter is the idle grace period used by DefaultConfig.
 const defaultPauseAfter = 5 * time.Second
 
 // Config controls a Playhead.

@@ -63,6 +63,14 @@ type Artwork struct {
 	Height int `json:"height" yaml:"height" mapstructure:"height"`
 }
 
+// Silence represents the surrounding silence intervals for a media file.
+type Silence struct {
+	// SilenceStart is when leading silence ends and audible content begins.
+	SilenceStart time.Duration `json:"silence_start" yaml:"silence_start" mapstructure:"silence_start"`
+	// SilenceEnd is when trailing silence begins and audible content ends.
+	SilenceEnd time.Duration `json:"silence_end" yaml:"silence_end" mapstructure:"silence_end"`
+}
+
 // PlaybackBounds returns the audible start and end of the media file.
 // Leading silence is skipped at the start; trailing silence is cut at the end.
 func (m *Metadata) PlaybackBounds() (start, end time.Duration) {
@@ -81,6 +89,9 @@ func (m *Metadata) PlayableDuration() time.Duration {
 	return end - start
 }
 
+// playbackBounds maps container duration and silencedetect results onto the
+// audible window used for -ss/-to. Invalid windows fall back to the full file
+// so a bad silence parse cannot produce a zero-length encode.
 func playbackBounds(duration time.Duration, silence *Silence) (start, end time.Duration) {
 	start = 0
 	end = duration
@@ -97,12 +108,4 @@ func playbackBounds(duration time.Duration, silence *Silence) (start, end time.D
 		return 0, duration
 	}
 	return start, end
-}
-
-// Silence represents the surrounding silence intervals for a media file.
-type Silence struct {
-	// SilenceStart is when leading silence ends and audible content begins.
-	SilenceStart time.Duration `json:"silence_start" yaml:"silence_start" mapstructure:"silence_start"`
-	// SilenceEnd is when trailing silence begins and audible content ends.
-	SilenceEnd time.Duration `json:"silence_end" yaml:"silence_end" mapstructure:"silence_end"`
 }

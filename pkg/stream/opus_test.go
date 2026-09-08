@@ -8,6 +8,9 @@ import (
 	"github.com/mccoyst/ogg"
 )
 
+// TestOpusPreambleSplitsHeadersAndAudio verifies that a comment page split
+// across two Feed calls is held until complete, then returned with the
+// following audio page as body.
 func TestOpusPreambleSplitsHeadersAndAudio(t *testing.T) {
 	id := makeOggPage(ogg.BOS, 0, 1, 0, []byte("OpusHead............"))
 	tags := makeOggPage(0, 0, 1, 1, []byte("OpusTags"))
@@ -28,6 +31,8 @@ func TestOpusPreambleSplitsHeadersAndAudio(t *testing.T) {
 	}
 }
 
+// TestOpusPreambleResetCollectsNewHeaders verifies that Reset drops the first
+// bitstream so a later FFmpeg restart can collect a new OpusHead/OpusTags.
 func TestOpusPreambleResetCollectsNewHeaders(t *testing.T) {
 	first := concat(
 		makeOggPage(ogg.BOS, 0, 1, 0, []byte("OpusHead............")),
@@ -54,6 +59,8 @@ func TestOpusPreambleResetCollectsNewHeaders(t *testing.T) {
 	}
 }
 
+// TestSkipContinuedOggPages verifies that a late joiner does not receive a
+// continued page that belongs to a packet that started earlier.
 func TestSkipContinuedOggPages(t *testing.T) {
 	cont := makeOggPage(ogg.COP, 1920, 1, 3, []byte("tail"))
 	fresh := makeOggPage(0, 2880, 1, 4, []byte("fresh"))
@@ -63,6 +70,8 @@ func TestSkipContinuedOggPages(t *testing.T) {
 	}
 }
 
+// TestAlignOpusJoinHoldsPartialPage verifies that a truncated Ogg page is
+// not emitted; the caller must wait for the rest of the capture.
 func TestAlignOpusJoinHoldsPartialPage(t *testing.T) {
 	fresh := makeOggPage(0, 2880, 1, 4, []byte("fresh"))
 	out, ok := alignOpusJoin(fresh[:len(fresh)/2])
@@ -75,6 +84,8 @@ func TestAlignOpusJoinHoldsPartialPage(t *testing.T) {
 	}
 }
 
+// TestOpusPreambleFromFFmpeg verifies that a real libopus Ogg stream yields
+// OpusHead/OpusTags as headers and audio pages without a second identification.
 func TestOpusPreambleFromFFmpeg(t *testing.T) {
 	data := ffmpegOpus(t)
 	p := NewOpusPreamble()
@@ -95,6 +106,8 @@ func TestOpusPreambleFromFFmpeg(t *testing.T) {
 	// stripping broke IcecastMetadataPlayer's ogg decoder.
 }
 
+// TestStripOpusEncoderTagsKeepsListenerFields verifies that encoder/vendor
+// comments are removed while title, artist, and cover comments remain.
 func TestStripOpusEncoderTagsKeepsListenerFields(t *testing.T) {
 	packet := buildOpusTags("Lavf62.3.100", []string{
 		"ENCODER=Lavc62.11.100 libopus",
@@ -127,6 +140,8 @@ func TestStripOpusEncoderTagsKeepsListenerFields(t *testing.T) {
 	}
 }
 
+// TestStampOpusPositionKeepsVendorAndTitle verifies POSITION_MS is added
+// without clearing FFmpeg's vendor string or listener tags.
 func TestStampOpusPositionKeepsVendorAndTitle(t *testing.T) {
 	packet := buildOpusTags("Lavf62.3.100", []string{"TITLE=Afrikoj"})
 	headers := concat(
@@ -150,6 +165,21 @@ func TestStampOpusPositionKeepsVendorAndTitle(t *testing.T) {
 	}
 }
 
+// TestOpusPreambleFeedStillDecodes verifies that concatenated Feed output
+// is still a valid Ogg Opus bitstream for FFmpeg.
+func TestOpusPreambleFeedStillDecodes(t *testing.T) {
+	data := ffmpegOpus(t)
+	p := NewOpusPreamble()
+	headers, body := p.Feed(data)
+	cmd := exec.Command("ffmpeg", "-hide_banner", "-nostdin", "-i", "pipe:0", "-f", "null", "-")
+	cmd.Stdin = bytes.NewReader(concat(headers, body))
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("ffmpeg decode listen bytes: %v\n%s", err, out)
+	}
+}
+
+// buildOpusTags serializes a vendor string and comment list as an OpusTags packet.
 func buildOpusTags(vendor string, comments []string) []byte {
 	out := []byte("OpusTags")
 	out = appendU32(out, uint32(len(vendor)))
@@ -162,10 +192,13 @@ func buildOpusTags(vendor string, comments []string) []byte {
 	return out
 }
 
+// appendU32 appends v as little-endian uint32 for Vorbis comment lengths.
 func appendU32(b []byte, v uint32) []byte {
 	return append(b, byte(v), byte(v>>8), byte(v>>16), byte(v>>24))
 }
 
+// ffmpegOpus encodes a short sine wave as Ogg Opus via FFmpeg, skipping
+// when the binary is not installed.
 func ffmpegOpus(t *testing.T) []byte {
 	t.Helper()
 	if _, err := exec.LookPath("ffmpeg"); err != nil {
@@ -184,22 +217,12 @@ func ffmpegOpus(t *testing.T) []byte {
 	return out
 }
 
-func TestOpusPreambleFeedStillDecodes(t *testing.T) {
-	data := ffmpegOpus(t)
-	p := NewOpusPreamble()
-	headers, body := p.Feed(data)
-	cmd := exec.Command("ffmpeg", "-hide_banner", "-nostdin", "-i", "pipe:0", "-f", "null", "-")
-	cmd.Stdin = bytes.NewReader(concat(headers, body))
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("ffmpeg decode listen bytes: %v\n%s", err, out)
-	}
-}
-
+// makeOggPage wraps encodeOggPacket so tests can build synthetic streams.
 func makeOggPage(headerType byte, granule uint64, serial, seq uint32, packet []byte) []byte {
 	return encodeOggPacket(headerType, granule, serial, seq, packet)
 }
 
+// concat concatenates byte slices for building multi-page test payloads.
 func concat(parts ...[]byte) []byte {
 	return bytes.Join(parts, nil)
 }

@@ -10,6 +10,7 @@ import (
 
 // ListResponse is the JSON body for GET /stations.
 type ListResponse struct {
+	// Stations is every discovered station manifest, sorted by ID.
 	Stations []station.Manifest `json:"stations"`
 }
 
@@ -24,6 +25,7 @@ func (h *Handler) ServeList(w http.ResponseWriter, _ *http.Request) {
 	for _, stationID := range stationIDs {
 		current, ok := h.store.Get(stationID)
 		if !ok || current == nil || current.Manifest == nil {
+			// Skip IDs that raced Stop between StationKeys and Get.
 			continue
 		}
 		manifests = append(manifests, *current.Manifest)

@@ -12,53 +12,26 @@ import (
 )
 
 const (
+	// recentSongRatio is the library-size multiple of each queue that must
+	// be met before recently played paths are excluded from the next pick.
 	recentSongRatio = 1.25
 
+	// unknownArtist is stamped when a song has no artist tag or filename.
 	unknownArtist = "Unknown Artist"
-	unknownAlbum  = "Unknown Album"
-	unknownGenre  = "unknown"
+	// unknownAlbum is stamped when a song has no album tag.
+	unknownAlbum = "Unknown Album"
+	// unknownGenre is stamped when a song has no genre tag.
+	unknownGenre = "unknown"
 )
-
-// Song is a wrapper around the ffmpeg.Metadata type.
-// The FFmpeg library in use is 1 layer deep, and is not intended to be used directly.
-type Song = ffmpeg.Metadata
 
 var (
 	// ErrNoSongs is returned when the station data directory has no playable songs.
 	ErrNoSongs = errors.New("station: no songs available")
 )
 
-// ShouldExcludeRecent reports whether recently queued songs should be avoided
-// when picking the next track.
-func ShouldExcludeRecent(songCount int, prevQueueSize int, nextQueueSize int) bool {
-	if songCount == 0 {
-		return false
-	}
-	return float64(songCount) >= recentSongRatio*float64(prevQueueSize) &&
-		float64(songCount) >= recentSongRatio*float64(nextQueueSize)
-}
-
-// randomIndex returns a random index for a list of songs.
-func randomIndex(count int) (int, error) {
-	if count <= 0 {
-		return 0, errors.New("station: cannot pick from an empty list")
-	}
-	if count == 1 {
-		return 0, nil
-	}
-
-	value, err := rand.Int(rand.Reader, big.NewInt(int64(count)))
-	if err != nil {
-		return 0, err
-	}
-	return int(value.Int64()), nil
-}
-
-// hasArtwork reports whether art can be shown to a listener: either pixel
-// data or at least a MIME type from station fallback.
-func hasArtwork(art *ffmpeg.Artwork) bool {
-	return art != nil && (len(art.Data) > 0 || art.MimeType != "")
-}
+// Song is a wrapper around the ffmpeg.Metadata type.
+// The FFmpeg library in use is 1 layer deep, and is not intended to be used directly.
+type Song = ffmpeg.Metadata
 
 // finalizeSong stamps station fallback cover and listener-facing metadata
 // defaults at first contact with the queue. Call this at every enqueue
@@ -67,6 +40,8 @@ func (q *Queue) finalizeSong(song *Song) {
 	if song == nil {
 		return
 	}
+	// Stamp cover first so metadata defaults cannot observe a nil Artwork
+	// that is about to be replaced by station fallback.
 	q.ensureArtwork(song)
 	ensureMetadata(song)
 }
@@ -84,6 +59,25 @@ func (q *Queue) ensureArtwork(song *Song) {
 	song.Artwork = &art
 }
 
+// ShouldExcludeRecent reports whether recently queued songs should be avoided
+// when picking the next track.
+func ShouldExcludeRecent(songCount int, prevQueueSize int, nextQueueSize int) bool {
+	if songCount == 0 {
+		// An empty library has nothing to exclude.
+		return false
+	}
+	// Both queues must be small enough relative to the library; otherwise
+	// exclusion would leave too few (or zero) candidates.
+	return float64(songCount) >= recentSongRatio*float64(prevQueueSize) &&
+		float64(songCount) >= recentSongRatio*float64(nextQueueSize)
+}
+
+// hasArtwork reports whether art can be shown to a listener: either pixel
+// data or at least a MIME type from station fallback.
+func hasArtwork(art *ffmpeg.Artwork) bool {
+	return art != nil && (len(art.Data) > 0 || art.MimeType != "")
+}
+
 // ensureMetadata fills missing tags so every queued song has title, artist,
 // album, genre, year, track number, and Path. Title and artist prefer the
 // filename when those tags are empty; artist then falls back to "Unknown Artist".
@@ -94,6 +88,8 @@ func ensureMetadata(song *Song) {
 	if song == nil {
 		return
 	}
+	// Mirror Path and Filename so HTTP can copy Path regardless of which
+	// field Analyze or tests populated.
 	if song.Path == "" {
 		song.Path = song.Filename
 	}
@@ -104,6 +100,7 @@ func ensureMetadata(song *Song) {
 		if name := songFilename(song); name != "" {
 			title := strings.TrimSuffix(name, filepath.Ext(name))
 			if title == "" {
+				// Keep the full name when stripping the extension left nothing.
 				title = name
 			}
 			song.Title = title
@@ -130,27 +127,32 @@ func ensureMetadata(song *Song) {
 	}
 }
 
+// missing reports whether a metadata string is empty or only whitespace.
 func missing(value string) bool {
 	return strings.TrimSpace(value) == ""
 }
 
-// songFilename is the base name listeners see when a song has no artist tag.
-func songFilename(song *Song) string {
-	if song == nil {
-		return ""
+// randomIndex returns a random index for a list of songs.
+func randomIndex(count int) (int, error) {
+	if count <= 0 {
+		return 0, errors.New("station: cannot pick from an empty list")
 	}
-	if song.Filename != "" {
-		return filepath.Base(song.Filename)
+	if count == 1 {
+		// Avoid a crypto read when the only valid index is 0.
+		return 0, nil
 	}
-	if song.Path != "" {
-		return filepath.Base(song.Path)
+
+	value, err := rand.Int(rand.Reader, big.NewInt(int64(count)))
+	if err != nil {
+		return 0, err
 	}
-	return ""
+	return int(value.Int64()), nil
 }
 
 // resolveArtwork resolves the artwork for a song.
 func resolveArtwork(source *ffmpeg.Artwork, fallback *ffmpeg.Artwork) (*ffmpeg.Artwork, error) {
 	if fallback == nil {
+		// No station cover to convert into; keep embedded art as Analyze left it.
 		return source, nil
 	}
 
@@ -191,6 +193,7 @@ func resolveSong(path string, artwork *ffmpeg.Artwork) (*Song, error) {
 
 	song.Path = path
 	if song.Filename == "" {
+		// Analyze sometimes omits Filename; HTTP and exclusion maps use Path.
 		song.Filename = path
 	}
 
@@ -202,6 +205,20 @@ func resolveSong(path string, artwork *ffmpeg.Artwork) (*Song, error) {
 	return song, nil
 }
 
+// songFilename is the base name listeners see when a song has no artist tag.
+func songFilename(song *Song) string {
+	if song == nil {
+		return ""
+	}
+	if song.Filename != "" {
+		return filepath.Base(song.Filename)
+	}
+	if song.Path != "" {
+		return filepath.Base(song.Path)
+	}
+	return ""
+}
+
 // songPath returns the path of a song.
 func songPath(song *Song) string {
 	if song == nil {
@@ -210,5 +227,6 @@ func songPath(song *Song) string {
 	if song.Path != "" {
 		return song.Path
 	}
+	// Tests sometimes set only Filename; treat it as the identity path.
 	return song.Filename
 }

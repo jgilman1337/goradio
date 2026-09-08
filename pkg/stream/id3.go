@@ -34,6 +34,7 @@ func EncodeID3v2(source *ffmpeg.Metadata, positionMS int64) []byte {
 	if source.Genre != "" {
 		tag.SetGenre(source.Genre)
 	}
+	// ID3 year is a string; prefer Date, then a numeric Year from FFmpeg.
 	date := source.Date
 	if date == "" && source.Year > 0 {
 		date = strconv.Itoa(source.Year)
@@ -57,6 +58,8 @@ func EncodeID3v2(source *ffmpeg.Metadata, positionMS int64) []byte {
 	if length := source.PlayableDuration(); length > 0 {
 		addTextFrame(tag, "TLEN", strconv.FormatInt(length.Milliseconds(), 10))
 	}
+	// POSITION_MS is a TXXX frame so a late joiner can sync the now-playing
+	// clock without rewriting already-connected clients' streams.
 	if positionMS >= 0 {
 		tag.AddUserDefinedTextFrame(id3v2.UserDefinedTextFrame{
 			Encoding:    id3v2.EncodingUTF8,
@@ -88,6 +91,8 @@ func EncodeID3v2(source *ffmpeg.Metadata, positionMS int64) []byte {
 	return buf.Bytes()
 }
 
+// id3Empty reports whether Metadata has no listener-facing tag or cover
+// art, so EncodeID3v2 can skip writing a preamble.
 func id3Empty(source *ffmpeg.Metadata) bool {
 	if source.Title != "" || source.Artist != "" || source.Album != "" ||
 		source.AlbumArtist != "" || source.Composer != "" || source.Genre != "" ||
@@ -99,6 +104,8 @@ func id3Empty(source *ffmpeg.Metadata) bool {
 	return source.Artwork == nil || len(source.Artwork.Data) == 0
 }
 
+// addTextFrame writes a UTF-8 text frame when both the frame id and value
+// are present. Empty values are omitted so the tag stays small.
 func addTextFrame(tag *id3v2.Tag, id, text string) {
 	if text == "" || id == "" {
 		return

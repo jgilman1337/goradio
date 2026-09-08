@@ -26,7 +26,6 @@ func ConvertBytes(input []byte, format Format, width int, height int) ([]byte, e
 
 // convertReader converts an image from one format to another using ImageMagick.
 func convertReader(input io.Reader, format Format, width int, height int) ([]byte, error) {
-	// Validate the arguments.
 	targetFormat, err := FormatFromExtension(format.String())
 	if err != nil {
 		return nil, err
@@ -38,7 +37,6 @@ func convertReader(input io.Reader, format Format, width int, height int) ([]byt
 		return nil, fmt.Errorf("imagemagick: height must be positive")
 	}
 
-	// Build the command.
 	// Using "-" for input and "<format>:-" for output keeps the conversion
 	// entirely in memory and works with both magick and legacy convert.
 	// The exclamation mark forces ImageMagick to scale in both dimensions,
@@ -52,11 +50,9 @@ func convertReader(input io.Reader, format Format, width int, height int) ([]byt
 	command := exec.Command(magickPath, args...)
 	command.Stdin = input
 
-	// Capture stderr.
 	var stderr bytes.Buffer
 	command.Stderr = &stderr
 
-	// Execute the command.
 	output, err := command.Output()
 	if err != nil {
 		if message := stderr.String(); message != "" {

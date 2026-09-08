@@ -8,6 +8,7 @@ import (
 	"github.com/jgilman1337/goradio/internal/station"
 )
 
+// TestDiscoverStationsLoadsManifests registers a YAML station and resolves RootDataDir.
 func TestDiscoverStationsLoadsManifests(t *testing.T) {
 	root := t.TempDir()
 	stationDir := filepath.Join(root, "alpha")
@@ -48,6 +49,7 @@ audio_stream: {}
 	}
 }
 
+// TestDiscoverStationsRejectsDuplicateIDs fails discovery when two manifests share an ID.
 func TestDiscoverStationsRejectsDuplicateIDs(t *testing.T) {
 	root := t.TempDir()
 	manifest := []byte(`id: duplicate-station

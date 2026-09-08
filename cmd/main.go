@@ -1,3 +1,4 @@
+// Package main is the goradio HTTP server entrypoint.
 package main
 
 import (
@@ -17,6 +18,7 @@ import (
 	"github.com/jgilman1337/goradio/internal/station"
 )
 
+// main discovers stations, serves HTTP, and shuts down on SIGINT/SIGTERM.
 func main() {
 	// Get the default logger.
 	log := logger.Get()
@@ -51,7 +53,7 @@ func main() {
 	router.Use(http.AccessLogger)
 	router.Use(http.CORS)
 
-	//Create the handlers for the stations.
+	// Create the handlers for the stations.
 	stationHandler := stations.New(station.NewStore(), log)
 
 	// Register station routes through their respective handlers.

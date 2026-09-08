@@ -6,13 +6,28 @@ import (
 	"strings"
 )
 
+// DefaultFormat is the default format for an image.
+const DefaultFormat = FormatJPG
+
 //go:generate go tool go-enum --marshal --forceupper --mustparse --values --names
 
+// Format is an ImageMagick output image format.
 // ENUM(JPG, PNG, WEBP)
 type Format string
 
-// DefaultFormat is the default format for an image.
-const DefaultFormat = FormatJPG
+// MimeType returns the MIME type for the image format.
+func (f Format) MimeType() string {
+	switch f {
+	case FormatJPG:
+		return "image/jpeg"
+	case FormatPNG:
+		return "image/png"
+	case FormatWEBP:
+		return "image/webp"
+	default:
+		return "application/octet-stream"
+	}
+}
 
 // FormatFromExtension attempts to convert an extension to a Format.
 func FormatFromExtension(ext string) (Format, error) {
@@ -50,18 +65,4 @@ func FormatFromMimeType(mimeType string) (Format, error) {
 func IsValidExtension(ext string) bool {
 	_, err := FormatFromExtension(ext)
 	return err == nil
-}
-
-// MimeType returns the MIME type for the image format.
-func (f Format) MimeType() string {
-	switch f {
-	case FormatJPG:
-		return "image/jpeg"
-	case FormatPNG:
-		return "image/png"
-	case FormatWEBP:
-		return "image/webp"
-	default:
-		return "application/octet-stream"
-	}
 }

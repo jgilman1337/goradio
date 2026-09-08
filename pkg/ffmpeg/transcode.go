@@ -14,9 +14,41 @@ import (
 
 // TranscodeOptions configures the encoded station stream.
 type TranscodeOptions struct {
-	Format     atypes.Format
-	Bitrate    atypes.Bitrate
+	// Format is the station output codec and muxer.
+	Format atypes.Format
+	// Bitrate is the target audio bitrate in kilobits per second.
+	Bitrate atypes.Bitrate
+	// SampleRate is the requested output sample rate in hertz.
 	SampleRate atypes.SampleRate
+}
+
+// audioReader wraps a running FFmpeg process so callers can read encoded
+// audio and stop the encoder with Close.
+type audioReader struct {
+	// cmd is the compiled FFmpeg process.
+	cmd *exec.Cmd
+	// stdout is the encoder's audio output pipe.
+	stdout io.ReadCloser
+	// once ensures Close kills the process only once.
+	once sync.Once
+}
+
+// Read copies encoded audio from FFmpeg's stdout.
+func (r *audioReader) Read(p []byte) (int, error) {
+	return r.stdout.Read(p)
+}
+
+// Close stops the encoder. It closes stdout, kills the process if it is
+// still running, and waits for it to exit. Extra Close calls are ignored.
+func (r *audioReader) Close() error {
+	r.once.Do(func() {
+		_ = r.stdout.Close()
+		if r.cmd.Process != nil {
+			_ = r.cmd.Process.Kill()
+		}
+		_ = r.cmd.Wait()
+	})
+	return nil
 }
 
 // OpenAudio transcodes the audible portion of source to the station format.
@@ -26,6 +58,7 @@ func OpenAudio(source *Metadata, opts TranscodeOptions) (io.ReadCloser, error) {
 		return nil, fmt.Errorf("ffmpeg: nil source")
 	}
 
+	// Prefer Path; Filename is the analyze-time fallback.
 	path := source.Path
 	if path == "" {
 		path = source.Filename
@@ -57,11 +90,13 @@ func OpenAudio(source *Metadata, opts TranscodeOptions) (io.ReadCloser, error) {
 	if err := cmd.Start(); err != nil {
 		return nil, fmt.Errorf("ffmpeg: start: %w", err)
 	}
+	// Drain stderr so FFmpeg cannot block on a full pipe.
 	go io.Copy(io.Discard, stderr)
 
 	return &audioReader{cmd: cmd, stdout: stdout}, nil
 }
 
+// transcodeKwArgs builds encoder kwargs for the audible window of source.
 func transcodeKwArgs(source *Metadata, opts TranscodeOptions) (ffmpeggo.KwArgs, error) {
 	codec, muxer, err := encoderForFormat(opts.Format)
 	if err != nil {
@@ -103,6 +138,7 @@ func transcodeKwArgs(source *Metadata, opts TranscodeOptions) (ffmpeggo.KwArgs, 
 	return kwargs, nil
 }
 
+// songMetadataArgs returns FFmpeg -metadata entries for listener-facing tags.
 func songMetadataArgs(source *Metadata, format atypes.Format) []string {
 	if source == nil {
 		return nil
@@ -147,6 +183,7 @@ func songMetadataArgs(source *Metadata, format atypes.Format) []string {
 	return meta
 }
 
+// encoderForFormat maps a station format to an FFmpeg codec and muxer name.
 func encoderForFormat(format atypes.Format) (codec string, muxer string, err error) {
 	switch format {
 	case atypes.FormatAAC:
@@ -163,6 +200,8 @@ func encoderForFormat(format atypes.Format) (codec string, muxer string, err err
 	}
 }
 
+// outputSampleRate returns the encoder sample rate. Opus only supports a
+// fixed set of rates; other requested rates are coerced to 48 kHz.
 func outputSampleRate(format atypes.Format, sampleRate atypes.SampleRate) (int, error) {
 	hz := sampleRate.SampleRate2Int()
 	if hz <= 0 {
@@ -179,27 +218,7 @@ func outputSampleRate(format atypes.Format, sampleRate atypes.SampleRate) (int, 
 	return hz, nil
 }
 
+// formatSeconds formats a duration as a fixed-precision FFmpeg timestamp.
 func formatSeconds(value time.Duration) string {
 	return strconv.FormatFloat(value.Seconds(), 'f', 6, 64)
-}
-
-type audioReader struct {
-	cmd    *exec.Cmd
-	stdout io.ReadCloser
-	once   sync.Once
-}
-
-func (r *audioReader) Read(p []byte) (int, error) {
-	return r.stdout.Read(p)
-}
-
-func (r *audioReader) Close() error {
-	r.once.Do(func() {
-		_ = r.stdout.Close()
-		if r.cmd.Process != nil {
-			_ = r.cmd.Process.Kill()
-		}
-		_ = r.cmd.Wait()
-	})
-	return nil
 }

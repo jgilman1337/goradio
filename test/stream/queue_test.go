@@ -8,12 +8,15 @@ import (
 	"github.com/jgilman1337/goradio/pkg/stream"
 )
 
+// TestQueueIsBoundedAndFIFO checks that a capacity-2 queue rejects a third
+// push and returns items in insertion order.
 func TestQueueIsBoundedAndFIFO(t *testing.T) {
 	q := stream.NewQueue[int](2, stream.Callbacks[int]{})
 
 	if !q.Push(1) || !q.Push(2) {
 		t.Fatal("expected first two pushes to succeed")
 	}
+	// Capacity is 2; a third item must be rejected rather than overwriting.
 	if q.Push(3) {
 		t.Fatal("expected push to fail when queue is full")
 	}
@@ -28,6 +31,7 @@ func TestQueueIsBoundedAndFIFO(t *testing.T) {
 	}
 }
 
+// TestQueueCloseWakesReceiver checks that Close unblocks a waiting Receive.
 func TestQueueCloseWakesReceiver(t *testing.T) {
 	q := stream.NewQueue[int](1, stream.Callbacks[int]{})
 	received := make(chan bool, 1)
@@ -37,6 +41,7 @@ func TestQueueCloseWakesReceiver(t *testing.T) {
 		received <- ok
 	}()
 
+	// Close must wake the blocked receive instead of leaving it waiting.
 	q.Close()
 
 	select {
@@ -49,6 +54,8 @@ func TestQueueCloseWakesReceiver(t *testing.T) {
 	}
 }
 
+// TestQueueCloseDrainsQueuedItems checks that Close still delivers items
+// already queued, then fails subsequent receives.
 func TestQueueCloseDrainsQueuedItems(t *testing.T) {
 	q := stream.NewQueue[int](2, stream.Callbacks[int]{})
 	if !q.Push(7) {
@@ -56,6 +63,7 @@ func TestQueueCloseDrainsQueuedItems(t *testing.T) {
 	}
 	q.Close()
 
+	// Close must still deliver items that were queued before it ran.
 	item, ok := q.Receive(context.Background())
 	if !ok || item != 7 {
 		t.Fatalf("received %d, %t; want queued item after close", item, ok)
@@ -65,6 +73,8 @@ func TestQueueCloseDrainsQueuedItems(t *testing.T) {
 	}
 }
 
+// TestQueueCallbacks checks that OnEnqueue can rewrite an item and OnDequeue
+// observes the rewritten value.
 func TestQueueCallbacks(t *testing.T) {
 	var enqueued, dequeued int
 	q := stream.NewQueue[int](1, stream.Callbacks[int]{

@@ -58,25 +58,41 @@ type PlayingQueue struct {
 // Duration is the audible track after leading and trailing silence are
 // removed; the listener is not shown the source file's true length.
 type PlayingTrack struct {
-	Title       string `json:"title,omitempty"`
-	Artist      string `json:"artist,omitempty"`
-	Album       string `json:"album,omitempty"`
+	// Title is the song title shown to listeners.
+	Title string `json:"title,omitempty"`
+	// Artist is the performing artist.
+	Artist string `json:"artist,omitempty"`
+	// Album is the album name.
+	Album string `json:"album,omitempty"`
+	// AlbumArtist is the album artist when it differs from Artist.
 	AlbumArtist string `json:"album_artist,omitempty"`
-	Composer    string `json:"composer,omitempty"`
-	Genre       string `json:"genre,omitempty"`
-	Copyright   string `json:"copyright,omitempty"`
-	Date        string `json:"date,omitempty"`
-	Year        int    `json:"year,omitempty"`
-	Track       string `json:"track,omitempty"`
-	TrackNumber int    `json:"track_number,omitempty"`
-	Disc        string `json:"disc,omitempty"`
-	DiscNumber  int    `json:"disc_number,omitempty"`
+	// Composer is the composer credit.
+	Composer string `json:"composer,omitempty"`
+	// Genre is the song genre.
+	Genre string `json:"genre,omitempty"`
+	// Copyright is the copyright notice.
+	Copyright string `json:"copyright,omitempty"`
+	// Date is the raw date tag from the file.
+	Date string `json:"date,omitempty"`
+	// Year is the release year when parsed from tags.
+	Year int `json:"year,omitempty"`
+	// Track is the raw track tag (for example "3/12").
+	Track string `json:"track,omitempty"`
+	// TrackNumber is the numeric track index.
+	TrackNumber int `json:"track_number,omitempty"`
+	// Disc is the raw disc tag.
+	Disc string `json:"disc,omitempty"`
+	// DiscNumber is the numeric disc index.
+	DiscNumber int `json:"disc_number,omitempty"`
 	// Failed is true when this track was skipped because it could not be encoded.
 	Failed bool `json:"failed,omitempty"`
 	// Path is the station-relative or filesystem path of the audio file.
-	Path     string          `json:"path,omitempty"`
-	MimeType string          `json:"mime_type,omitempty"`
-	Artwork  *PlayingArtwork `json:"artwork,omitempty"`
+	Path string `json:"path,omitempty"`
+	// MimeType is the audio MIME type of the source file when known.
+	MimeType string `json:"mime_type,omitempty"`
+	// Artwork is cover art for this track, if any.
+	Artwork *PlayingArtwork `json:"artwork,omitempty"`
+	// Duration is the audible clock for this track.
 	Duration PlayingDuration `json:"duration"`
 }
 
@@ -95,10 +111,14 @@ type PlayingDuration struct {
 // PlayingArtwork describes track art. Data is raw cover bytes; JSON encodes
 // them as base64. Clients wrap that with mime_type into a data URL for <img>.
 type PlayingArtwork struct {
+	// MimeType is the image MIME type of Data.
 	MimeType string `json:"mime_type,omitempty"`
-	Width    int    `json:"width,omitempty"`
-	Height   int    `json:"height,omitempty"`
-	Data     []byte `json:"data,omitempty"`
+	// Width is the cover width in pixels.
+	Width int `json:"width,omitempty"`
+	// Height is the cover height in pixels.
+	Height int `json:"height,omitempty"`
+	// Data is raw cover bytes; JSON encodes them as base64.
+	Data []byte `json:"data,omitempty"`
 }
 
 // NewPlayingResponse builds a now-playing snapshot from station state.

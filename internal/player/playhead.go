@@ -10,12 +10,6 @@ import (
 // NilRemaining is a special value indicating that the remaining duration is unknown.
 const NilRemaining time.Duration = -1
 
-// IsNilRemaining returns true if the remaining duration is the special value -1.
-func IsNilRemaining(remaining time.Duration) bool {
-	return remaining == NilRemaining
-}
-
-// systemClock provides production wall-clock time.
 // Playhead tracks a station's logical source position independently of any
 // encoder or FFmpeg process.
 //
@@ -48,6 +42,32 @@ type Playhead struct {
 	// While running, Position is now minus startedAt. Pause and seek reanchor
 	// it so the same formula still holds.
 	startedAt time.Time
+}
+
+// Snapshot is a consistent view of playhead clock state. HTTP and websocket
+// handlers should read this instead of calling Position, Remaining, and
+// Playing separately.
+type Snapshot struct {
+	// Playing is true when wall-clock time is advancing the position.
+	Playing bool
+	// Position is the audible offset into the current song.
+	Position time.Duration
+	// Remaining is TotalLength minus Position.
+	Remaining time.Duration
+	// TotalLength is the audible length the playhead was rewound to.
+	TotalLength time.Duration
+	// Listeners is playhead AddListener count. HTTP /listen no longer
+	// registers here; now-playing JSON uses HTTPStream.ClientCount instead.
+	Listeners int
+	// HasSong is true after the first Rewind.
+	HasSong bool
+	// SongEpoch increments on every Rewind so a client can hard-resync
+	// instead of stacking interpolation error across tracks.
+	SongEpoch uint64
+	// StartedAt is when position 0 of this song occurred on the playhead clock.
+	// While playing, position is heardNow minus StartedAt after subtracting
+	// the client's playback buffer. Pause and seek reanchor this time.
+	StartedAt time.Time
 }
 
 // NewPlayhead creates a playhead with the supplied initial source position and
@@ -189,8 +209,9 @@ func (p *Playhead) Remaining() time.Duration {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 
-	// If the total length is unknown or the position is at or beyond the total length,
-	// there is no remaining duration, so the special value -1 is returned.
+	// If the total length is unknown or the committed position is at or
+	// beyond the total length, there is no remaining duration, so the
+	// special value -1 is returned.
 	if p.config.TotalLength == 0 || p.position >= p.config.TotalLength {
 		return NilRemaining
 	}
@@ -349,40 +370,6 @@ func (p *Playhead) Seek(position time.Duration) {
 	p.reanchorLocked()
 }
 
-// TotalLength returns the known duration of the current song. A zero value
-// means that the duration is unknown.
-func (p *Playhead) TotalLength() time.Duration {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	return p.config.TotalLength
-}
-
-// Snapshot is a consistent view of playhead clock state. HTTP and websocket
-// handlers should read this instead of calling Position, Remaining, and
-// Playing separately.
-type Snapshot struct {
-	// Playing is true when wall-clock time is advancing the position.
-	Playing bool
-	// Position is the audible offset into the current song.
-	Position time.Duration
-	// Remaining is TotalLength minus Position.
-	Remaining time.Duration
-	// TotalLength is the audible length the playhead was rewound to.
-	TotalLength time.Duration
-	// Listeners is playhead AddListener count. HTTP /listen no longer
-	// registers here; now-playing JSON uses HTTPStream.ClientCount instead.
-	Listeners int
-	// HasSong is true after the first Rewind.
-	HasSong bool
-	// SongEpoch increments on every Rewind so a client can hard-resync
-	// instead of stacking interpolation error across tracks.
-	SongEpoch uint64
-	// StartedAt is when position 0 of this song occurred on the playhead clock.
-	// While playing, position is heardNow minus StartedAt after subtracting
-	// the client's playback buffer. Pause and seek reanchor this time.
-	StartedAt time.Time
-}
-
 // Snapshot returns position, remaining time, and listener state from one lock.
 // HTTP and websocket handlers must use this instead of calling Position,
 // Remaining, and Playing separately, which can tear across a rewind.
@@ -402,6 +389,16 @@ func (p *Playhead) Snapshot() Snapshot {
 		SongEpoch:   p.songEpoch,
 		StartedAt:   p.startedAt,
 	}
+}
+
+// TotalLength returns the known duration of the current song. A zero value
+// means that the duration is unknown.
+func (p *Playhead) TotalLength() time.Duration {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	// Read under the same lock as Rewind and Seek so callers cannot observe
+	// a length from a previous song.
+	return p.config.TotalLength
 }
 
 // pauseIfIdle announces the current position if the same idle period is
@@ -467,6 +464,8 @@ func (p *Playhead) pauseLocked() (time.Duration, bool) {
 func (p *Playhead) reanchorLocked() {
 	now := p.config.Clock.Now()
 	if p.running {
+		// Restart the elapsed-time interval from this instant so later
+		// Position reads add only time after the reanchor.
 		p.runningAt = now
 	}
 	p.startedAt = now.Add(-p.position)
@@ -500,8 +499,16 @@ func (p *Playhead) positionLocked() time.Duration {
 // remainingLocked calculates the duration left in the current song. A zero
 // result indicates that the song length is unknown or has been reached.
 func (p *Playhead) remainingLocked(position time.Duration) time.Duration {
+	// Snapshot and notifications use 0 rather than NilRemaining so JSON
+	// clients can treat unknown-or-ended remaining as a non-negative duration.
 	if p.config.TotalLength == 0 || position >= p.config.TotalLength {
 		return 0
 	}
 	return p.config.TotalLength - position
+}
+
+// IsNilRemaining returns true if the remaining duration is the special value -1.
+func IsNilRemaining(remaining time.Duration) bool {
+	// Compare against the sentinel so callers do not hard-code -1.
+	return remaining == NilRemaining
 }

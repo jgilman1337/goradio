@@ -19,24 +19,25 @@ import (
 )
 
 var (
+	// silenceStartRE captures silencedetect timestamps where quiet audio begins.
 	silenceStartRE = regexp.MustCompile(`silence_start:\s*([0-9.]+)`)
-	silenceEndRE   = regexp.MustCompile(`silence_end:\s*([0-9.]+)`)
+	// silenceEndRE captures silencedetect timestamps where quiet audio ends.
+	silenceEndRE = regexp.MustCompile(`silence_end:\s*([0-9.]+)`)
 )
 
 // Analyze returns metadata, artwork, and boundary silence for a media file.
 func Analyze(path string, silenceParams *SilenceParams) (*Metadata, error) {
-	// Use default silence parameters if not provided.
+	// Callers may omit params; use the package defaults so detection is consistent.
 	if silenceParams == nil {
 		silenceParams = DefaultSilenceParams()
 	}
 
-	// Get metadata from the media file.
 	metadata, err := getMetadata(path)
 	if err != nil {
 		return nil, err
 	}
 
-	// Detect silence from the media file.
+	// Attach leading/trailing silence after tags so PlaybackBounds can skip it.
 	metadata.Silence, err = detectSilence(path, metadata.Duration, silenceParams)
 	if err != nil {
 		return nil, err
@@ -55,7 +56,7 @@ func absDuration(value time.Duration) time.Duration {
 
 // detectSilence runs FFmpeg's silencedetect filter and returns boundary silence.
 func detectSilence(path string, duration time.Duration, silenceParams *SilenceParams) (*Silence, error) {
-	// Build the silencedetect filter arguments and run the command.
+	// Decode audio only to a null muxer; diagnostics carry silencedetect lines.
 	var diagnostics bytes.Buffer
 	stream := ffmpeggo.Input(path).
 		Output("-", ffmpeggo.KwArgs{
@@ -89,6 +90,7 @@ func parseBoundarySilence(output string, duration time.Duration, silenceParams *
 			start, _ := strconv.ParseFloat(match[1], 64)
 			lastStart = start
 			hasStart = true
+			// Leading silence must begin at the file start, within tolerance.
 			if !hasLeading && start <= silenceParams.SilenceTolerance.Seconds() {
 				hasLeading = true
 			}
@@ -131,7 +133,6 @@ func extractArtwork(path string, streamIndex int) ([]byte, error) {
 	var output bytes.Buffer
 	var diagnostics bytes.Buffer
 
-	// Run the command to extract the artwork.
 	stream := ffmpeggo.Input(path).
 		Output("-", ffmpeggo.KwArgs{
 			"c:v":      "copy",
@@ -147,7 +148,6 @@ func extractArtwork(path string, streamIndex int) ([]byte, error) {
 		return nil, fmt.Errorf("ffmpeg artwork extraction: %w: %s", err, strings.TrimSpace(diagnostics.String()))
 	}
 
-	// Check if the artwork is empty.
 	if output.Len() == 0 {
 		return nil, errors.New("ffmpeg: attached artwork is empty")
 	}
@@ -157,7 +157,6 @@ func extractArtwork(path string, streamIndex int) ([]byte, error) {
 
 // getMetadata uses go-ffprobe to read typed format and stream metadata.
 func getMetadata(path string) (*Metadata, error) {
-	// Check if the input path is empty or does not exist.
 	if path == "" {
 		return nil, errors.New("ffmpeg: empty input path")
 	}
@@ -165,7 +164,6 @@ func getMetadata(path string) (*Metadata, error) {
 		return nil, fmt.Errorf("ffmpeg: input: %w", err)
 	}
 
-	// Probe the media file and extract the metadata.
 	data, err := ffprobe.ProbeURL(context.Background(), path)
 	if err != nil {
 		return nil, fmt.Errorf("ffprobe: %w", err)
@@ -174,16 +172,15 @@ func getMetadata(path string) (*Metadata, error) {
 		return nil, errors.New("ffmpeg: missing format metadata")
 	}
 
-	// Set the metadata.
 	metadata := &Metadata{
 		Duration: data.Format.Duration(),
 		Filename: path,
 		MimeType: mime.TypeByExtension(filepath.Ext(path)),
 	}
+	// Format tags win; audio-stream tags fill fields the container left empty.
 	applyListenerTags(metadata, data.Format.TagList)
 	applyListenerTags(metadata, firstAudioTags(data))
 
-	// Extract the artwork from the media file if it exists.
 	if artwork := firstArtworkStream(data); artwork != nil {
 		artworkData, err := extractArtwork(path, artwork.Index)
 		if err != nil {
@@ -200,6 +197,7 @@ func getMetadata(path string) (*Metadata, error) {
 	return metadata, nil
 }
 
+// firstAudioTags returns tags from the first audio stream, if any.
 func firstAudioTags(data *ffprobe.ProbeData) ffprobe.Tags {
 	if data == nil {
 		return nil
@@ -219,6 +217,7 @@ func applyListenerTags(metadata *Metadata, tags ffprobe.Tags) {
 	if metadata == nil || len(tags) == 0 {
 		return
 	}
+	// Keep an existing value so a later tag map cannot overwrite format tags.
 	setString := func(dst *string, names ...string) {
 		if *dst != "" {
 			return
@@ -254,6 +253,7 @@ func applyListenerTags(metadata *Metadata, tags ffprobe.Tags) {
 	}
 }
 
+// firstArtworkStream returns the attached-picture video stream, if present.
 func firstArtworkStream(data *ffprobe.ProbeData) *ffprobe.Stream {
 	// Embedded album art is represented as a video stream with attached_pic.
 	for _, stream := range data.Streams {
@@ -264,6 +264,7 @@ func firstArtworkStream(data *ffprobe.ProbeData) *ffprobe.Stream {
 	return nil
 }
 
+// tagString returns the first non-empty tag among names, ignoring case.
 func tagString(tags ffprobe.Tags, names ...string) string {
 	if len(tags) == 0 {
 		return ""
@@ -274,6 +275,7 @@ func tagString(tags ffprobe.Tags, names ...string) string {
 			return strings.TrimSpace(value)
 		}
 	}
+	// GetString is case-sensitive; scan keys so TITLE still matches title.
 	want := make(map[string]struct{}, len(names))
 	for _, name := range names {
 		want[strings.ToLower(name)] = struct{}{}
@@ -301,6 +303,7 @@ func tagInt(tags ffprobe.Tags, names ...string) int {
 	return 0
 }
 
+// yearFromDate returns the first four-digit year found in date, or 0.
 func yearFromDate(date string) int {
 	digits := 0
 	year := 0

@@ -5,6 +5,8 @@ import (
 	"testing"
 )
 
+// TestFormatCompiledCommandOmitsVorbisPicture checks that debug command
+// strings redact METADATA_BLOCK_PICTURE payloads while keeping other tags.
 func TestFormatCompiledCommandOmitsVorbisPicture(t *testing.T) {
 	got := formatCompiledCommand("ffmpeg", []string{
 		"-metadata",

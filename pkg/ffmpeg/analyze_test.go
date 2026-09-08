@@ -6,6 +6,8 @@ import (
 	ffprobe "gopkg.in/vansante/go-ffprobe.v2"
 )
 
+// TestApplyListenerTagsWhitelistsProbeFields checks that listener-facing tags
+// are copied and parsed while encoder/container keys are ignored.
 func TestApplyListenerTagsWhitelistsProbeFields(t *testing.T) {
 	metadata := &Metadata{}
 	applyListenerTags(metadata, ffprobe.Tags{
@@ -45,6 +47,8 @@ func TestApplyListenerTagsWhitelistsProbeFields(t *testing.T) {
 	}
 }
 
+// TestApplyListenerTagsIgnoresEncoderJunk checks that encoder and container
+// tags never become listener-facing Metadata fields.
 func TestApplyListenerTagsIgnoresEncoderJunk(t *testing.T) {
 	metadata := &Metadata{}
 	applyListenerTags(metadata, ffprobe.Tags{
@@ -62,6 +66,8 @@ func TestApplyListenerTagsIgnoresEncoderJunk(t *testing.T) {
 	}
 }
 
+// TestApplyListenerTagsFillsEmptyFromSecondMap checks that a later tag map
+// fills empty fields without overwriting values from the first map.
 func TestApplyListenerTagsFillsEmptyFromSecondMap(t *testing.T) {
 	metadata := &Metadata{}
 	applyListenerTags(metadata, ffprobe.Tags{"title": "Format Title"})

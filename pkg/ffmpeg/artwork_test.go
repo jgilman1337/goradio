@@ -10,6 +10,8 @@ import (
 	"github.com/go-flac/flacpicture/v2"
 )
 
+// TestVorbisPictureEncodesJPEG checks that a small JPEG becomes a non-empty
+// METADATA_BLOCK_PICTURE comment value.
 func TestVorbisPictureEncodesJPEG(t *testing.T) {
 	pic := tinyJPEG(t)
 	block, err := flacpicture.NewFromImageData(
@@ -29,6 +31,8 @@ func TestVorbisPictureEncodesJPEG(t *testing.T) {
 	}
 }
 
+// TestVorbisPictureFitsCap checks that oversized cover art is compressed
+// until the encoded Vorbis picture stays under the live-stream size cap.
 func TestVorbisPictureFitsCap(t *testing.T) {
 	img := image.NewRGBA(image.Rect(0, 0, 1024, 1024))
 	for y := 0; y < 1024; y++ {

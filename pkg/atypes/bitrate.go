@@ -2,13 +2,14 @@ package atypes
 
 import "fmt"
 
-//go:generate go tool go-enum --marshal --forceupper --mustparse --values --names --no-iota
-
-// ENUM(64, 128, 192, 256, 320)
-type Bitrate string
-
 // DefaultBitrate is the default bitrate for a station.
 const DefaultBitrate = Bitrate128
+
+//go:generate go tool go-enum --marshal --forceupper --mustparse --values --names --no-iota
+
+// Bitrate is a station output bitrate in kilobits per second.
+// ENUM(64, 128, 192, 256, 320)
+type Bitrate string
 
 // Bitrate2Int converts a Bitrate to an integer.
 func (b Bitrate) Bitrate2Int() int {

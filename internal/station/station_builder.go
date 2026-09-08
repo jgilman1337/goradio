@@ -12,13 +12,20 @@ import (
 
 // StationBuilder incrementally configures and constructs a Station.
 type StationBuilder struct {
-	id             string
+	// id is the station identifier copied onto the built Station.
+	id string
+
+	// playheadConfig is applied when Build constructs the playhead.
 	playheadConfig player.Config
-	logger         *slog.Logger
-	manifest       *Manifest
+
+	// logger is attached to the station and playhead when set.
+	logger *slog.Logger
+
+	// manifest is the YAML-loaded station configuration, if any.
+	manifest *Manifest
 }
 
-// NewStationBuilder creates a builder for a station with id.
+// NewStationBuilder creates a builder for a station with a generated ID.
 func NewStationBuilder() *StationBuilder {
 	// Generate a new UUID v7 for the station. This normally does not error.
 	id, err := uuid.NewV7()
@@ -47,8 +54,9 @@ func NewStationBuilderFromManifest(manifest *Manifest) *StationBuilder {
 	}
 }
 
-// NewStationBuilder creates a builder for a station with id.
+// NewStationBuilderWithID creates a builder for a station with a caller-chosen id.
 func NewStationBuilderWithID(id string) *StationBuilder {
+	// Tests and the demo pin IDs so routes and the store stay stable.
 	return &StationBuilder{
 		id:             id,
 		playheadConfig: player.DefaultConfig(),
@@ -63,6 +71,7 @@ func (b *StationBuilder) WithLogger(logger *slog.Logger) *StationBuilder {
 
 // WithManifest sets the manifest used by the station. The ID of the station is replaced with the ID of the manifest.
 func (b *StationBuilder) WithManifest(manifest *Manifest) *StationBuilder {
+	// Keep the station ID aligned with the manifest so store keys match YAML.
 	b.manifest = manifest
 	b.id = manifest.ID
 	return b

@@ -5,6 +5,7 @@ import argcv "github.com/argcv/ringbuffer"
 
 // RingBuffer wraps argcv's thread-safe generic ring implementation.
 type RingBuffer[T any] struct {
+	// Ring is the underlying thread-safe circular buffer.
 	*argcv.Ring[T]
 }
 

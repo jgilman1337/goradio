@@ -9,7 +9,8 @@ import (
 	"github.com/jgilman1337/goradio/pkg/imagemagick"
 )
 
-// Test via: `OPEN_WORDMARK_TEST=1 go test -count=1 -v ./test/imagemagick -run TestGenerateWordmark`
+// TestGenerateWordmark writes a random letter wordmark and opens it when OPEN_WORDMARK_TEST=1.
+// Run via: `OPEN_WORDMARK_TEST=1 go test -count=1 -v ./test/imagemagick -run TestGenerateWordmark`
 func TestGenerateWordmark(t *testing.T) {
 	if os.Getenv("OPEN_WORDMARK_TEST") != "1" {
 		t.Skip("set OPEN_WORDMARK_TEST=1 to open the generated wordmark")
@@ -42,6 +43,7 @@ func TestGenerateWordmark(t *testing.T) {
 	}
 
 	t.Logf("opening generated wordmark: %s", file.Name())
+	// macOS `open` launches the default viewer for the JPEG.
 	if err := exec.Command("open", file.Name()).Start(); err != nil {
 		t.Fatalf("failed to open wordmark: %v", err)
 	}

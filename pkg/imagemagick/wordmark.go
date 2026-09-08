@@ -12,10 +12,14 @@ import (
 
 // GenerateWordmarkOptions are the options for generating a wordmark.
 type GenerateWordmarkOptions struct {
-	SquareSize    int
+	// SquareSize is the output width and height in pixels.
+	SquareSize int
+	// FontSizeRatio is the label point size as a fraction of SquareSize.
 	FontSizeRatio float64
-	Format        Format
-	Color         color.Color
+	// Format is the output image format.
+	Format Format
+	// Color is the background fill; the text is drawn in white.
+	Color color.Color
 }
 
 // DefaultGenerateWordmarkOptions are the default options for generating a wordmark.
@@ -30,7 +34,6 @@ func DefaultGenerateWordmarkOptions() *GenerateWordmarkOptions {
 
 // GenerateWordmark generates a wordmark image from the given text using ImageMagick.
 func GenerateWordmark(text string, options *GenerateWordmarkOptions) ([]byte, error) {
-	// Apply defaults.
 	if options == nil {
 		options = DefaultGenerateWordmarkOptions()
 	}
@@ -41,7 +44,6 @@ func GenerateWordmark(text string, options *GenerateWordmarkOptions) ([]byte, er
 		return nil, fmt.Errorf("imagemagick: font size ratio must be positive")
 	}
 
-	// Validate format.
 	format, err := FormatFromExtension(options.Format.String())
 	if err != nil {
 		return nil, err
@@ -64,7 +66,6 @@ func GenerateWordmark(text string, options *GenerateWordmarkOptions) ([]byte, er
 	defer os.RemoveAll(tempDir)
 	output := filepath.Join(tempDir, "wordmark."+formatExtension)
 
-	// Build the command arguments.
 	args := []string{
 		"-size", size + "x" + size,
 		"-background", colorValue,
@@ -80,11 +81,9 @@ func GenerateWordmark(text string, options *GenerateWordmarkOptions) ([]byte, er
 		output,
 	}
 
-	// Execute the command.
 	if output, err := exec.Command(magickPath, args...).CombinedOutput(); err != nil {
 		return nil, fmt.Errorf("imagemagick: %w: %s", err, output)
 	}
 
-	// Read the output file into a byte slice.
 	return os.ReadFile(output)
 }

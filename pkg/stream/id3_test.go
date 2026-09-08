@@ -13,6 +13,8 @@ import (
 	"github.com/mccoyst/ogg"
 )
 
+// TestEncodeID3v2RoundTrip verifies listener-facing Metadata fields survive
+// EncodeID3v2 and ParseReader, including POSITION_MS as TXXX.
 func TestEncodeID3v2RoundTrip(t *testing.T) {
 	raw := EncodeID3v2(&ffmpeg.Metadata{
 		Title:       "O, Meile",
@@ -59,6 +61,8 @@ func TestEncodeID3v2RoundTrip(t *testing.T) {
 	}
 }
 
+// TestEncodeID3v2IncludesFrontCover verifies APIC is written as a front-cover
+// picture with the original JPEG bytes.
 func TestEncodeID3v2IncludesFrontCover(t *testing.T) {
 	pic := tinyJPEG(t)
 	raw := EncodeID3v2(&ffmpeg.Metadata{
@@ -83,6 +87,8 @@ func TestEncodeID3v2IncludesFrontCover(t *testing.T) {
 	}
 }
 
+// TestOpusEndOfStreamUsesOggEncoder verifies EndOfStream emits an EOS page
+// with the serial collected from Feed.
 func TestOpusEndOfStreamUsesOggEncoder(t *testing.T) {
 	id := makeOggPage(ogg.BOS, 0, 7, 0, []byte("OpusHead............"))
 	tags := makeOggPage(0, 0, 7, 1, []byte("OpusTags"))
@@ -105,6 +111,7 @@ func TestOpusEndOfStreamUsesOggEncoder(t *testing.T) {
 	}
 }
 
+// textFrame returns the UTF-8 text of an ID3 frame or fails the test.
 func textFrame(t *testing.T, tag *id3v2.Tag, id string) string {
 	t.Helper()
 	frame, ok := tag.GetLastFrame(id).(id3v2.TextFrame)
@@ -114,6 +121,7 @@ func textFrame(t *testing.T, tag *id3v2.Tag, id string) string {
 	return frame.Text
 }
 
+// tinyJPEG returns a 2×2 JPEG used as cover-art payload in ID3 tests.
 func tinyJPEG(t *testing.T) []byte {
 	t.Helper()
 	img := image.NewRGBA(image.Rect(0, 0, 2, 2))

@@ -16,6 +16,7 @@ import (
 	"github.com/jgilman1337/goradio/pkg/ffmpeg"
 )
 
+// TestServePlayingWSUnknownStation returns HTTP 404 before upgrading.
 func TestServePlayingWSUnknownStation(t *testing.T) {
 	router := chi.NewRouter()
 	stations.New(station.NewStore(), nil).RegisterRoutes(router)
@@ -28,6 +29,7 @@ func TestServePlayingWSUnknownStation(t *testing.T) {
 	}
 }
 
+// TestServePlayingWSPushesSnapshotAndUpdates sends an initial snapshot and a song-change update.
 func TestServePlayingWSPushesSnapshotAndUpdates(t *testing.T) {
 	store := station.NewStore()
 	const stationID = "playing-ws-test-station"
@@ -88,35 +90,7 @@ func TestServePlayingWSPushesSnapshotAndUpdates(t *testing.T) {
 	}
 }
 
-func newPlayingTestStation(t *testing.T, stationID string) *station.Station {
-	t.Helper()
-	current := station.NewStationBuilderWithID(stationID).
-		WithPlayheadConfig(player.Config{PauseAfter: 0}).
-		Build()
-	fallback := &ffmpeg.Artwork{MimeType: "image/jpeg", Width: 512, Height: 512, Data: []byte("cover")}
-	current.Queue = queue.New(queue.Config{
-		PrevQueueSize: 2,
-		NextQueueSize: 2,
-		Artwork:       fallback,
-	})
-	current.Queue.SetCurrent(&queue.Song{
-		Title:    "Now",
-		Artist:   "Lithu",
-		Filename: "now.mp3",
-		Duration: 120 * time.Second,
-		Silence: &ffmpeg.Silence{
-			SilenceStart: time.Second,
-			SilenceEnd:   100 * time.Second,
-		},
-	})
-	if err := current.Queue.EnqueueNext(&queue.Song{Title: "Later", Filename: "later.mp3", Duration: time.Minute}); err != nil {
-		t.Fatalf("enqueue next: %v", err)
-	}
-	current.Playhead.Rewind(current.Queue.CurrentSong.PlayableDuration())
-	current.Playhead.Seek(10 * time.Second)
-	return current
-}
-
+// TestServePlayingWSDoesNotRegisterListener keeps websocket clients off the audio listener count.
 func TestServePlayingWSDoesNotRegisterListener(t *testing.T) {
 	store := station.NewStore()
 	const stationID = "playing-ws-listener-station"
@@ -151,6 +125,7 @@ func TestServePlayingWSDoesNotRegisterListener(t *testing.T) {
 	}
 }
 
+// TestSubscribePlayingCoalescesNotifications drops extra wakeups while one is unread.
 func TestSubscribePlayingCoalescesNotifications(t *testing.T) {
 	current := station.NewStationBuilderWithID("playing-hub-test").Build()
 	ch, unsub := current.SubscribePlaying()
@@ -172,6 +147,7 @@ func TestSubscribePlayingCoalescesNotifications(t *testing.T) {
 	}
 }
 
+// TestServePlayingWSCaughtUpRepliesSnapshot answers {"type":"caught_up"} with a fresh snapshot.
 func TestServePlayingWSCaughtUpRepliesSnapshot(t *testing.T) {
 	store := station.NewStore()
 	const stationID = "playing-ws-caught-up-station"
@@ -214,4 +190,34 @@ func TestServePlayingWSCaughtUpRepliesSnapshot(t *testing.T) {
 	if reply.SongEpoch != first.SongEpoch {
 		t.Fatalf("caught_up song_epoch = %d, want %d", reply.SongEpoch, first.SongEpoch)
 	}
+}
+
+// newPlayingTestStation builds a station with a current song at 10s and one queued track.
+func newPlayingTestStation(t *testing.T, stationID string) *station.Station {
+	t.Helper()
+	current := station.NewStationBuilderWithID(stationID).
+		WithPlayheadConfig(player.Config{PauseAfter: 0}).
+		Build()
+	fallback := &ffmpeg.Artwork{MimeType: "image/jpeg", Width: 512, Height: 512, Data: []byte("cover")}
+	current.Queue = queue.New(queue.Config{
+		PrevQueueSize: 2,
+		NextQueueSize: 2,
+		Artwork:       fallback,
+	})
+	current.Queue.SetCurrent(&queue.Song{
+		Title:    "Now",
+		Artist:   "Lithu",
+		Filename: "now.mp3",
+		Duration: 120 * time.Second,
+		Silence: &ffmpeg.Silence{
+			SilenceStart: time.Second,
+			SilenceEnd:   100 * time.Second,
+		},
+	})
+	if err := current.Queue.EnqueueNext(&queue.Song{Title: "Later", Filename: "later.mp3", Duration: time.Minute}); err != nil {
+		t.Fatalf("enqueue next: %v", err)
+	}
+	current.Playhead.Rewind(current.Queue.CurrentSong.PlayableDuration())
+	current.Playhead.Seek(10 * time.Second)
+	return current
 }

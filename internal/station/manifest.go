@@ -13,6 +13,7 @@ import (
 	"go.yaml.in/yaml/v4"
 )
 
+// defaultWH is the fallback artwork width and height in pixels.
 const defaultWH = 512
 
 // MapStructure is a manifest represented as a string-keyed map.
@@ -30,7 +31,7 @@ type Manifest struct {
 	Genre string `json:"genre" yaml:"genre" mapstructure:"genre"`
 	// RootDataDir is the root directory for the station's backing audio files.
 	RootDataDir string `json:"root_data_dir" yaml:"root_data_dir" mapstructure:"root_data_dir" validate:"required"`
-	// FallbackArtwork is the artwork to use if no artwork is found for the station.
+	// Artwork is station cover art and the fallback for songs without embedded art.
 	Artwork *Artwork `json:"artwork" yaml:"artwork" mapstructure:"artwork" validate:"required"`
 	// AudioStream is the audio stream for the station.
 	AudioStream *AudioStream `json:"audio_stream" yaml:"audio_stream" mapstructure:"audio_stream" validate:"required"`
@@ -40,6 +41,7 @@ type Manifest struct {
 
 // Artwork is the artwork for the station. This struct also controls the songs' artwork.
 type Artwork struct {
+	// Artwork holds encoded cover bytes, MIME type, and pixel size.
 	ffmpeg.Artwork `mapstructure:",squash"`
 
 	// FallbackPath is the path to the fallback artwork.

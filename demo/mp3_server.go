@@ -19,10 +19,12 @@ import (
 )
 
 const (
+	// bitrateKbps is the advertised MP3 bitrate for the demo stream.
 	bitrateKbps = 128
 )
 
 var (
+	// httpHeaders are cache and content headers sent on /stream.
 	httpHeaders = map[string]string{
 		"Content-Type": "audio/mpeg", //This header is the most important of all
 
@@ -33,6 +35,7 @@ var (
 		"Pragma":        "no-cache",
 	}
 
+	// icyHeaders are Icecast-style metadata headers for the demo stream.
 	icyHeaders = map[string]string{
 		"icy-index-metadata":           "1",
 		"icy-version":                  "2",
@@ -51,6 +54,16 @@ var (
 	}
 )
 
+// Rand returns a cryptographically random integer in [0, max).
+func Rand(max int) int {
+	rnd, err := rand.Int(rand.Reader, big.NewInt(int64(max)))
+	if err != nil {
+		panic(err)
+	}
+	return int(rnd.Int64())
+}
+
+// main serves a single-station MP3 demo on port 9999.
 func main() {
 	// The demo has one station, so all listeners share one playhead.
 	// Playback freezes as soon as the last listener leaves and logs after
@@ -198,12 +211,4 @@ func main() {
 	port := 9999
 	fmt.Printf("Listening on port %d\n", port)
 	http.ListenAndServe(fmt.Sprintf(":%d", port), r)
-}
-
-func Rand(max int) int {
-	rnd, err := rand.Int(rand.Reader, big.NewInt(int64(max)))
-	if err != nil {
-		panic(err)
-	}
-	return int(rnd.Int64())
 }

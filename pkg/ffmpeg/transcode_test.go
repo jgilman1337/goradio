@@ -12,6 +12,9 @@ import (
 	"github.com/jgilman1337/goradio/pkg/atypes"
 )
 
+// TestTranscodeKwArgsUsesSSAndTo checks that playback bounds become -ss/-to
+// and that the MP3 encoder, bitrate, sample rate, and tag-stripping flags
+// are set for a typical station encode.
 func TestTranscodeKwArgsUsesSSAndTo(t *testing.T) {
 	source := &Metadata{
 		Path:     "track.mp3",
@@ -68,6 +71,8 @@ func TestTranscodeKwArgsUsesSSAndTo(t *testing.T) {
 	}
 }
 
+// TestTranscodeKwArgsWritesSongTags checks that Analyze fields are rewritten
+// as FFmpeg metadata and that ID3v2 version 4 is used only for MP3.
 func TestTranscodeKwArgsWritesSongTags(t *testing.T) {
 	source := &Metadata{
 		Path:        "track.mp3",
@@ -137,6 +142,8 @@ func TestTranscodeKwArgsWritesSongTags(t *testing.T) {
 	}
 }
 
+// TestTranscodeKwArgsEmbedsOpusCoverArt checks that Opus gets a Vorbis
+// picture comment while MP3 does not.
 func TestTranscodeKwArgsEmbedsOpusCoverArt(t *testing.T) {
 	pic := tinyJPEG(t)
 	source := &Metadata{
@@ -183,17 +190,8 @@ func TestTranscodeKwArgsEmbedsOpusCoverArt(t *testing.T) {
 	}
 }
 
-func tinyJPEG(t *testing.T) []byte {
-	t.Helper()
-	img := image.NewRGBA(image.Rect(0, 0, 2, 2))
-	img.Set(0, 0, color.RGBA{R: 200, A: 255})
-	var buf bytes.Buffer
-	if err := jpeg.Encode(&buf, img, &jpeg.Options{Quality: 80}); err != nil {
-		t.Fatalf("jpeg: %v", err)
-	}
-	return buf.Bytes()
-}
-
+// TestTranscodeKwArgsRejectsCopy checks that Opus always uses libopus and
+// that unsupported sample rates are coerced to 48 kHz.
 func TestTranscodeKwArgsRejectsCopy(t *testing.T) {
 	source := &Metadata{Path: "track.mp3", Duration: time.Minute}
 	kwargs, err := transcodeKwArgs(source, TranscodeOptions{
@@ -222,4 +220,16 @@ func TestTranscodeKwArgsRejectsCopy(t *testing.T) {
 	if kwargs["to"] != "60.000000" {
 		t.Fatalf("to = %v, want 60.000000", kwargs["to"])
 	}
+}
+
+// tinyJPEG returns a 2×2 JPEG used as embedded cover art in tests.
+func tinyJPEG(t *testing.T) []byte {
+	t.Helper()
+	img := image.NewRGBA(image.Rect(0, 0, 2, 2))
+	img.Set(0, 0, color.RGBA{R: 200, A: 255})
+	var buf bytes.Buffer
+	if err := jpeg.Encode(&buf, img, &jpeg.Options{Quality: 80}); err != nil {
+		t.Fatalf("jpeg: %v", err)
+	}
+	return buf.Bytes()
 }

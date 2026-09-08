@@ -11,6 +11,7 @@ import (
 func (h *Handler) GetStream(stationID string) (*stream.HTTPStream, bool) {
 	current, ok := h.store.Get(stationID)
 	if !ok || current.Stream == nil {
+		// Unknown ID or a station that has not started encoding.
 		return nil, false
 	}
 	return current.Stream, true
@@ -21,6 +22,7 @@ func (h *Handler) GetStream(stationID string) (*stream.HTTPStream, bool) {
 func (h *Handler) Publish(stationID string, audio []byte) bool {
 	audioStream, ok := h.GetStream(stationID)
 	if !ok {
+		// Publish is a no-op when the station is missing or not streaming.
 		return false
 	}
 	audioStream.Publish(audio)
@@ -30,9 +32,10 @@ func (h *Handler) Publish(stationID string, audio []byte) bool {
 
 // ServeListen selects a station by URL ID and streams its audio.
 func (h *Handler) ServeListen(w http.ResponseWriter, r *http.Request) {
-	//Get the station ID from the URL.
+	// Get the station ID from the URL.
 	stationID := chi.URLParam(r, "id")
 	if stationID == "" {
+		// Chi missed the {id} param; parse the path the same way as other handlers.
 		stationID = stationIDFromPath(r.URL.Path)
 	}
 
@@ -42,14 +45,15 @@ func (h *Handler) ServeListen(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	//Get the audio stream from the store.
+	// Get the audio stream from the store.
 	audioStream, ok := h.GetStream(stationID)
 	if !ok {
+		// The station exists but workers have not attached an HTTP stream yet.
 		http.Error(w, "station stream is not configured", http.StatusServiceUnavailable)
 		return
 	}
 
-	//Serve the audio stream.
+	// Serve the audio stream.
 	h.logger.Debug("serving station stream", "station", stationID)
 	audioStream.ServeHTTP(w, r)
 }

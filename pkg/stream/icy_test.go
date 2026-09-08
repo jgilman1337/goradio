@@ -5,6 +5,8 @@ import (
 	"testing"
 )
 
+// TestFormatICYStreamTitle verifies StreamTitle quoting and that empty
+// artist/title produce an empty payload (a 0-length metadata block).
 func TestFormatICYStreamTitle(t *testing.T) {
 	got := FormatICYStreamTitle("Linksmučiai", "O, Meile")
 	want := "StreamTitle='Linksmučiai - O, Meile';"
@@ -16,6 +18,8 @@ func TestFormatICYStreamTitle(t *testing.T) {
 	}
 }
 
+// TestEncodeICYBlockEmpty verifies that an empty title is a single 0x00
+// length byte with no padded units.
 func TestEncodeICYBlockEmpty(t *testing.T) {
 	got := encodeICYBlock("")
 	if !bytes.Equal(got, []byte{0}) {
@@ -23,6 +27,8 @@ func TestEncodeICYBlockEmpty(t *testing.T) {
 	}
 }
 
+// TestICYWriterInsertsMetadataAtInterval verifies that after interval audio
+// bytes the writer emits a StreamTitle block, then continues the audio.
 func TestICYWriterInsertsMetadataAtInterval(t *testing.T) {
 	var buf bytes.Buffer
 	payload := FormatICYStreamTitle("", "O, Meile")
@@ -44,6 +50,8 @@ func TestICYWriterInsertsMetadataAtInterval(t *testing.T) {
 	}
 }
 
+// TestICYWriterRepeatsEmptyWhenUnchanged verifies that a second interval
+// with the same title is a 0-length block instead of repeating StreamTitle.
 func TestICYWriterRepeatsEmptyWhenUnchanged(t *testing.T) {
 	var buf bytes.Buffer
 	payload := FormatICYStreamTitle("", "O, Meile")

@@ -6,13 +6,14 @@ import (
 	"strings"
 )
 
-//go:generate go tool go-enum --marshal --forceupper --mustparse --values --names
-
-// ENUM(AAC, MP3, OPUS)
-type Format string
-
 // DefaultFormat is the default format for a station.
 const DefaultFormat = FormatMP3
+
+//go:generate go tool go-enum --marshal --forceupper --mustparse --values --names
+
+// Format is a station output audio codec and muxer.
+// ENUM(AAC, MP3, OPUS)
+type Format string
 
 // MimeType returns the content type used when serving this audio format.
 func (f Format) MimeType() string {

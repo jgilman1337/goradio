@@ -9,6 +9,7 @@ import (
 	"github.com/jgilman1337/goradio/pkg/ffmpeg"
 )
 
+// TestAnalyzeDemoMP3s runs ffmpeg.Analyze on each MP3 under demo/data.
 func TestAnalyzeDemoMP3s(t *testing.T) {
 	_, testFile, _, ok := runtime.Caller(0)
 	if !ok {
@@ -16,6 +17,7 @@ func TestAnalyzeDemoMP3s(t *testing.T) {
 	}
 	dataDir := filepath.Join(filepath.Dir(testFile), "..", "..", "demo", "data")
 
+	// Collect fixture MP3s; skip when the demo data directory is empty.
 	paths, err := filepath.Glob(filepath.Join(dataDir, "*.mp3"))
 	if err != nil {
 		t.Fatalf("find demo MP3s: %v", err)

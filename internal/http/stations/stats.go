@@ -13,7 +13,106 @@ import (
 	"github.com/jgilman1337/goradio/pkg/stream"
 )
 
+// icecastServerID is the server_id / VERSION string Icecast and SHOUTcast clients expect.
 const icecastServerID = "goradio 1.0.0-indev"
+
+// icecastView is the shared snapshot used by Icecast and SHOUTcast status endpoints.
+type icecastView struct {
+	// Name is the station display name.
+	Name string
+	// Description is the station description.
+	Description string
+	// Genre is the station genre.
+	Genre string
+	// ListenURL is the absolute URL of GET /listen.
+	ListenURL string
+	// ContentType is the encoded stream MIME type.
+	ContentType string
+	// Bitrate is the encoded bitrate in kbps.
+	Bitrate int
+	// SampleRate is the encoded sample rate in Hz.
+	SampleRate int
+	// Listeners is the current HTTP /listen client count.
+	Listeners int
+	// PeakListeners is the high-water mark of concurrent listeners.
+	PeakListeners int
+	// MaxListeners is advertised capacity; 0 means unlimited.
+	MaxListeners int
+	// Status is 1 while the playhead is advancing, else 0.
+	Status int
+	// Artist is the current song artist.
+	Artist string
+	// SongTitle is the Icecast now-playing title string.
+	SongTitle string
+	// NextTitle is the first upcoming song title.
+	NextTitle string
+	// NextTitles is upcoming songs in play order.
+	NextTitles []string
+	// StreamStart is RFC1123Z time of the current song start.
+	StreamStart string
+	// StreamStartISO is RFC3339 time of the current song start.
+	StreamStartISO string
+}
+
+// shoutcastServer is the SHOUTCASTSERVER XML document.
+type shoutcastServer struct {
+	// XMLName is the root element name required by DNAS clients.
+	XMLName xml.Name `xml:"SHOUTCASTSERVER"`
+	// StreamStats is populated for /stats.
+	StreamStats *shoutcastStreamStats `xml:"STREAMSTATS,omitempty"`
+	// NextSongs is populated for /nextsongs.
+	NextSongs *shoutcastNextSongs `xml:"NEXTSONGS,omitempty"`
+}
+
+// shoutcastStreamStats is the STREAMSTATS child of /stats.
+type shoutcastStreamStats struct {
+	// CurrentListeners is the current listener count.
+	CurrentListeners int `xml:"CURRENTLISTENERS"`
+	// PeakListeners is the peak listener count.
+	PeakListeners int `xml:"PEAKLISTENERS"`
+	// MaxListeners is advertised capacity.
+	MaxListeners int `xml:"MAXLISTENERS"`
+	// UniqueListeners is treated as the current listener count.
+	UniqueListeners int `xml:"UNIQUELISTENERS"`
+	// AverageTime is unused and left at zero.
+	AverageTime int `xml:"AVERAGETIME"`
+	// ServerGenre is the station genre.
+	ServerGenre string `xml:"SERVERGENRE"`
+	// ServerURL is the listen URL.
+	ServerURL string `xml:"SERVERURL"`
+	// ServerTitle is the station display name.
+	ServerTitle string `xml:"SERVERTITLE"`
+	// SongTitle is the current now-playing title.
+	SongTitle string `xml:"SONGTITLE"`
+	// NextTitle is the next upcoming title.
+	NextTitle string `xml:"NEXTTITLE"`
+	// SongURL is unused and left empty.
+	SongURL string `xml:"SONGURL"`
+	// StreamHits is unused and left at zero.
+	StreamHits int `xml:"STREAMHITS"`
+	// StreamStatus is 1 while playing.
+	StreamStatus int `xml:"STREAMSTATUS"`
+	// Bitrate is the encoded bitrate in kbps.
+	Bitrate int `xml:"BITRATE"`
+	// Content is the stream MIME type.
+	Content string `xml:"CONTENT"`
+	// Version is the advertised server identity.
+	Version string `xml:"VERSION"`
+}
+
+// shoutcastNextSongs is the NEXTSONGS child of /nextsongs.
+type shoutcastNextSongs struct {
+	// Songs is the upcoming playlist in play order.
+	Songs []shoutcastSong `xml:"SONG"`
+}
+
+// shoutcastSong is one upcoming title in /nextsongs.
+type shoutcastSong struct {
+	// Sequence is the 1-based playlist position.
+	Sequence int `xml:"SEQUENCE,attr"`
+	// Title is the now-playing style title string.
+	Title string `xml:",chardata"`
+}
 
 // ServeSevenHTML writes the SHOUTcast 1 / Icecast 7.html status page.
 // IcecastMetadataStats parses CURRENTLISTENERS,STREAMSTATUS,PEAKLISTENERS,
@@ -21,9 +120,11 @@ const icecastServerID = "goradio 1.0.0-indev"
 func (h *Handler) ServeSevenHTML(w http.ResponseWriter, r *http.Request) {
 	current, ok := h.stationByID(w, r)
 	if !ok {
+		// stationByID already wrote 404.
 		return
 	}
 	view := icecastSnapshot(current, r)
+	// Commas in titles would break the CSV-like 7.html body.
 	title := strings.ReplaceAll(view.SongTitle, ",", " ")
 	body := strings.Join([]string{
 		strconv.Itoa(view.Listeners),
@@ -44,6 +145,7 @@ func (h *Handler) ServeSevenHTML(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) ServeStatusJSON(w http.ResponseWriter, r *http.Request) {
 	current, ok := h.stationByID(w, r)
 	if !ok {
+		// stationByID already wrote 404.
 		return
 	}
 	view := icecastSnapshot(current, r)
@@ -89,6 +191,7 @@ func (h *Handler) ServeStatusJSON(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) ServeSHOUTcastStats(w http.ResponseWriter, r *http.Request) {
 	current, ok := h.stationByID(w, r)
 	if !ok {
+		// stationByID already wrote 404.
 		return
 	}
 	view := icecastSnapshot(current, r)
@@ -116,6 +219,7 @@ func (h *Handler) ServeSHOUTcastStats(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) ServeNextSongs(w http.ResponseWriter, r *http.Request) {
 	current, ok := h.stationByID(w, r)
 	if !ok {
+		// stationByID already wrote 404.
 		return
 	}
 	view := icecastSnapshot(current, r)
@@ -126,9 +230,11 @@ func (h *Handler) ServeNextSongs(w http.ResponseWriter, r *http.Request) {
 	writeXML(w, shoutcastServer{NextSongs: &shoutcastNextSongs{Songs: songs}})
 }
 
+// stationByID looks up the station in the request path and writes 404 when missing.
 func (h *Handler) stationByID(w http.ResponseWriter, r *http.Request) (*station.Station, bool) {
 	stationID := chi.URLParam(r, "id")
 	if stationID == "" {
+		// Chi missed the {id} param; parse the path the same way as other handlers.
 		stationID = stationIDFromPath(r.URL.Path)
 	}
 	current, ok := h.store.Get(stationID)
@@ -139,26 +245,7 @@ func (h *Handler) stationByID(w http.ResponseWriter, r *http.Request) (*station.
 	return current, true
 }
 
-type icecastView struct {
-	Name           string
-	Description    string
-	Genre          string
-	ListenURL      string
-	ContentType    string
-	Bitrate        int
-	SampleRate     int
-	Listeners      int
-	PeakListeners  int
-	MaxListeners   int
-	Status         int
-	Artist         string
-	SongTitle      string
-	NextTitle      string
-	NextTitles     []string
-	StreamStart    string
-	StreamStartISO string
-}
-
+// icecastSnapshot copies station state into the Icecast/SHOUTcast view.
 func icecastSnapshot(current *station.Station, r *http.Request) icecastView {
 	view := icecastView{
 		MaxListeners: 0,
@@ -206,6 +293,7 @@ func icecastSnapshot(current *station.Station, r *http.Request) icecastView {
 	return view
 }
 
+// listenURL builds the absolute /listen URL for stationID.
 func listenURL(r *http.Request, stationID string) string {
 	scheme := "http"
 	if r.TLS != nil {
@@ -217,40 +305,7 @@ func listenURL(r *http.Request, stationID string) string {
 	return scheme + "://" + r.Host + Prefix + "/" + stationID + "/listen"
 }
 
-type shoutcastServer struct {
-	XMLName     xml.Name              `xml:"SHOUTCASTSERVER"`
-	StreamStats *shoutcastStreamStats `xml:"STREAMSTATS,omitempty"`
-	NextSongs   *shoutcastNextSongs   `xml:"NEXTSONGS,omitempty"`
-}
-
-type shoutcastStreamStats struct {
-	CurrentListeners int    `xml:"CURRENTLISTENERS"`
-	PeakListeners    int    `xml:"PEAKLISTENERS"`
-	MaxListeners     int    `xml:"MAXLISTENERS"`
-	UniqueListeners  int    `xml:"UNIQUELISTENERS"`
-	AverageTime      int    `xml:"AVERAGETIME"`
-	ServerGenre      string `xml:"SERVERGENRE"`
-	ServerURL        string `xml:"SERVERURL"`
-	ServerTitle      string `xml:"SERVERTITLE"`
-	SongTitle        string `xml:"SONGTITLE"`
-	NextTitle        string `xml:"NEXTTITLE"`
-	SongURL          string `xml:"SONGURL"`
-	StreamHits       int    `xml:"STREAMHITS"`
-	StreamStatus     int    `xml:"STREAMSTATUS"`
-	Bitrate          int    `xml:"BITRATE"`
-	Content          string `xml:"CONTENT"`
-	Version          string `xml:"VERSION"`
-}
-
-type shoutcastNextSongs struct {
-	Songs []shoutcastSong `xml:"SONG"`
-}
-
-type shoutcastSong struct {
-	Sequence int    `xml:"SEQUENCE,attr"`
-	Title    string `xml:",chardata"`
-}
-
+// writeXML writes a SHOUTCASTSERVER document with an XML declaration.
 func writeXML(w http.ResponseWriter, doc shoutcastServer) {
 	w.Header().Set("Content-Type", "text/xml; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-cache")

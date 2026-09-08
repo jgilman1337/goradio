@@ -14,6 +14,21 @@ import (
 	"github.com/mccoyst/ogg"
 )
 
+// errRead is a sentinel from a background listener that captured bytes
+// instead of a transport error.
+type errRead struct {
+	// n is the number of bytes read from the live body.
+	n int
+	// b is those bytes, copied so the request buffer can be reused.
+	b []byte
+}
+
+// Error implements error so the goroutine can send either a real failure
+// or the captured prefix on one channel.
+func (e errRead) Error() string { return string(e.b) }
+
+// TestHTTPStreamSendsOpusPreambleFirst verifies a new Opus client receives
+// SetPreamble before any later Publish payload.
 func TestHTTPStreamSendsOpusPreambleFirst(t *testing.T) {
 	s := NewHTTPStream(HTTPConfig{BitrateKbps: 128, Format: atypes.FormatOPUS})
 	defer s.Close()
@@ -25,6 +40,8 @@ func TestHTTPStreamSendsOpusPreambleFirst(t *testing.T) {
 	}
 }
 
+// TestHTTPStreamStampsID3PositionForLateJoiner verifies a late MP3 client
+// gets POSITION_MS from the playhead plus the current burst frame.
 func TestHTTPStreamStampsID3PositionForLateJoiner(t *testing.T) {
 	s := NewHTTPStream(HTTPConfig{BitrateKbps: 128, Format: atypes.FormatMP3})
 	defer s.Close()
@@ -45,6 +62,8 @@ func TestHTTPStreamStampsID3PositionForLateJoiner(t *testing.T) {
 	}
 }
 
+// TestHTTPStreamStampsOpusPositionForLateJoiner verifies Opus comment
+// headers for a new client include POSITION_MS from the playhead.
 func TestHTTPStreamStampsOpusPositionForLateJoiner(t *testing.T) {
 	s := NewHTTPStream(HTTPConfig{BitrateKbps: 128, Format: atypes.FormatOPUS})
 	defer s.Close()
@@ -64,6 +83,8 @@ func TestHTTPStreamStampsOpusPositionForLateJoiner(t *testing.T) {
 	}
 }
 
+// TestHTTPStreamBurstsRecentOpusAfterPreamble verifies only the last three
+// Opus publishes are replayed after headers so a late joiner can start.
 func TestHTTPStreamBurstsRecentOpusAfterPreamble(t *testing.T) {
 	s := NewHTTPStream(HTTPConfig{BitrateKbps: 128, Format: atypes.FormatOPUS})
 	defer s.Close()
@@ -79,6 +100,8 @@ func TestHTTPStreamBurstsRecentOpusAfterPreamble(t *testing.T) {
 	}
 }
 
+// TestHTTPStreamOpusStartsOnFreshPageAcrossChunks verifies continued pages
+// and a split page are held until a complete fresh audio page is available.
 func TestHTTPStreamOpusStartsOnFreshPageAcrossChunks(t *testing.T) {
 	s := NewHTTPStream(HTTPConfig{BitrateKbps: 128, Format: atypes.FormatOPUS})
 	defer s.Close()
@@ -98,6 +121,8 @@ func TestHTTPStreamOpusStartsOnFreshPageAcrossChunks(t *testing.T) {
 	}
 }
 
+// TestHTTPStreamBurstsLatestMP3Chunk verifies an MP3 late joiner receives
+// only the most recent Publish, not earlier frames.
 func TestHTTPStreamBurstsLatestMP3Chunk(t *testing.T) {
 	s := NewHTTPStream(HTTPConfig{BitrateKbps: 128, Format: atypes.FormatMP3})
 	defer s.Close()
@@ -110,6 +135,8 @@ func TestHTTPStreamBurstsLatestMP3Chunk(t *testing.T) {
 	}
 }
 
+// TestHTTPStreamWithoutFormatDoesNotReplay verifies that with no Format,
+// a late joiner waits for the next live Publish instead of a stored burst.
 func TestHTTPStreamWithoutFormatDoesNotReplay(t *testing.T) {
 	s := NewHTTPStream(HTTPConfig{BitrateKbps: 128})
 	defer s.Close()
@@ -163,6 +190,8 @@ func TestHTTPStreamWithoutFormatDoesNotReplay(t *testing.T) {
 	}
 }
 
+// TestHTTPStreamInjectsPreambleIntoExistingClients verifies SetPreamble
+// pushes new headers onto a listener that is already connected.
 func TestHTTPStreamInjectsPreambleIntoExistingClients(t *testing.T) {
 	s := NewHTTPStream(HTTPConfig{BitrateKbps: 128, Format: atypes.FormatOPUS})
 	defer s.Close()
@@ -205,6 +234,8 @@ func TestHTTPStreamInjectsPreambleIntoExistingClients(t *testing.T) {
 	}
 }
 
+// TestHTTPStreamClientCountTracksOpenBodies verifies ClientCount follows
+// connect and cancel of a /listen request.
 func TestHTTPStreamClientCountTracksOpenBodies(t *testing.T) {
 	s := NewHTTPStream(HTTPConfig{BitrateKbps: 128, Format: atypes.FormatOPUS})
 	defer s.Close()
@@ -259,6 +290,8 @@ func TestHTTPStreamClientCountTracksOpenBodies(t *testing.T) {
 	}
 }
 
+// TestHTTPStreamDisconnectListenersEndsBody verifies DisconnectListeners
+// closes the HTTP body after queued audio is drained.
 func TestHTTPStreamDisconnectListenersEndsBody(t *testing.T) {
 	s := NewHTTPStream(HTTPConfig{BitrateKbps: 128, Format: atypes.FormatOPUS})
 	defer s.Close()
@@ -292,6 +325,8 @@ func TestHTTPStreamDisconnectListenersEndsBody(t *testing.T) {
 	}
 }
 
+// readStreamPrefix starts a test server, reads n bytes from /listen, then
+// cancels so ServeHTTP can exit.
 func readStreamPrefix(t *testing.T, handler http.Handler, n int) []byte {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
@@ -316,13 +351,8 @@ func readStreamPrefix(t *testing.T, handler http.Handler, n int) []byte {
 	return buf
 }
 
-type errRead struct {
-	n int
-	b []byte
-}
-
-func (e errRead) Error() string { return string(e.b) }
-
+// containsPrefix reports whether b starts with s without allocating a
+// second slice.
 func containsPrefix(b []byte, s string) bool {
 	return len(b) >= len(s) && string(b[:len(s)]) == s
 }

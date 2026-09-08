@@ -8,6 +8,7 @@ import (
 
 // CORS configures the server's cross-origin request policy.
 func CORS(next stdhttp.Handler) stdhttp.Handler {
+	// Radio UIs are often hosted off this origin, including file:// (null).
 	return cors.Handler(cors.Options{
 		AllowedOrigins:   []string{"https://*", "http://*", "null"},
 		AllowedMethods:   []string{"GET", "HEAD", "OPTIONS"},

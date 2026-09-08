@@ -33,6 +33,7 @@ func (p *Playhead) notifyListenerChange(event string, listeners int, position, t
 			"position", position,
 		}
 		if totalLength != 0 {
+			// Include remaining only when the song length is known.
 			args = append(args, "totalLength", totalLength, "remaining", remaining)
 		}
 		p.config.Logger.Debug("playhead listener change", args...)
@@ -72,15 +73,6 @@ func (p *Playhead) notifyResumed(position, totalLength, remaining time.Duration)
 	}
 }
 
-// notifySong runs OnSong after a song is created or rewound. Logging for
-// those transitions lives in notifyCreated and notifyRewound.
-func (p *Playhead) notifySong(totalLength time.Duration) {
-	// Optional; Station.Build always installs NotifyPlaying here.
-	if p.config.OnSong != nil {
-		p.config.OnSong(totalLength)
-	}
-}
-
 // notifyRewound logs the start of a newly selected song when logging is
 // enabled, then runs OnSong.
 func (p *Playhead) notifyRewound(totalLength time.Duration) {
@@ -92,4 +84,13 @@ func (p *Playhead) notifyRewound(totalLength time.Duration) {
 		)
 	}
 	p.notifySong(totalLength)
+}
+
+// notifySong runs OnSong after a song is created or rewound. Logging for
+// those transitions lives in notifyCreated and notifyRewound.
+func (p *Playhead) notifySong(totalLength time.Duration) {
+	// Optional; Station.Build always installs NotifyPlaying here.
+	if p.config.OnSong != nil {
+		p.config.OnSong(totalLength)
+	}
 }

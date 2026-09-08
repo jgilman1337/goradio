@@ -5,6 +5,8 @@ import (
 	"time"
 )
 
+// TestParseBoundarySilenceTrailingUsesSilenceStart checks that trailing
+// silence is recorded as the last silence_start, not the file end.
 func TestParseBoundarySilenceTrailingUsesSilenceStart(t *testing.T) {
 	output := "" +
 		"[silencedetect @ 0] silence_start: 0\n" +
@@ -27,6 +29,8 @@ func TestParseBoundarySilenceTrailingUsesSilenceStart(t *testing.T) {
 	}
 }
 
+// TestParseBoundarySilenceIgnoresMidSongGaps checks that interior quiet
+// stretches are not treated as leading or trailing silence.
 func TestParseBoundarySilenceIgnoresMidSongGaps(t *testing.T) {
 	output := "" +
 		"[silencedetect @ 0] silence_start: 125.0\n" +
@@ -43,6 +47,8 @@ func TestParseBoundarySilenceIgnoresMidSongGaps(t *testing.T) {
 	}
 }
 
+// TestParseBoundarySilenceEOFWithoutEnd checks that a silence_start without
+// a matching silence_end is treated as trailing silence through EOF.
 func TestParseBoundarySilenceEOFWithoutEnd(t *testing.T) {
 	output := "[silencedetect @ 0] silence_start: 170.5\n"
 	got := parseBoundarySilence(output, 175*time.Second, DefaultSilenceParams())
@@ -51,6 +57,8 @@ func TestParseBoundarySilenceEOFWithoutEnd(t *testing.T) {
 	}
 }
 
+// TestPlayableDurationSkipsTrailingSilence checks that playable length
+// ends where trailing silence begins.
 func TestPlayableDurationSkipsTrailingSilence(t *testing.T) {
 	song := &Metadata{
 		Duration: 178 * time.Second,
@@ -61,6 +69,8 @@ func TestPlayableDurationSkipsTrailingSilence(t *testing.T) {
 	}
 }
 
+// TestPlayableDurationSkipsLeadingAndTrailingSilence checks that both
+// boundaries are subtracted from playable length.
 func TestPlayableDurationSkipsLeadingAndTrailingSilence(t *testing.T) {
 	song := &Metadata{
 		Duration: time.Minute,
@@ -74,6 +84,8 @@ func TestPlayableDurationSkipsLeadingAndTrailingSilence(t *testing.T) {
 	}
 }
 
+// TestPlayableDurationWithoutSilence checks that a file with no silence
+// report uses the full container duration.
 func TestPlayableDurationWithoutSilence(t *testing.T) {
 	song := &Metadata{Duration: time.Minute}
 	if got := song.PlayableDuration(); got != time.Minute {

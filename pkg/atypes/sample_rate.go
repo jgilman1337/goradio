@@ -2,13 +2,14 @@ package atypes
 
 import "fmt"
 
-//go:generate go tool go-enum --marshal --forceupper --mustparse --values --names --no-iota
-
-// ENUM(44100, 48000)
-type SampleRate string
-
 // DefaultSampleRate is the default sample rate for a station.
 const DefaultSampleRate = SampleRate44100
+
+//go:generate go tool go-enum --marshal --forceupper --mustparse --values --names --no-iota
+
+// SampleRate is a station output sample rate in hertz.
+// ENUM(44100, 48000)
+type SampleRate string
 
 // SampleRate2Int converts a SampleRate to an integer.
 func (s SampleRate) SampleRate2Int() int {

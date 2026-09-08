@@ -35,8 +35,15 @@ type Station struct {
 	// playing fans out now-playing wakeups to websocket subscribers.
 	playing *playingHub
 
+	// startOnce ensures Start launches workers only once.
 	startOnce sync.Once
-	stopOnce  sync.Once
-	stop      chan struct{}
-	wg        sync.WaitGroup
+
+	// stopOnce ensures Stop closes the stop channel only once.
+	stopOnce sync.Once
+
+	// stop is closed to ask background workers to exit.
+	stop chan struct{}
+
+	// wg waits for queue and stream workers during Stop.
+	wg sync.WaitGroup
 }

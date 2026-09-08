@@ -6,11 +6,17 @@ import (
 	"github.com/mccoyst/ogg"
 )
 
+// oggMaxPagePayload is the largest body an Ogg page can carry: 255
+// segments of 255 bytes each (RFC 3533). Packets larger than this are split
+// across continued pages.
 const oggMaxPagePayload = 255 * 255
 
-// encodeOggPacket writes one codec packet as Ogg pages. CRC uses the same
-// polynomial as github.com/mccoyst/ogg (that package's crc32 is unexported).
+// encodeOggPacket writes one codec packet as one or more Ogg pages. CRC uses
+// the same polynomial as github.com/mccoyst/ogg (that package's crc32 is
+// unexported). A nil packet becomes an empty page body so BOS/EOS can still
+// be emitted.
 func encodeOggPacket(headerType byte, granule uint64, serial, seq uint32, packet []byte) []byte {
+	// The encoder always writes a page, even when the caller has no payload.
 	if packet == nil {
 		packet = []byte{}
 	}
@@ -18,6 +24,8 @@ func encodeOggPacket(headerType byte, granule uint64, serial, seq uint32, packet
 	remaining := packet
 	first := true
 	for {
+		// RFC 3533 caps a page at 255*255 bytes; leftover bytes become
+		// continued pages with the COP flag and the next sequence number.
 		chunk := remaining
 		if len(chunk) > oggMaxPagePayload {
 			chunk = remaining[:oggMaxPagePayload]
@@ -37,7 +45,12 @@ func encodeOggPacket(headerType byte, granule uint64, serial, seq uint32, packet
 	return out
 }
 
+// encodeOggPage serializes a single Ogg page: capture pattern, type, granule,
+// serial, sequence, CRC placeholder, segment table, then the packet bytes.
 func encodeOggPage(headerType byte, granule uint64, serial, seq uint32, packet []byte) []byte {
+	// Build the lacing table: 255 means “another 255-byte slice follows”.
+	// A packet that ends exactly on a 255-byte boundary needs a trailing 0
+	// so the decoder knows the packet is complete.
 	var segs []byte
 	remaining := packet
 	for {
@@ -54,6 +67,8 @@ func encodeOggPage(headerType byte, granule uint64, serial, seq uint32, packet [
 		break
 	}
 
+	// 27-byte header + segment table + payload; CRC is filled after the
+	// rest of the page is laid out so the checksum covers the real bytes.
 	buf := make([]byte, 0, 27+len(segs)+len(packet))
 	buf = append(buf, "OggS"...)
 	buf = append(buf, 0, headerType)
@@ -74,7 +89,11 @@ func encodeOggPage(headerType byte, granule uint64, serial, seq uint32, packet [
 	return buf
 }
 
+// oggCRC computes the Ogg CRC-32 of a page, treating the checksum field itself
+// as zeros so the value is independent of whatever placeholder is already there.
 func oggCRC(page []byte) uint32 {
+	// The Ogg polynomial matches libogg / mccoyst/ogg; the table is rebuilt
+	// per call because this path is cold (header rewrite, not live audio).
 	var table [256]uint32
 	const poly = 0x04c11db7
 	for i := range table {
@@ -89,6 +108,8 @@ func oggCRC(page []byte) uint32 {
 		table[i] = r
 	}
 
+	// Zero the CRC bytes (offset 22–25) before folding so a second pass
+	// over an already-checksummed page still yields the same result.
 	zeroed := append([]byte(nil), page...)
 	zeroed[22], zeroed[23], zeroed[24], zeroed[25] = 0, 0, 0, 0
 	var crc uint32

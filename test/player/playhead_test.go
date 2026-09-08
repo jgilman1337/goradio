@@ -8,23 +8,30 @@ import (
 	"github.com/jgilman1337/goradio/internal/player"
 )
 
+// testClock is a deterministic Clock for playhead tests.
 type testClock struct {
-	mu  sync.Mutex
+	// mu protects now when Advance and Now run concurrently with playhead reads.
+	mu sync.Mutex
+	// now is the current fake wall-clock time.
 	now time.Time
 }
 
+// Now returns the current fake wall-clock time.
 func (c *testClock) Now() time.Time {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	// Serialize with Advance so playhead reads a consistent instant.
 	return c.now
 }
 
+// Advance moves the fake clock forward by d.
 func (c *testClock) Advance(d time.Duration) {
 	c.mu.Lock()
 	c.now = c.now.Add(d)
 	c.mu.Unlock()
 }
 
+// TestDefaultConfig checks the station-wide playhead defaults.
 func TestDefaultConfig(t *testing.T) {
 	config := player.DefaultConfig()
 
@@ -42,6 +49,8 @@ func TestDefaultConfig(t *testing.T) {
 	}
 }
 
+// TestPlayheadAdvancesOnlyWithListeners checks that wall-clock time does not
+// move the source position until a listener is connected, and stops after pause.
 func TestPlayheadAdvancesOnlyWithListeners(t *testing.T) {
 	clock := &testClock{now: time.Unix(0, 0)}
 	p := player.NewPlayheadWithConfig(player.Config{
@@ -68,6 +77,8 @@ func TestPlayheadAdvancesOnlyWithListeners(t *testing.T) {
 	}
 }
 
+// TestPlayheadStartsPausedWithEnabledIdlePolicy checks that a non-negative
+// PauseAfter starts the playhead stopped until the first listener.
 func TestPlayheadStartsPausedWithEnabledIdlePolicy(t *testing.T) {
 	clock := &testClock{now: time.Unix(0, 0)}
 	p := player.NewPlayheadWithConfig(player.Config{
@@ -84,6 +95,7 @@ func TestPlayheadStartsPausedWithEnabledIdlePolicy(t *testing.T) {
 	}
 }
 
+// TestPlayheadTracksTotalLength checks that position is clamped to song length.
 func TestPlayheadTracksTotalLength(t *testing.T) {
 	clock := &testClock{now: time.Unix(0, 0)}
 	p := player.NewPlayheadWithConfig(player.Config{
@@ -106,6 +118,8 @@ func TestPlayheadTracksTotalLength(t *testing.T) {
 	}
 }
 
+// TestPlayheadRewindStartsNewSong checks that Rewind resets position and
+// preserves running versus paused state.
 func TestPlayheadRewindStartsNewSong(t *testing.T) {
 	clock := &testClock{now: time.Unix(0, 0)}
 	p := player.NewPlayheadWithConfig(player.Config{Clock: clock})
@@ -135,6 +149,8 @@ func TestPlayheadRewindStartsNewSong(t *testing.T) {
 	}
 }
 
+// TestPlayheadDelaysPauseAndReconnectCancelsIt checks that reconnecting
+// before the idle timer fires keeps playback running.
 func TestPlayheadDelaysPauseAndReconnectCancelsIt(t *testing.T) {
 	clock := &testClock{now: time.Unix(0, 0)}
 	p := player.NewPlayheadWithConfig(player.Config{
@@ -163,6 +179,8 @@ func TestPlayheadDelaysPauseAndReconnectCancelsIt(t *testing.T) {
 	}
 }
 
+// TestPlayheadNegativePauseAfterDisablesIdlePause checks that a negative
+// PauseAfter keeps the playhead advancing with zero listeners.
 func TestPlayheadNegativePauseAfterDisablesIdlePause(t *testing.T) {
 	clock := &testClock{now: time.Unix(0, 0)}
 	p := player.NewPlayheadWithConfig(player.Config{
@@ -183,6 +201,8 @@ func TestPlayheadNegativePauseAfterDisablesIdlePause(t *testing.T) {
 	}
 }
 
+// TestPlayheadListenerCountIsBalanced checks that extra RemoveListener calls
+// are ignored and Add/Remove stay consistent.
 func TestPlayheadListenerCountIsBalanced(t *testing.T) {
 	p := player.NewPlayhead(0, 0)
 
@@ -200,6 +220,8 @@ func TestPlayheadListenerCountIsBalanced(t *testing.T) {
 	}
 }
 
+// TestPlayheadSeek checks that seeking while playing continues elapsed time
+// from the new position.
 func TestPlayheadSeek(t *testing.T) {
 	clock := &testClock{now: time.Unix(0, 0)}
 	p := player.NewPlayheadWithConfig(player.Config{Clock: clock})
@@ -214,6 +236,8 @@ func TestPlayheadSeek(t *testing.T) {
 	}
 }
 
+// TestPlayheadSnapshotIsConsistent checks that Snapshot reads clock state
+// from one lock and that Rewind increments SongEpoch and reanchors StartedAt.
 func TestPlayheadSnapshotIsConsistent(t *testing.T) {
 	clock := &testClock{now: time.Unix(0, 0)}
 	p := player.NewPlayheadWithConfig(player.Config{
