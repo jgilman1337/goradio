@@ -13,6 +13,8 @@ require (
 	github.com/google/uuid v1.6.0
 	github.com/gorilla/websocket v1.5.3
 	github.com/jessevdk/go-flags v1.6.1
+	github.com/lmittmann/tint v1.2.0
+	github.com/mattn/go-isatty v0.0.24
 	github.com/mccoyst/ogg v0.0.0-20160329013035-74f95136384d
 	github.com/orcaman/concurrent-map/v2 v2.0.1
 	github.com/warmans/ffmpeg-go/v2 v2.0.0
@@ -38,7 +40,6 @@ require (
 	github.com/labstack/gommon v0.5.0 // indirect
 	github.com/leodido/go-urn v1.5.0 // indirect
 	github.com/mattn/go-colorable v0.1.14 // indirect
-	github.com/mattn/go-isatty v0.0.21 // indirect
 	github.com/mattn/goveralls v0.0.12 // indirect
 	github.com/mitchellh/copystructure v1.2.0 // indirect
 	github.com/mitchellh/reflectwalk v1.0.2 // indirect

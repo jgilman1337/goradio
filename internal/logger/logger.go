@@ -3,7 +3,6 @@ package logger
 
 import (
 	"log/slog"
-	"os"
 	"path"
 	"runtime"
 	"strings"
@@ -11,12 +10,12 @@ import (
 )
 
 var (
-	// once initializes the shared handler and package logger cache.
-	once sync.Once
-	// loggersMu protects packageLog after initialization.
-	loggersMu sync.Mutex
 	// baseLog is the process-wide slog logger that child loggers wrap.
 	baseLog *slog.Logger
+	// loggersMu protects packageLog after initialization.
+	loggersMu sync.Mutex
+	// once initializes the shared handler and package logger cache.
+	once sync.Once
 	// packageLog caches child loggers keyed by caller package name.
 	packageLog map[string]*slog.Logger
 )
@@ -26,7 +25,7 @@ var (
 func Get() *slog.Logger {
 	// Initialize the shared handler and cache exactly once.
 	once.Do(func() {
-		baseLog = slog.New(slog.NewTextHandler(os.Stderr, nil))
+		baseLog = slog.New(newHandler(nil))
 		packageLog = make(map[string]*slog.Logger)
 	})
 
