@@ -1,4 +1,4 @@
 id: defaults-station
 root_data_dir: /var/lib/goradio/defaults
 artwork: {}
-audio_streams: {}
+audio_stream: {}

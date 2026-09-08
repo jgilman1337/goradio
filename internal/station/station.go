@@ -2,8 +2,11 @@ package station
 
 import (
 	"log/slog"
+	"sync"
 
 	"github.com/jgilman1337/goradio/internal/player"
+	"github.com/jgilman1337/goradio/internal/queue"
+	"github.com/jgilman1337/goradio/pkg/stream"
 )
 
 // Station contains the state owned by one station.
@@ -22,4 +25,15 @@ type Station struct {
 
 	// Manifest is the manifest for the station.
 	Manifest *Manifest
+
+	// Queue manages upcoming, current, and previous songs.
+	Queue *queue.Queue
+
+	// Stream publishes encoded audio to connected HTTP clients.
+	Stream *stream.HTTPStream
+
+	startOnce sync.Once
+	stopOnce  sync.Once
+	stop      chan struct{}
+	wg        sync.WaitGroup
 }

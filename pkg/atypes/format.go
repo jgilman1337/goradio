@@ -1,4 +1,4 @@
-package station
+package atypes
 
 import (
 	"fmt"
@@ -42,7 +42,7 @@ func FormatFromExtension(ext string) (Format, error) {
 	case "opus":
 		return FormatOPUS, nil
 	}
-	return "", fmt.Errorf("invalid format: %s", ext)
+	return "", fmt.Errorf("atypes: invalid format: %s", ext)
 }
 
 // FormatFromFilename attempts to convert a filename to a Format.
@@ -69,5 +69,5 @@ func FormatFromMimeType(mimeType string) (Format, error) {
 	case "audio/opus", "audio/opus+ogg", "audio/x-opus+ogg":
 		return FormatOPUS, nil
 	}
-	return "", fmt.Errorf("station: invalid mime type: %s", mimeType)
+	return "", fmt.Errorf("atypes: invalid mime type: %s", mimeType)
 }

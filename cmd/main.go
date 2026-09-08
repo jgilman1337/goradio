@@ -12,6 +12,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/jgilman1337/goradio/internal/http"
+	"github.com/jgilman1337/goradio/internal/http/stations"
 	"github.com/jgilman1337/goradio/internal/logger"
 	"github.com/jgilman1337/goradio/internal/station"
 )
@@ -30,6 +31,12 @@ func main() {
 		return
 	}
 
+	if err := logger.Configure(opts.LogLevel); err != nil {
+		log.Error("invalid log level", "level", opts.LogLevel, "error", err)
+		os.Exit(2)
+	}
+	log = logger.Get()
+
 	// Discover the stations to be served.
 	if err := station.DiscoverStations(opts.StationsRoot); err != nil {
 		log.Error("unable to discover stations", "root", opts.StationsRoot, "error", err)
@@ -45,11 +52,9 @@ func main() {
 	router.Use(http.CORS)
 
 	//Create the handlers for the stations.
-	stationHandler := http.NewStationHandler(station.NewStore(), log)
-	stationListHandler := http.NewStationListHandler(station.NewStore())
+	stationHandler := stations.New(station.NewStore(), log)
 
 	// Register station routes through their respective handlers.
-	stationListHandler.RegisterRoutes(router)
 	stationHandler.RegisterRoutes(router)
 
 	// Create the HTTP server.

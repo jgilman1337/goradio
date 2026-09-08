@@ -12,3 +12,9 @@ type RingBuffer[T any] struct {
 func New[T any](capacity int) *RingBuffer[T] {
 	return &RingBuffer[T]{Ring: argcv.NewRing[T](capacity)}
 }
+
+// SetOverwrite configures whether writes discard the oldest item when full.
+func (rb *RingBuffer[T]) SetOverwrite(overwrite bool) *RingBuffer[T] {
+	rb.Ring.SetOverwrite(overwrite)
+	return rb
+}

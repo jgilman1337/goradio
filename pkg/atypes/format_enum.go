@@ -3,11 +3,9 @@
 
 // Built By: go install
 
-package station
+package atypes
 
 import (
-	"database/sql/driver"
-	"errors"
 	"fmt"
 	"strings"
 )
@@ -106,44 +104,4 @@ func (x *Format) UnmarshalText(text []byte) error {
 // Implementations must not retain b, nor mutate any bytes within b[:len(b)].
 func (x *Format) AppendText(b []byte) ([]byte, error) {
 	return append(b, x.String()...), nil
-}
-
-var errFormatNilPtr = errors.New("value pointer is nil") // one per type for package clashes
-
-// Scan implements the Scanner interface.
-func (x *Format) Scan(value interface{}) (err error) {
-	if value == nil {
-		*x = Format("")
-		return
-	}
-
-	// A wider range of scannable types.
-	// driver.Value values at the top of the list for expediency
-	switch v := value.(type) {
-	case string:
-		*x, err = ParseFormat(v)
-	case []byte:
-		*x, err = ParseFormat(string(v))
-	case Format:
-		*x = v
-	case *Format:
-		if v == nil {
-			return errFormatNilPtr
-		}
-		*x = *v
-	case *string:
-		if v == nil {
-			return errFormatNilPtr
-		}
-		*x, err = ParseFormat(*v)
-	default:
-		return errors.New("invalid type for Format")
-	}
-
-	return
-}
-
-// Value implements the driver Valuer interface.
-func (x Format) Value() (driver.Value, error) {
-	return x.String(), nil
 }

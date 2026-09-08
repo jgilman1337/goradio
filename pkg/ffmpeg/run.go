@@ -1,0 +1,29 @@
+package ffmpeg
+
+import (
+	"log/slog"
+	"strings"
+
+	ffmpeggo "github.com/warmans/ffmpeg-go/v2"
+)
+
+func init() {
+	ffmpeggo.LogCompiledCommand = false
+}
+
+func runStream(stream *ffmpeggo.Stream) error {
+	cmd := stream.Compile()
+	slog.Default().With("logger", "ffmpeg").Debug(
+		"compiled command",
+		"command",
+		formatCompiledCommand(cmd.Path, stream.GetArgs()),
+	)
+	return cmd.Run()
+}
+
+func formatCompiledCommand(ffmpegPath string, args []string) string {
+	parts := make([]string, 0, len(args)+1)
+	parts = append(parts, ffmpegPath)
+	parts = append(parts, args...)
+	return strings.Join(parts, " ")
+}

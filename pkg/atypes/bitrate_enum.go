@@ -3,11 +3,9 @@
 
 // Built By: go install
 
-package station
+package atypes
 
 import (
-	"database/sql/driver"
-	"errors"
 	"fmt"
 	"strings"
 )
@@ -111,44 +109,4 @@ func (x *Bitrate) UnmarshalText(text []byte) error {
 // Implementations must not retain b, nor mutate any bytes within b[:len(b)].
 func (x *Bitrate) AppendText(b []byte) ([]byte, error) {
 	return append(b, x.String()...), nil
-}
-
-var errBitrateNilPtr = errors.New("value pointer is nil") // one per type for package clashes
-
-// Scan implements the Scanner interface.
-func (x *Bitrate) Scan(value interface{}) (err error) {
-	if value == nil {
-		*x = Bitrate("")
-		return
-	}
-
-	// A wider range of scannable types.
-	// driver.Value values at the top of the list for expediency
-	switch v := value.(type) {
-	case string:
-		*x, err = ParseBitrate(v)
-	case []byte:
-		*x, err = ParseBitrate(string(v))
-	case Bitrate:
-		*x = v
-	case *Bitrate:
-		if v == nil {
-			return errBitrateNilPtr
-		}
-		*x = *v
-	case *string:
-		if v == nil {
-			return errBitrateNilPtr
-		}
-		*x, err = ParseBitrate(*v)
-	default:
-		return errors.New("invalid type for Bitrate")
-	}
-
-	return
-}
-
-// Value implements the driver Valuer interface.
-func (x Bitrate) Value() (driver.Value, error) {
-	return x.String(), nil
 }

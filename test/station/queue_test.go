@@ -1,0 +1,166 @@
+package station_test
+
+import (
+	"errors"
+	"path/filepath"
+	"runtime"
+	"testing"
+	"time"
+
+	"github.com/jgilman1337/goradio/internal/player"
+	"github.com/jgilman1337/goradio/internal/queue"
+	"github.com/jgilman1337/goradio/internal/station"
+)
+
+func TestShouldExcludeRecent(t *testing.T) {
+	tests := []struct {
+		name          string
+		songCount     int
+		prevQueueSize int
+		nextQueueSize int
+		want          bool
+	}{
+		{
+			name:          "disabled when next queue cannot reach ratio",
+			songCount:     10,
+			prevQueueSize: 5,
+			nextQueueSize: 10,
+			want:          false,
+		},
+		{
+			name:          "disabled when prev queue cannot reach ratio",
+			songCount:     10,
+			prevQueueSize: 10,
+			nextQueueSize: 5,
+			want:          false,
+		},
+		{
+			name:          "enabled when both queues meet ratio",
+			songCount:     13,
+			prevQueueSize: 10,
+			nextQueueSize: 10,
+			want:          true,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got := queue.ShouldExcludeRecent(tc.songCount, tc.prevQueueSize, tc.nextQueueSize)
+			if got != tc.want {
+				t.Fatalf("ShouldExcludeRecent(...) = %t, want %t", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestPickSongPathAvoidsRecentSongs(t *testing.T) {
+	q := queue.New(queue.Config{PrevQueueSize: 2, NextQueueSize: 2})
+	q.CurrentSong = &queue.Song{Path: "current.mp3"}
+	q.NextSongs.TryWriteOne(&queue.Song{Path: "next.mp3"})
+	q.PrevSongs.TryWriteOne(&queue.Song{Path: "prev.mp3"})
+
+	path, err := q.PickSongPath([]string{
+		"current.mp3",
+		"next.mp3",
+		"prev.mp3",
+		"fresh.mp3",
+	})
+	if err != nil {
+		t.Fatalf("PickSongPath: %v", err)
+	}
+	if path != "fresh.mp3" {
+		t.Fatalf("picked %q, want fresh.mp3", path)
+	}
+}
+
+func TestPickSongPathAllowsRepeatsWhenLibraryIsSmall(t *testing.T) {
+	q := queue.New(queue.Config{PrevQueueSize: 10, NextQueueSize: 10})
+	q.CurrentSong = &queue.Song{Path: "only.mp3"}
+
+	path, err := q.PickSongPath([]string{"only.mp3"})
+	if err != nil {
+		t.Fatalf("PickSongPath: %v", err)
+	}
+	if path != "only.mp3" {
+		t.Fatalf("picked %q, want only.mp3", path)
+	}
+}
+
+func TestPlayRotatesSongs(t *testing.T) {
+	q := queue.New(queue.Config{
+		SongDir:       t.TempDir(),
+		PrevQueueSize: 2,
+		NextQueueSize: 2,
+	})
+	first := &queue.Song{Path: "first.mp3", Duration: time.Minute}
+	second := &queue.Song{Path: "second.mp3", Duration: 2 * time.Minute}
+	q.NextSongs.TryWriteOne(first)
+	q.NextSongs.TryWriteOne(second)
+
+	playhead := player.NewPlayheadWithConfig(player.Config{PauseAfter: -1})
+	if err := q.Play(playhead); !errors.Is(err, queue.ErrNoSongs) {
+		t.Fatalf("Play() = %v, want ErrNoSongs from replenishing next queue", err)
+	}
+
+	if q.CurrentSong != first {
+		t.Fatalf("current song = %v, want first", q.CurrentSong)
+	}
+	if playhead.TotalLength() != time.Minute {
+		t.Fatalf("playhead length = %s, want 1m", playhead.TotalLength())
+	}
+	if !q.PrevSongs.IsEmpty() {
+		t.Fatal("previous queue should be empty after first play")
+	}
+
+	playhead.Seek(time.Minute)
+	if advanced, err := q.AdvanceAtSongEnd(playhead); !errors.Is(err, queue.ErrNoSongs) || !advanced {
+		t.Fatalf("AdvanceAtSongEnd() = (%t, %v), want (true, ErrNoSongs)", advanced, err)
+	}
+	if q.CurrentSong != second {
+		t.Fatalf("current song = %v, want second", q.CurrentSong)
+	}
+	if q.PrevSongs.Length() != 1 {
+		t.Fatalf("previous queue length = %d, want 1", q.PrevSongs.Length())
+	}
+}
+
+func TestLoadNextResolvesDemoSong(t *testing.T) {
+	_, testFile, _, ok := runtime.Caller(0)
+	if !ok {
+		t.Fatal("could not locate the test file")
+	}
+
+	manifestPath := filepath.Join(filepath.Dir(testFile), "..", "..", "demo", "lithu.yml")
+	manifest, err := station.LoadManifestFromYaml(manifestPath)
+	if err != nil {
+		t.Fatalf("load manifest: %v", err)
+	}
+
+	q := station.NewQueueFromManifest(manifest)
+	if err := q.LoadNext(); err != nil {
+		t.Fatalf("load next song: %v", err)
+	}
+
+	if q.NextSongs.IsEmpty() {
+		t.Fatal("expected next queue to contain a song")
+	}
+
+	song, err := q.NextSongs.TryReadOne()
+	if err != nil {
+		t.Fatalf("read next song: %v", err)
+	}
+	if song.Duration <= 0 {
+		t.Fatalf("expected resolved duration, got %v", song.Duration)
+	}
+	if song.Silence == nil {
+		t.Fatal("expected silence metadata to be resolved")
+	}
+	if song.Artwork == nil || len(song.Artwork.Data) == 0 {
+		t.Fatal("expected embedded artwork to be resolved")
+	}
+	if song.Artwork.Width != manifest.Artwork.Width || song.Artwork.Height != manifest.Artwork.Height {
+		t.Fatalf("artwork dimensions = %dx%d, want %dx%d",
+			song.Artwork.Width, song.Artwork.Height,
+			manifest.Artwork.Width, manifest.Artwork.Height)
+	}
+}

@@ -1,4 +1,4 @@
-package station
+package atypes
 
 import "fmt"
 
@@ -24,7 +24,7 @@ func (b Bitrate) Bitrate2Int() int {
 	case Bitrate320:
 		return 320
 	}
-	return 0 // Added for sake of correctness; this should never happen.
+	return 0
 }
 
 // Int2Bitrate converts an integer to a Bitrate.
@@ -41,5 +41,5 @@ func Int2Bitrate(i int) (Bitrate, error) {
 	case 320:
 		return Bitrate320, nil
 	}
-	return "", fmt.Errorf("invalid bitrate: %d", i)
+	return "", fmt.Errorf("atypes: invalid bitrate: %d", i)
 }

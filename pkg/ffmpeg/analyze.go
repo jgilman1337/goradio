@@ -57,15 +57,15 @@ func absDuration(value time.Duration) time.Duration {
 func detectSilence(path string, duration time.Duration, silenceParams *SilenceParams) (*Silence, error) {
 	// Build the silencedetect filter arguments and run the command.
 	var diagnostics bytes.Buffer
-	err := ffmpeggo.Input(path).
+	stream := ffmpeggo.Input(path).
 		Output("-", ffmpeggo.KwArgs{
 			"af":  fmt.Sprintf("silencedetect=n=%s:d=%g", silenceParams.Threshold, silenceParams.MinimumSilence.Seconds()),
 			"f":   "null",
 			"map": "0:a:0",
 		}).
 		GlobalArgs("-hide_banner", "-nostdin").
-		WithErrorOutput(&diagnostics).
-		Run()
+		WithErrorOutput(&diagnostics)
+	err := runStream(stream)
 	if err != nil {
 		return nil, fmt.Errorf("ffmpeg silence detection: %w: %s", err, strings.TrimSpace(diagnostics.String()))
 	}
@@ -111,7 +111,7 @@ func extractArtwork(path string, streamIndex int) ([]byte, error) {
 	var diagnostics bytes.Buffer
 
 	// Run the command to extract the artwork.
-	err := ffmpeggo.Input(path).
+	stream := ffmpeggo.Input(path).
 		Output("-", ffmpeggo.KwArgs{
 			"c:v":      "copy",
 			"f":        "image2pipe",
@@ -120,8 +120,8 @@ func extractArtwork(path string, streamIndex int) ([]byte, error) {
 		}).
 		GlobalArgs("-hide_banner", "-nostdin").
 		WithOutput(&output).
-		WithErrorOutput(&diagnostics).
-		Run()
+		WithErrorOutput(&diagnostics)
+	err := runStream(stream)
 	if err != nil {
 		return nil, fmt.Errorf("ffmpeg artwork extraction: %w: %s", err, strings.TrimSpace(diagnostics.String()))
 	}

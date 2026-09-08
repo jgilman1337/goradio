@@ -4,6 +4,7 @@ package logger
 import (
 	"log/slog"
 	"os"
+	"path"
 	"runtime"
 	"strings"
 	"sync"
@@ -47,13 +48,23 @@ func callerPackage() string {
 		return "unknown"
 	}
 
-	// Extract the package component from the fully qualified function name.
+	// Extract the package path from the fully qualified function name.
 	name := runtime.FuncForPC(pc).Name()
 	if slash := strings.LastIndexByte(name, '/'); slash >= 0 {
-		name = name[slash+1:]
-	}
-	if dot := strings.IndexByte(name, '.'); dot >= 0 {
+		if dot := strings.IndexByte(name[slash+1:], '.'); dot >= 0 {
+			name = name[:slash+1+dot]
+		}
+	} else if dot := strings.IndexByte(name, '.'); dot >= 0 {
 		name = name[:dot]
 	}
-	return name
+
+	// Keep at most the two package path components nearest to the caller.
+	// This preserves useful context such as "http/stations" without
+	// including the module's full import path.
+	parts := strings.Split(path.Clean(name), "/")
+	if len(parts) > 2 {
+		parts = parts[len(parts)-2:]
+	}
+
+	return strings.Join(parts, "/")
 }

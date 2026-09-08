@@ -3,11 +3,9 @@
 
 // Built By: go install
 
-package station
+package atypes
 
 import (
-	"database/sql/driver"
-	"errors"
 	"fmt"
 	"strings"
 )
@@ -96,44 +94,4 @@ func (x *SampleRate) UnmarshalText(text []byte) error {
 // Implementations must not retain b, nor mutate any bytes within b[:len(b)].
 func (x *SampleRate) AppendText(b []byte) ([]byte, error) {
 	return append(b, x.String()...), nil
-}
-
-var errSampleRateNilPtr = errors.New("value pointer is nil") // one per type for package clashes
-
-// Scan implements the Scanner interface.
-func (x *SampleRate) Scan(value interface{}) (err error) {
-	if value == nil {
-		*x = SampleRate("")
-		return
-	}
-
-	// A wider range of scannable types.
-	// driver.Value values at the top of the list for expediency
-	switch v := value.(type) {
-	case string:
-		*x, err = ParseSampleRate(v)
-	case []byte:
-		*x, err = ParseSampleRate(string(v))
-	case SampleRate:
-		*x = v
-	case *SampleRate:
-		if v == nil {
-			return errSampleRateNilPtr
-		}
-		*x = *v
-	case *string:
-		if v == nil {
-			return errSampleRateNilPtr
-		}
-		*x, err = ParseSampleRate(*v)
-	default:
-		return errors.New("invalid type for SampleRate")
-	}
-
-	return
-}
-
-// Value implements the driver Valuer interface.
-func (x SampleRate) Value() (driver.Value, error) {
-	return x.String(), nil
 }

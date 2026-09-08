@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/jgilman1337/goradio/internal/station"
+	"github.com/jgilman1337/goradio/pkg/atypes"
 )
 
 func TestLoadManifestAppliesDefaults(t *testing.T) {
@@ -28,14 +29,14 @@ func TestLoadManifestAppliesDefaults(t *testing.T) {
 	if manifest.Genre == "" {
 		t.Error("genre should have a default")
 	}
-	if manifest.AudioStream.Format != station.DefaultFormat {
-		t.Errorf("audio format = %q, want %q", manifest.AudioStream.Format, station.DefaultFormat)
+	if manifest.AudioStream.Format != atypes.DefaultFormat {
+		t.Errorf("audio format = %q, want %q", manifest.AudioStream.Format, atypes.DefaultFormat)
 	}
-	if manifest.AudioStream.Bitrate != station.DefaultBitrate {
-		t.Errorf("audio bitrate = %q, want %q", manifest.AudioStream.Bitrate, station.DefaultBitrate)
+	if manifest.AudioStream.Bitrate != atypes.DefaultBitrate {
+		t.Errorf("audio bitrate = %q, want %q", manifest.AudioStream.Bitrate, atypes.DefaultBitrate)
 	}
-	if manifest.AudioStream.SampleRate != station.DefaultSampleRate {
-		t.Errorf("sample rate = %q, want %q", manifest.AudioStream.SampleRate, station.DefaultSampleRate)
+	if manifest.AudioStream.SampleRate != atypes.DefaultSampleRate {
+		t.Errorf("sample rate = %q, want %q", manifest.AudioStream.SampleRate, atypes.DefaultSampleRate)
 	}
 	if manifest.Artwork.Width != 512 || manifest.Artwork.Height != 512 {
 		t.Errorf("artwork dimensions = %dx%d, want 512x512",

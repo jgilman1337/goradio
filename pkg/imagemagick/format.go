@@ -51,3 +51,17 @@ func IsValidExtension(ext string) bool {
 	_, err := FormatFromExtension(ext)
 	return err == nil
 }
+
+// MimeType returns the MIME type for the image format.
+func (f Format) MimeType() string {
+	switch f {
+	case FormatJPG:
+		return "image/jpeg"
+	case FormatPNG:
+		return "image/png"
+	case FormatWEBP:
+		return "image/webp"
+	default:
+		return "application/octet-stream"
+	}
+}

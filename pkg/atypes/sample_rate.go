@@ -1,4 +1,4 @@
-package station
+package atypes
 
 import "fmt"
 
@@ -18,7 +18,7 @@ func (s SampleRate) SampleRate2Int() int {
 	case SampleRate48000:
 		return 48000
 	}
-	return 0 // Added for sake of correctness; this should never happen.
+	return 0
 }
 
 // Int2SampleRate converts an integer to a SampleRate.
@@ -29,5 +29,5 @@ func Int2SampleRate(i int) (SampleRate, error) {
 	case 48000:
 		return SampleRate48000, nil
 	}
-	return "", fmt.Errorf("invalid sample rate: %d", i)
+	return "", fmt.Errorf("atypes: invalid sample rate: %d", i)
 }

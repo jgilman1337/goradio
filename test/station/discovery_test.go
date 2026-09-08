@@ -23,7 +23,7 @@ func TestDiscoverStationsLoadsManifests(t *testing.T) {
 	manifest := []byte(`id: discovery-station
 root_data_dir: rock_songs
 artwork: {}
-audio_streams: {}
+audio_stream: {}
 `)
 	if err := os.WriteFile(manifestPath, manifest, 0o600); err != nil {
 		t.Fatalf("write manifest: %v", err)
@@ -53,7 +53,7 @@ func TestDiscoverStationsRejectsDuplicateIDs(t *testing.T) {
 	manifest := []byte(`id: duplicate-station
 root_data_dir: .
 artwork: {}
-audio_streams: {}
+audio_stream: {}
 `)
 	for _, name := range []string{"one", "two"} {
 		dir := filepath.Join(root, name)

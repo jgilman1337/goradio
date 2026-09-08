@@ -7,6 +7,8 @@ import (
 
 	"github.com/go-playground/validator/v10"
 	"github.com/go-viper/mapstructure/v2"
+	"github.com/jgilman1337/goradio/pkg/atypes"
+	"github.com/jgilman1337/goradio/pkg/ffmpeg"
 	"github.com/jgilman1337/goradio/pkg/imagemagick"
 	"go.yaml.in/yaml/v4"
 )
@@ -31,36 +33,27 @@ type Manifest struct {
 	// FallbackArtwork is the artwork to use if no artwork is found for the station.
 	Artwork *Artwork `json:"artwork" yaml:"artwork" mapstructure:"artwork" validate:"required"`
 	// AudioStream is the audio stream for the station.
-	AudioStream *AudioStream `json:"audio_streams" yaml:"audio_streams" mapstructure:"audio_streams" validate:"required"`
+	AudioStream *AudioStream `json:"audio_stream" yaml:"audio_stream" mapstructure:"audio_stream" validate:"required"`
 	// Queues is the queue information for the station.
 	Queues *Queues `json:"queues" yaml:"queues" mapstructure:"queues"`
 }
 
 // Artwork is the artwork for the station. This struct also controls the songs' artwork.
 type Artwork struct {
+	ffmpeg.Artwork `mapstructure:",squash"`
+
 	// FallbackPath is the path to the fallback artwork.
 	FallbackPath string `json:"fallback_path" yaml:"fallback_path" mapstructure:"fallback_path"`
-	// Width is the width of the artwork.
-	Width int `json:"width" yaml:"width" mapstructure:"width"`
-	// Height is the height of the artwork.
-	Height int `json:"height" yaml:"height" mapstructure:"height"`
-
-	// fallbackBytes is the fallback artwork as a byte slice (inferred from the extension).
-	// It is set by the applyDefaults function.
-	fallbackBytes []byte
-	// format is the format of the artwork (inferred from the extension).
-	// It is set by the applyDefaults function.
-	format imagemagick.Format
 }
 
 // AudioStream is the audio stream for the station.
 type AudioStream struct {
 	// Format is the format of the audio stream.
-	Format Format `json:"format" yaml:"format" mapstructure:"format"`
+	Format atypes.Format `json:"format" yaml:"format" mapstructure:"format"`
 	// Bitrate is the bitrate of the audio stream.
-	Bitrate Bitrate `json:"bitrate" yaml:"bitrate" mapstructure:"bitrate"`
+	Bitrate atypes.Bitrate `json:"bitrate" yaml:"bitrate" mapstructure:"bitrate"`
 	// SampleRate is the sample rate of the audio stream.
-	SampleRate SampleRate `json:"sample_rate" yaml:"sample_rate" mapstructure:"sample_rate"`
+	SampleRate atypes.SampleRate `json:"sample_rate" yaml:"sample_rate" mapstructure:"sample_rate"`
 }
 
 // Queues contains the song queue information for the station.
@@ -164,13 +157,13 @@ func applyDefaults(manifest *Manifest) error {
 	// AudioStream is required so the nil check is mainly for correctness.
 	if manifest.AudioStream != nil {
 		if manifest.AudioStream.Format == "" {
-			manifest.AudioStream.Format = DefaultFormat
+			manifest.AudioStream.Format = atypes.DefaultFormat
 		}
 		if manifest.AudioStream.Bitrate == "" {
-			manifest.AudioStream.Bitrate = DefaultBitrate
+			manifest.AudioStream.Bitrate = atypes.DefaultBitrate
 		}
 		if manifest.AudioStream.SampleRate == "" {
-			manifest.AudioStream.SampleRate = DefaultSampleRate
+			manifest.AudioStream.SampleRate = atypes.DefaultSampleRate
 		}
 	}
 
@@ -195,18 +188,19 @@ func applyDefaults(manifest *Manifest) error {
 			if err != nil {
 				return err
 			}
-			manifest.Artwork.format = format
 
-			// Convert the fallback artwork to the desired format.
-			manifest.Artwork.fallbackBytes, err = imagemagick.Convert(
+			fallbackBytes, err := imagemagick.Convert(
 				manifest.Artwork.FallbackPath,
-				manifest.Artwork.format,
+				format,
 				manifest.Artwork.Width,
 				manifest.Artwork.Height,
 			)
 			if err != nil {
 				return err
 			}
+
+			manifest.Artwork.Data = fallbackBytes
+			manifest.Artwork.MimeType = format.MimeType()
 		} else {
 			// Get a single character from the display name.
 			displayName := []rune(manifest.DisplayName)
@@ -222,8 +216,8 @@ func applyDefaults(manifest *Manifest) error {
 				return err
 			}
 
-			manifest.Artwork.fallbackBytes = wordmark
-			manifest.Artwork.format = opts.Format
+			manifest.Artwork.Data = wordmark
+			manifest.Artwork.MimeType = opts.Format.MimeType()
 		}
 
 	}

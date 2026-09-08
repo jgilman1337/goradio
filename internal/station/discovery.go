@@ -43,6 +43,7 @@ func DiscoverStations(rootDir string) error {
 		// The singleton logger is attached to the station for logging.
 		logger := logger.Get()
 		station := NewStationBuilderFromManifest(manifest).WithLogger(logger).Build()
+		station.Start()
 		if !store.Add(station) {
 			return fmt.Errorf("station: duplicate station ID %q from %q", station.ID, path)
 		}

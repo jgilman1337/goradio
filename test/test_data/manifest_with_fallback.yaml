@@ -5,7 +5,7 @@ artwork:
   fallback_path: fallback.jpg
   width: 320
   height: 180
-audio_streams:
+audio_stream:
   format: MP3
   bitrate: "128"
   sample_rate: "44100"
