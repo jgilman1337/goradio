@@ -13,12 +13,19 @@ import (
 )
 
 // PlayingResponse is the now-playing snapshot for GET /stations/{id}/playing
-// and websocket messages on GET /stations/{id}/ws. Clients use ServerTime
-// plus Duration.PositionMS to interpolate the playhead between snapshots.
+// and websocket messages on GET /stations/{id}/ws.
+//
+// ServerTime and Duration.PositionMS are the station encoder clock, not a
+// listener's speakers. Audio clients interpolate position as
+// position_ms + (now - server_time) while Playing, then subtract their
+// playback buffer (typically buffered.end - currentTime) so the UI matches
+// what they hear. Apply a later snapshot only once that delay has elapsed;
+// otherwise title and artwork change before the song reaches the output.
 type PlayingResponse struct {
 	// StationID is the station this snapshot belongs to.
 	StationID string `json:"station_id"`
-	// ServerTime is when this snapshot was taken, in UTC.
+	// ServerTime is when this snapshot was taken on the station clock, in UTC.
+	// It is not when a listener will hear this state.
 	ServerTime time.Time `json:"server_time"`
 	// Playing is true when the shared playhead is advancing.
 	Playing bool `json:"playing"`
