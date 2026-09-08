@@ -3,11 +3,29 @@ package imagemagick
 import (
 	"bytes"
 	"fmt"
+	"io"
+	"os"
 	"os/exec"
 )
 
-// Convert converts an image from one format to another using ImageMagick.
-func Convert(input []byte, format Format, width int, height int) ([]byte, error) {
+// Convert converts an image at inputPath to the requested format and size.
+func Convert(inputPath string, format Format, width int, height int) ([]byte, error) {
+	input, err := os.Open(inputPath)
+	if err != nil {
+		return nil, fmt.Errorf("imagemagick: open input %q: %w", inputPath, err)
+	}
+	defer input.Close()
+
+	return convertReader(input, format, width, height)
+}
+
+// ConvertBytes converts an image from one format to another using ImageMagick.
+func ConvertBytes(input []byte, format Format, width int, height int) ([]byte, error) {
+	return convertReader(bytes.NewReader(input), format, width, height)
+}
+
+// convertReader converts an image from one format to another using ImageMagick.
+func convertReader(input io.Reader, format Format, width int, height int) ([]byte, error) {
 	// Validate the arguments.
 	targetFormat, err := FormatFromExtension(format.String())
 	if err != nil {
@@ -27,11 +45,12 @@ func Convert(input []byte, format Format, width int, height int) ([]byte, error)
 	// including upscaling, so every result has the exact requested size.
 	size := fmt.Sprintf("%dx%d!", width, height)
 	args := []string{
+		"-",
 		"-resize", size,
-		"-", fmt.Sprintf("%s:-", targetFormat.String()),
+		fmt.Sprintf("%s:-", targetFormat.String()),
 	}
 	command := exec.Command(magickPath, args...)
-	command.Stdin = bytes.NewReader(input)
+	command.Stdin = input
 
 	// Capture stderr.
 	var stderr bytes.Buffer

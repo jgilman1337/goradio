@@ -5,6 +5,20 @@
 // every currently connected HTTP client. Each client has a private bounded
 // queue, so a slow client cannot block other clients or consume unlimited
 // memory.
+//
+// The intended audio pipeline is:
+//
+//	source and encoder -> one station format -> HTTPStream -> N client queues
+//
+// The station should have one encoded output format, such as opus at 128 kbps
+// or MP3 at 256 kbps. HTTPStream does not encode or change formats; it
+// distributes the already-encoded bytes it receives through Publish.
+//
+// HTTPStream's queues are transport buffers, not track history. They preserve
+// a short sequence of encoded audio for each client independently. When a
+// client's queue fills, that client is disconnected instead of having
+// arbitrary encoded bytes overwritten. Track metadata and completed-song
+// history belong to the station layer and should use their own data model.
 package stream
 
 import (

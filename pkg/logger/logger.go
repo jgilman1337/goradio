@@ -1,0 +1,59 @@
+// Package logger provides process-wide, package-named slog loggers.
+package logger
+
+import (
+	"log/slog"
+	"os"
+	"runtime"
+	"strings"
+	"sync"
+)
+
+// The singleton handler and package-specific logger cache.
+var (
+	once       sync.Once
+	loggersMu  sync.Mutex
+	baseLog    *slog.Logger
+	packageLog map[string]*slog.Logger
+)
+
+// Get returns a logger backed by the process-wide singleton handler. The
+// caller's package name is included on every record as the logger attribute.
+func Get() *slog.Logger {
+	// Initialize the shared handler and cache exactly once.
+	once.Do(func() {
+		baseLog = slog.New(slog.NewTextHandler(os.Stderr, nil))
+		packageLog = make(map[string]*slog.Logger)
+	})
+
+	// Reuse the cached child logger for this caller's package.
+	name := callerPackage()
+	loggersMu.Lock()
+	defer loggersMu.Unlock()
+	if log, ok := packageLog[name]; ok {
+		return log
+	}
+
+	log := baseLog.With("logger", name)
+	packageLog[name] = log
+	return log
+}
+
+// callerPackage returns the package containing the caller of Get.
+func callerPackage() string {
+	// Skip callerPackage and Get to inspect the package using the logger.
+	pc, _, _, ok := runtime.Caller(2)
+	if !ok {
+		return "unknown"
+	}
+
+	// Extract the package component from the fully qualified function name.
+	name := runtime.FuncForPC(pc).Name()
+	if slash := strings.LastIndexByte(name, '/'); slash >= 0 {
+		name = name[slash+1:]
+	}
+	if dot := strings.IndexByte(name, '.'); dot >= 0 {
+		name = name[:dot]
+	}
+	return name
+}

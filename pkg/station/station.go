@@ -19,4 +19,7 @@ type Station struct {
 
 	// Playhead is the shared logical playback position for this station.
 	Playhead *player.Playhead
+
+	// Manifest is the manifest for the station.
+	Manifest *Manifest
 }

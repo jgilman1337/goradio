@@ -1,13 +1,15 @@
-package stream
+package stream_test
 
 import (
 	"context"
 	"testing"
 	"time"
+
+	"github.com/jgilman1337/goradio/pkg/stream"
 )
 
 func TestQueueIsBoundedAndFIFO(t *testing.T) {
-	q := NewQueue[int](2, Callbacks[int]{})
+	q := stream.NewQueue[int](2, stream.Callbacks[int]{})
 
 	if !q.Push(1) || !q.Push(2) {
 		t.Fatal("expected first two pushes to succeed")
@@ -16,19 +18,18 @@ func TestQueueIsBoundedAndFIFO(t *testing.T) {
 		t.Fatal("expected push to fail when queue is full")
 	}
 
-	ctx := context.Background()
-	first, ok := q.Receive(ctx)
+	first, ok := q.Receive(context.Background())
 	if !ok || first != 1 {
 		t.Fatalf("received %d, %t; want 1, true", first, ok)
 	}
-	second, ok := q.Receive(ctx)
+	second, ok := q.Receive(context.Background())
 	if !ok || second != 2 {
 		t.Fatalf("received %d, %t; want 2, true", second, ok)
 	}
 }
 
 func TestQueueCloseWakesReceiver(t *testing.T) {
-	q := NewQueue[int](1, Callbacks[int]{})
+	q := stream.NewQueue[int](1, stream.Callbacks[int]{})
 	received := make(chan bool, 1)
 
 	go func() {
@@ -50,7 +51,7 @@ func TestQueueCloseWakesReceiver(t *testing.T) {
 
 func TestQueueCallbacks(t *testing.T) {
 	var enqueued, dequeued int
-	q := NewQueue[int](1, Callbacks[int]{
+	q := stream.NewQueue[int](1, stream.Callbacks[int]{
 		OnEnqueue: func(item int) int {
 			enqueued++
 			return item + 1

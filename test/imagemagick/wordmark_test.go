@@ -1,15 +1,16 @@
-package imagemagick
+package imagemagick_test
 
 import (
 	"math/rand"
 	"os"
 	"os/exec"
 	"testing"
+
+	"github.com/jgilman1337/goradio/pkg/imagemagick"
 )
 
-// Test via: `OPEN_WORDMARK_TEST=1 go test -count=1 -v ./pkg/imagemagick -run TestGenerateWordmark`
+// Test via: `OPEN_WORDMARK_TEST=1 go test -count=1 -v ./test/imagemagick -run TestGenerateWordmark`
 func TestGenerateWordmark(t *testing.T) {
-	// Skip the test if the OPEN_WORDMARK_TEST environment variable is not set.
 	if os.Getenv("OPEN_WORDMARK_TEST") != "1" {
 		t.Skip("set OPEN_WORDMARK_TEST=1 to open the generated wordmark")
 	}
@@ -17,8 +18,10 @@ func TestGenerateWordmark(t *testing.T) {
 	letters := "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
 	letter := letters[rand.Intn(len(letters))]
 
-	// Generate the wordmark.
-	wordmark, err := GenerateWordmark(string(letter), DefaultGenerateWordmarkOptions())
+	wordmark, err := imagemagick.GenerateWordmark(
+		string(letter),
+		imagemagick.DefaultGenerateWordmarkOptions(),
+	)
 	if err != nil {
 		t.Fatalf("failed to generate wordmark: %v", err)
 	}
@@ -26,7 +29,6 @@ func TestGenerateWordmark(t *testing.T) {
 		t.Fatal("generated wordmark is empty")
 	}
 
-	// Create a temporary file to store the wordmark.
 	file, err := os.CreateTemp("", "wordmark-*.jpg")
 	if err != nil {
 		t.Fatalf("failed to create temporary wordmark: %v", err)
@@ -39,9 +41,8 @@ func TestGenerateWordmark(t *testing.T) {
 		t.Fatalf("failed to close temporary wordmark: %v", err)
 	}
 
-	// Open the generated wordmark using open.
 	t.Logf("opening generated wordmark: %s", file.Name())
 	if err := exec.Command("open", file.Name()).Start(); err != nil {
-		t.Fatalf("failed to open wordmark with xdg-open: %v", err)
+		t.Fatalf("failed to open wordmark: %v", err)
 	}
 }

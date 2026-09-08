@@ -1,21 +1,32 @@
-package player
+package player_test
 
 import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/jgilman1337/goradio/pkg/player"
 )
 
-// testClock lets tests advance time without waiting for real playback time to
-// pass.
 type testClock struct {
 	mu  sync.Mutex
 	now time.Time
 }
 
-// TestDefaultConfig verifies the package defaults used by new stations.
+func (c *testClock) Now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.now
+}
+
+func (c *testClock) Advance(d time.Duration) {
+	c.mu.Lock()
+	c.now = c.now.Add(d)
+	c.mu.Unlock()
+}
+
 func TestDefaultConfig(t *testing.T) {
-	config := DefaultConfig()
+	config := player.DefaultConfig()
 
 	if config.InitialPosition != 0 {
 		t.Fatalf("default initial position = %s, want 0s", config.InitialPosition)
@@ -31,55 +42,35 @@ func TestDefaultConfig(t *testing.T) {
 	}
 }
 
-func (c *testClock) Now() time.Time {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.now
-}
-
-// Advance moves the fake clock forward by d.
-func (c *testClock) Advance(d time.Duration) {
-	c.mu.Lock()
-	c.now = c.now.Add(d)
-	c.mu.Unlock()
-}
-
-// TestPlayheadAdvancesOnlyWithListeners verifies that idle time does not
-// advance the source position.
 func TestPlayheadAdvancesOnlyWithListeners(t *testing.T) {
 	clock := &testClock{now: time.Unix(0, 0)}
-	p := NewPlayheadWithConfig(Config{
+	p := player.NewPlayheadWithConfig(player.Config{
 		InitialPosition: time.Second,
 		PauseAfter:      0,
 		Clock:           clock,
 	})
 
 	clock.Advance(10 * time.Second)
-	// The initial position remains unchanged before the first connection.
 	if got := p.Position(); got != time.Second {
 		t.Fatalf("position before listener = %s, want 1s", got)
 	}
 
 	p.AddListener()
 	clock.Advance(1500 * time.Millisecond)
-	// Playback advances only during the connected interval.
 	if got := p.Position(); got != 2500*time.Millisecond {
 		t.Fatalf("position while playing = %s, want 2.5s", got)
 	}
 
 	p.RemoveListener()
 	clock.Advance(5 * time.Second)
-	// Removing the final listener freezes the committed position.
 	if got := p.Position(); got != 2500*time.Millisecond {
 		t.Fatalf("position after pause = %s, want 2.5s", got)
 	}
 }
 
-// TestPlayheadStartsPausedWithEnabledIdlePolicy verifies that configured idle
-// pausing prevents playback from starting before the first listener.
 func TestPlayheadStartsPausedWithEnabledIdlePolicy(t *testing.T) {
 	clock := &testClock{now: time.Unix(0, 0)}
-	p := NewPlayheadWithConfig(Config{
+	p := player.NewPlayheadWithConfig(player.Config{
 		PauseAfter: time.Second,
 		Clock:      clock,
 	})
@@ -93,11 +84,9 @@ func TestPlayheadStartsPausedWithEnabledIdlePolicy(t *testing.T) {
 	}
 }
 
-// TestPlayheadTracksTotalLength verifies that reported positions and seeks
-// cannot move beyond the known end of a song.
 func TestPlayheadTracksTotalLength(t *testing.T) {
 	clock := &testClock{now: time.Unix(0, 0)}
-	p := NewPlayheadWithConfig(Config{
+	p := player.NewPlayheadWithConfig(player.Config{
 		TotalLength: 3 * time.Second,
 		Clock:       clock,
 	})
@@ -117,11 +106,9 @@ func TestPlayheadTracksTotalLength(t *testing.T) {
 	}
 }
 
-// TestPlayheadRewindStartsNewSong verifies that a track transition resets
-// position and duration without changing playback state.
 func TestPlayheadRewindStartsNewSong(t *testing.T) {
 	clock := &testClock{now: time.Unix(0, 0)}
-	p := NewPlayheadWithConfig(Config{Clock: clock})
+	p := player.NewPlayheadWithConfig(player.Config{Clock: clock})
 
 	p.AddListener()
 	clock.Advance(10 * time.Second)
@@ -148,11 +135,9 @@ func TestPlayheadRewindStartsNewSong(t *testing.T) {
 	}
 }
 
-// TestPlayheadDelaysPauseAndReconnectCancelsIt verifies the idle grace period
-// and protects against a stale timer pausing a newly connected session.
 func TestPlayheadDelaysPauseAndReconnectCancelsIt(t *testing.T) {
 	clock := &testClock{now: time.Unix(0, 0)}
-	p := NewPlayheadWithConfig(Config{
+	p := player.NewPlayheadWithConfig(player.Config{
 		PauseAfter: 40 * time.Millisecond,
 		Clock:      clock,
 	})
@@ -161,7 +146,6 @@ func TestPlayheadDelaysPauseAndReconnectCancelsIt(t *testing.T) {
 	clock.Advance(time.Second)
 	p.RemoveListener()
 	clock.Advance(2 * time.Second)
-	// Reconnecting before the timer expires must cancel that idle period.
 	p.AddListener()
 
 	time.Sleep(60 * time.Millisecond)
@@ -170,7 +154,6 @@ func TestPlayheadDelaysPauseAndReconnectCancelsIt(t *testing.T) {
 	}
 
 	p.RemoveListener()
-	// Wait for the second idle period to expire.
 	time.Sleep(60 * time.Millisecond)
 	if p.Playing() {
 		t.Fatal("playhead still playing after idle pause")
@@ -180,11 +163,9 @@ func TestPlayheadDelaysPauseAndReconnectCancelsIt(t *testing.T) {
 	}
 }
 
-// TestPlayheadNegativePauseAfterDisablesIdlePause verifies that a negative
-// PauseAfter keeps playback running without listeners.
 func TestPlayheadNegativePauseAfterDisablesIdlePause(t *testing.T) {
 	clock := &testClock{now: time.Unix(0, 0)}
-	p := NewPlayheadWithConfig(Config{
+	p := player.NewPlayheadWithConfig(player.Config{
 		PauseAfter: -time.Second,
 		Clock:      clock,
 	})
@@ -202,10 +183,8 @@ func TestPlayheadNegativePauseAfterDisablesIdlePause(t *testing.T) {
 	}
 }
 
-// TestPlayheadListenerCountIsBalanced verifies duplicate removals are ignored
-// and multiple listeners are counted independently.
 func TestPlayheadListenerCountIsBalanced(t *testing.T) {
-	p := NewPlayhead(0, 0)
+	p := player.NewPlayhead(0, 0)
 
 	p.RemoveListener()
 	p.AddListener()
@@ -221,11 +200,9 @@ func TestPlayheadListenerCountIsBalanced(t *testing.T) {
 	}
 }
 
-// TestPlayheadSeek verifies seeking changes the source position while
-// preserving active playback.
 func TestPlayheadSeek(t *testing.T) {
 	clock := &testClock{now: time.Unix(0, 0)}
-	p := NewPlayheadWithConfig(Config{Clock: clock})
+	p := player.NewPlayheadWithConfig(player.Config{Clock: clock})
 
 	p.AddListener()
 	clock.Advance(time.Second)

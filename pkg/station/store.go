@@ -1,24 +1,46 @@
 // Package station contains station-level state and lifecycle management.
+//
+// A Station owns its playback state and track metadata, including the current
+// track and completed-track history. That metadata is separate from the live
+// encoded audio transport in pkg/stream: stream queues are short-lived,
+// per-client delivery buffers, while station history is a track-oriented
+// circular history with its own retention policy.
+//
+// Each station is also intended to have one output format, such as opus at
+// 128 kbps, MP3 at 256 kbps, or AAC at 256 kbps. The station's encoder
+// produces that format once, and a stream fans out the resulting bytes to N
+// clients rather than encoding separately for every client.
 package station
 
 import (
+	"sync"
+
 	"github.com/jgilman1337/goradio/pkg/player"
 	cmap "github.com/orcaman/concurrent-map/v2"
 )
 
 // Store keeps stations in a concurrency-safe, generic in-memory map.
+// Using a mutex in store is not necessary; the concurrent-map library is already thread-safe.
 type Store struct {
 	// stations stores *Station values keyed by station ID without any
 	// interface{} conversion at the store boundary.
 	stations cmap.ConcurrentMap[string, *Station]
 }
 
-// NewStore creates an empty station store. Stations are registered explicitly
-// through Add and removed through Remove.
+var (
+	storeOnce     sync.Once
+	storeInstance *Store
+)
+
+// NewStore returns the process-wide station store. The store is initialized
+// lazily and is shared by every caller.
 func NewStore() *Store {
-	return &Store{
-		stations: cmap.New[*Station](),
-	}
+	storeOnce.Do(func() {
+		storeInstance = &Store{
+			stations: cmap.New[*Station](),
+		}
+	})
+	return storeInstance
 }
 
 // Add adds a station to the store. This function transfers ownership of the
@@ -57,4 +79,14 @@ func (s *Store) Len() int {
 // Remove removes a station from the store.
 func (s *Store) Remove(stationID string) {
 	s.stations.Remove(stationID)
+}
+
+// Stations returns a map of station ID to station.
+func (s *Store) Stations() map[string]*Station {
+	return s.stations.Items()
+}
+
+// StationKeys returns a list of all station IDs in the store.
+func (s *Store) StationKeys() []string {
+	return s.stations.Keys()
 }

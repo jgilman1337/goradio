@@ -4,7 +4,6 @@ import (
 	"crypto/rand"
 	"fmt"
 	"io"
-	"log/slog"
 	"math/big"
 	"net/http"
 	"os"
@@ -12,6 +11,8 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/cors"
+	_ "github.com/jgilman1337/goradio/pkg/ffmpeg"
+	"github.com/jgilman1337/goradio/pkg/logger"
 	"github.com/jgilman1337/goradio/pkg/player"
 	"github.com/jgilman1337/goradio/pkg/station"
 	"github.com/jgilman1337/goradio/pkg/stream"
@@ -56,11 +57,8 @@ func main() {
 	// five seconds of inactivity.
 	// Enable debug output so playhead listener and position transitions are
 	// visible while exercising the demo.
-	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{
-		Level: slog.LevelDebug,
-	}))
 	config := player.DefaultConfig()
-	config.Logger = logger
+	config.Logger = logger.Get()
 	stations := station.NewStore()
 	demoStation := station.NewStationBuilderWithID("demo").
 		WithPlayheadConfig(config).

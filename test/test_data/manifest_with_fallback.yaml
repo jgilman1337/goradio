@@ -1,0 +1,11 @@
+id: fallback-station
+display_name: Fallback Station
+root_data_dir: /var/lib/goradio/fallback
+artwork:
+  fallback_path: fallback.jpg
+  width: 320
+  height: 180
+audio_streams:
+  format: MP3
+  bitrate: "128"
+  sample_rate: "44100"

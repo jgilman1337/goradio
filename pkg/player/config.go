@@ -3,6 +3,8 @@ package player
 import (
 	"log/slog"
 	"time"
+
+	"github.com/jgilman1337/goradio/pkg/logger"
 )
 
 const defaultPauseAfter = 5 * time.Second
@@ -34,13 +36,13 @@ type Config struct {
 // DefaultConfig returns the standard playhead configuration.
 //
 // The default configuration pauses a station five seconds after its final
-// listener disconnects and uses the process-wide default slog logger and system clock.
+// listener disconnects and uses the process-wide logger and system clock.
 func DefaultConfig() Config {
 	return Config{
 		InitialPosition: 0,
 		TotalLength:     0,
 		PauseAfter:      defaultPauseAfter,
-		Logger:          slog.Default(),
+		Logger:          logger.Get(),
 		Clock:           systemClock{},
 	}
 }
