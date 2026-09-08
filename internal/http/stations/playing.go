@@ -187,7 +187,7 @@ func playingTracks(songs []*queue.Song) []PlayingTrack {
 	return out
 }
 
-// playingTrack copies one song into the listener-facing payload.
+// playingTrack copies one queue-finalized song into the listener-facing payload.
 // playhead is set only for the current song; queued tracks omit position.
 func playingTrack(song *queue.Song, playhead *player.Snapshot) *PlayingTrack {
 	if song == nil {
@@ -203,7 +203,7 @@ func playingTrack(song *queue.Song, playhead *player.Snapshot) *PlayingTrack {
 		Genre:       song.Genre,
 		Year:        song.Year,
 		TrackNumber: song.TrackNumber,
-		Path:        pathOf(song),
+		Path:        song.Path,
 		MimeType:    song.MimeType,
 		Artwork:     playingArtwork(song.Artwork),
 		Duration: PlayingDuration{
@@ -240,16 +240,4 @@ func playingArtwork(art *ffmpeg.Artwork) *PlayingArtwork {
 		Height:   art.Height,
 		Data:     art.Data,
 	}
-}
-
-// pathOf returns the filesystem path listeners should see.
-// Path is preferred; Filename is a fallback for songs that only set that field.
-func pathOf(song *ffmpeg.Metadata) string {
-	if song == nil {
-		return ""
-	}
-	if song.Path != "" {
-		return song.Path
-	}
-	return song.Filename
 }

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"math/big"
 	"path/filepath"
+	"strings"
 
 	"github.com/jgilman1337/goradio/pkg/ffmpeg"
 	"github.com/jgilman1337/goradio/pkg/imagemagick"
@@ -83,25 +84,42 @@ func (q *Queue) ensureArtwork(song *Song) {
 	song.Artwork = &art
 }
 
-// ensureMetadata fills missing tags so every queued song has artist, album,
-// genre, year, and track number. Artist prefers the filename when the tag
-// is empty, then "Unknown Artist". Idempotent so Play can move a song from
-// next to current without changing already-stamped values.
+// ensureMetadata fills missing tags so every queued song has title, artist,
+// album, genre, year, track number, and Path. Title and artist prefer the
+// filename when those tags are empty; artist then falls back to "Unknown Artist".
+// Path and Filename are mirrored if only one is set so HTTP can copy Path.
+// Idempotent so Play can move a song from next to current without changing
+// already-stamped values.
 func ensureMetadata(song *Song) {
 	if song == nil {
 		return
 	}
-	if song.Artist == "" {
+	if song.Path == "" {
+		song.Path = song.Filename
+	}
+	if song.Filename == "" {
+		song.Filename = song.Path
+	}
+	if missing(song.Title) {
+		if name := songFilename(song); name != "" {
+			title := strings.TrimSuffix(name, filepath.Ext(name))
+			if title == "" {
+				title = name
+			}
+			song.Title = title
+		}
+	}
+	if missing(song.Artist) {
 		if name := songFilename(song); name != "" {
 			song.Artist = name
 		} else {
 			song.Artist = unknownArtist
 		}
 	}
-	if song.Album == "" {
+	if missing(song.Album) {
 		song.Album = unknownAlbum
 	}
-	if song.Genre == "" {
+	if missing(song.Genre) {
 		song.Genre = unknownGenre
 	}
 	if song.Year < 0 {
@@ -110,6 +128,10 @@ func ensureMetadata(song *Song) {
 	if song.TrackNumber < 0 {
 		song.TrackNumber = 0
 	}
+}
+
+func missing(value string) bool {
+	return strings.TrimSpace(value) == ""
 }
 
 // songFilename is the base name listeners see when a song has no artist tag.

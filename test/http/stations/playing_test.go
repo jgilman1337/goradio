@@ -107,6 +107,9 @@ func TestServePlayingUsesTrimmedDurationAndQueues(t *testing.T) {
 	if len(got.Queue.Next) != 1 || got.Queue.Next[0].Title != "Later" {
 		t.Fatalf("next = %+v", got.Queue.Next)
 	}
+	if got.Queue.Next[0].Path != "later.mp3" {
+		t.Fatalf("next path = %q, want later.mp3 from queue stamp", got.Queue.Next[0].Path)
+	}
 	if got.Queue.Next[0].Duration.TotalMS != 60000 {
 		t.Fatalf("next duration.total_ms = %d, want 60000", got.Queue.Next[0].Duration.TotalMS)
 	}

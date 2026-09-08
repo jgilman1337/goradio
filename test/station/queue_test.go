@@ -207,6 +207,9 @@ func TestEnqueueAppliesFallbackArtwork(t *testing.T) {
 	if q.CurrentSong.Artist != "now.mp3" {
 		t.Fatalf("current artist = %q, want filename", q.CurrentSong.Artist)
 	}
+	if q.CurrentSong.Title != "now" {
+		t.Fatalf("current title = %q, want filename without extension", q.CurrentSong.Title)
+	}
 	if q.CurrentSong.Album != "Unknown Album" || q.CurrentSong.Genre != "unknown" {
 		t.Fatalf("current album/genre = %q / %q", q.CurrentSong.Album, q.CurrentSong.Genre)
 	}
@@ -215,6 +218,9 @@ func TestEnqueueAppliesFallbackArtwork(t *testing.T) {
 	}
 	if next.Artist != "next.mp3" {
 		t.Fatalf("next artist = %q, want filename", next.Artist)
+	}
+	if next.Path != "next.mp3" {
+		t.Fatalf("next path = %q, want filename stamped as path", next.Path)
 	}
 
 	tagged := &queue.Song{
@@ -229,6 +235,12 @@ func TestEnqueueAppliesFallbackArtwork(t *testing.T) {
 	if q.CurrentSong.Artist != "Lithu" || q.CurrentSong.Album != "Hits" ||
 		q.CurrentSong.Genre != "folk" || q.CurrentSong.Year != 2004 || q.CurrentSong.TrackNumber != 3 {
 		t.Fatalf("tagged metadata was replaced: %+v", q.CurrentSong)
+	}
+
+	blank := &queue.Song{Path: "blank title.mp3", Title: "  "}
+	q.SetCurrent(blank)
+	if q.CurrentSong.Title != "blank title" {
+		t.Fatalf("whitespace title = %q, want filename", q.CurrentSong.Title)
 	}
 
 	orphan := &queue.Song{Title: "No File"}
