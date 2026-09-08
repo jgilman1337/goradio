@@ -10,6 +10,7 @@ require (
 	github.com/go-viper/mapstructure/v2 v2.5.0
 	github.com/google/uuid v1.6.0
 	github.com/jessevdk/go-flags v1.6.1
+	github.com/mccoyst/ogg v0.0.0-20160329013035-74f95136384d
 	github.com/orcaman/concurrent-map/v2 v2.0.1
 	github.com/warmans/ffmpeg-go/v2 v2.0.0
 	go.yaml.in/yaml/v4 v4.0.0-rc.6

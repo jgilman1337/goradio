@@ -19,16 +19,31 @@
 // client's queue fills, that client is disconnected instead of having
 // arbitrary encoded bytes overwritten. Track metadata and completed-song
 // history belong to the station layer and should use their own data model.
+//
+// Late joiners are handled the way Icecast does, because FFmpeg only writes
+// one sequential encode to a pipe. SetPreamble stores codec headers (Ogg
+// identification and comment pages for Opus) and sends them to each new
+// client before live audio; replacing the preamble also injects it into
+// listeners who are already connected so a new logical stream can start.
+// FFmpeg already framed those pages (`-f opus`); it cannot replay them to a
+// client that connected after they left the pipe.
+//
+// MP3 and AAC do not need stored headers. FFmpeg emits MPEG frames and ADTS,
+// each with its own sync word, so a new client receives the most recent
+// encoded chunk and the decoder resyncs on its own.
 package stream
 
 import (
 	"crypto/rand"
 	"encoding/binary"
 	"net/http"
+	"sync"
 	"sync/atomic"
 	"time"
 
 	cmap "github.com/orcaman/concurrent-map/v2"
+
+	"github.com/jgilman1337/goradio/pkg/atypes"
 )
 
 const (
@@ -63,6 +78,10 @@ type HTTPConfig struct {
 	// the browser how to interpret the stream. The map is copied by
 	// NewHTTPStream, so later changes to the caller's map have no effect.
 	Headers map[string]string
+	// Format is the station output format. It selects late-join behavior:
+	// Opus prepends Ogg codec headers, while MP3 and AAC burst the latest
+	// encoded chunk. FFmpeg already frames those bitstreams.
+	Format atypes.Format
 }
 
 // HTTPStream publishes audio to connected HTTP clients.
@@ -80,6 +99,16 @@ type HTTPStream struct {
 	// response. It is not modified after construction, so a concurrent map is
 	// not necessary for this field.
 	headers map[string]string
+	// format selects preamble versus encoded-chunk burst for late joiners.
+	format atypes.Format
+	// mu protects preamble, burst, and coordinating a new client with Publish.
+	mu sync.Mutex
+	// preamble is the codec header blob sent to each new listener, such as
+	// Ogg Opus identification and comment pages.
+	preamble []byte
+	// burst is the most recent Publish payload, used so an MP3 or AAC client
+	// can start immediately. Those formats are already framed by FFmpeg.
+	burst []byte
 	// chunkSize is the recommended encoded byte count for one chunk.
 	chunkSize int
 	// queueSize is the maximum number of chunks retained by each client.
@@ -145,6 +174,7 @@ func NewHTTPStream(config HTTPConfig) *HTTPStream {
 	return &HTTPStream{
 		clients:   cmap.NewWithCustomShardingFunction[uint64, *Queue[[]byte]](shardID),
 		headers:   headers,
+		format:    config.Format,
 		chunkSize: chunkSize,
 		queueSize: queueSize,
 	}
@@ -166,19 +196,72 @@ func (s *HTTPStream) ChunkSize() int {
 // Each client receives an independent copy because callers may reuse their
 // input buffer. Publish does not block on a client whose queue is full; that
 // client is disconnected instead. Publishing when there are no clients is a
-// no-op. Audio published before a client connects is not replayed to that
-// client.
+// no-op. Codec headers from SetPreamble and, for MP3 and AAC, the latest
+// encoded chunk are replayed to a client that connects later.
 func (s *HTTPStream) Publish(audio []byte) {
+	if len(audio) == 0 {
+		return
+	}
+	chunk := append([]byte(nil), audio...)
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if s.burstOnConnectLocked() {
+		s.burst = chunk
+	}
+
 	for item := range s.clients.IterBuffered() {
-		if !item.Val.Push(audio) {
+		if !item.Val.Push(chunk) {
 			item.Val.Close()
 			s.clients.Remove(item.Key)
 		}
 	}
 }
 
+// SetPreamble stores codec headers that a late joiner needs before live
+// audio, such as Ogg Opus identification and comment pages. The bytes are
+// copied. Replacing a non-empty preamble also pushes it to listeners who are
+// already connected so they can follow a new logical stream at a song
+// boundary. An empty preamble clears the stored headers.
+func (s *HTTPStream) SetPreamble(p []byte) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if len(p) == 0 {
+		s.preamble = nil
+		return
+	}
+
+	s.preamble = append([]byte(nil), p...)
+	s.burst = nil
+
+	for item := range s.clients.IterBuffered() {
+		if !item.Val.Push(s.preamble) {
+			item.Val.Close()
+			s.clients.Remove(item.Key)
+		}
+	}
+}
+
+func (s *HTTPStream) burstOnConnectLocked() bool {
+	return s.format == atypes.FormatMP3 || s.format == atypes.FormatAAC
+}
+
+func (s *HTTPStream) snapshotIntroLocked() (intro []byte, skipContinuedOgg bool) {
+	if len(s.preamble) > 0 {
+		return append([]byte(nil), s.preamble...), s.format == atypes.FormatOPUS
+	}
+	if s.burstOnConnectLocked() && len(s.burst) > 0 {
+		return append([]byte(nil), s.burst...), false
+	}
+	return nil, false
+}
+
 // Close disconnects all currently connected clients.
 func (s *HTTPStream) Close() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	for item := range s.clients.IterBuffered() {
 		item.Val.Close()
 		s.clients.Remove(item.Key)
@@ -190,10 +273,11 @@ func (s *HTTPStream) Close() {
 // or its queue overflows. It writes the configured headers and flushes every
 // published chunk. ServeHTTP is intended to be used as an http.Handler.
 //
-// The request does not receive audio that was published before it connected.
-// If the client cannot consume data quickly enough to fill its queue, the
-// stream closes that client rather than dropping bytes from the middle of the
-// encoded stream.
+// A new client first receives the current preamble (Opus codec headers) or,
+// for MP3 and AAC, the latest encoded chunk FFmpeg already framed. Live audio
+// follows. If the client cannot consume data quickly enough to fill its queue,
+// the stream closes that client rather than dropping bytes from the middle of
+// the encoded stream.
 func (s *HTTPStream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// Each HTTP request gets a unique queue. This prevents one slow browser
 	// from delaying or consuming audio intended for another browser.
@@ -205,11 +289,12 @@ func (s *HTTPStream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return append([]byte(nil), audio...)
 		},
 	})
-	s.clients.Set(clientID, client)
 	defer func() {
 		// Remove the client and close its queue on every exit path: request
 		// cancellation, write failure, queue overflow, or server shutdown.
+		s.mu.Lock()
 		s.clients.Remove(clientID)
+		s.mu.Unlock()
 		client.Close()
 	}()
 
@@ -227,6 +312,18 @@ func (s *HTTPStream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	s.mu.Lock()
+	intro, skipContinuedOgg := s.snapshotIntroLocked()
+	s.clients.Set(clientID, client)
+	s.mu.Unlock()
+
+	if len(intro) > 0 {
+		if _, err := w.Write(intro); err != nil {
+			return
+		}
+		flusher.Flush()
+	}
+
 	// The loop continues until the request is canceled, the client disconnects,
 	// or its queue overflows.
 	for {
@@ -235,6 +332,13 @@ func (s *HTTPStream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		audio, ok := client.Receive(r.Context())
 		if !ok {
 			return
+		}
+		if skipContinuedOgg {
+			audio = skipContinuedOggPages(audio)
+			if len(audio) == 0 {
+				continue
+			}
+			skipContinuedOgg = false
 		}
 
 		// Write hands the encoded bytes to net/http, which sends them over

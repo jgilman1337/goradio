@@ -49,11 +49,11 @@ func TestTranscodeKwArgsUsesSSAndTo(t *testing.T) {
 }
 
 func TestTranscodeKwArgsRejectsCopy(t *testing.T) {
-	source := &Metadata{Path: "track.ogg", Duration: time.Minute}
+	source := &Metadata{Path: "track.mp3", Duration: time.Minute}
 	kwargs, err := transcodeKwArgs(source, TranscodeOptions{
-		Format:     atypes.FormatOGG,
+		Format:     atypes.FormatOPUS,
 		Bitrate:    atypes.Bitrate192,
-		SampleRate: atypes.SampleRate48000,
+		SampleRate: atypes.SampleRate44100,
 	})
 	if err != nil {
 		t.Fatalf("transcodeKwArgs: %v", err)
@@ -61,8 +61,14 @@ func TestTranscodeKwArgsRejectsCopy(t *testing.T) {
 	if kwargs["c:a"] == "copy" {
 		t.Fatal("expected a real encoder, not copy")
 	}
-	if kwargs["c:a"] != "libvorbis" {
-		t.Fatalf("c:a = %v, want libvorbis", kwargs["c:a"])
+	if kwargs["c:a"] != "libopus" {
+		t.Fatalf("c:a = %v, want libopus", kwargs["c:a"])
+	}
+	if kwargs["f"] != "opus" {
+		t.Fatalf("f = %v, want opus", kwargs["f"])
+	}
+	if kwargs["ar"] != 48000 {
+		t.Fatalf("ar = %v, want 48000 (libopus cannot encode 44100)", kwargs["ar"])
 	}
 	if kwargs["ss"] != "0.000000" {
 		t.Fatalf("ss = %v, want 0.000000", kwargs["ss"])

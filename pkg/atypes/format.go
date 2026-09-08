@@ -8,7 +8,7 @@ import (
 
 //go:generate go tool go-enum --marshal --forceupper --mustparse --values --names
 
-// ENUM(AAC, MP3, OGG, OPUS)
+// ENUM(AAC, MP3, OPUS)
 type Format string
 
 // DefaultFormat is the default format for a station.
@@ -21,8 +21,6 @@ func (f Format) MimeType() string {
 		return "audio/aac"
 	case FormatMP3:
 		return "audio/mpeg"
-	case FormatOGG:
-		return "audio/ogg"
 	case FormatOPUS:
 		return "audio/ogg"
 	default:
@@ -37,8 +35,6 @@ func FormatFromExtension(ext string) (Format, error) {
 		return FormatAAC, nil
 	case "mp3":
 		return FormatMP3, nil
-	case "ogg":
-		return FormatOGG, nil
 	case "opus":
 		return FormatOPUS, nil
 	}
@@ -51,10 +47,15 @@ func FormatFromFilename(filename string) (Format, error) {
 	return FormatFromExtension(ext)
 }
 
-// IsValidExtension checks if an extension is a valid Format.
+// IsValidExtension reports whether a file extension is a playable source.
+// Source containers such as Ogg are accepted even though Ogg is not a
+// station output format.
 func IsValidExtension(ext string) bool {
-	_, err := FormatFromExtension(ext)
-	return err == nil
+	switch strings.ToLower(strings.TrimPrefix(ext, ".")) {
+	case "aac", "m4a", "mp3", "ogg", "oga", "opus":
+		return true
+	}
+	return false
 }
 
 // FormatFromMimeType attempts to convert a MIME type to a Format.
@@ -64,9 +65,7 @@ func FormatFromMimeType(mimeType string) (Format, error) {
 		return FormatAAC, nil
 	case "audio/mp3", "audio/mpeg":
 		return FormatMP3, nil
-	case "audio/ogg", "audio/oga":
-		return FormatOGG, nil
-	case "audio/opus", "audio/opus+ogg", "audio/x-opus+ogg":
+	case "audio/opus", "audio/ogg", "audio/ogg; codecs=opus":
 		return FormatOPUS, nil
 	}
 	return "", fmt.Errorf("atypes: invalid mime type: %s", mimeType)

@@ -72,9 +72,9 @@ func transcodeKwArgs(source *Metadata, opts TranscodeOptions) (ffmpeggo.KwArgs, 
 	if bitrate <= 0 {
 		return nil, fmt.Errorf("ffmpeg: invalid bitrate %q", opts.Bitrate)
 	}
-	sampleRate := opts.SampleRate.SampleRate2Int()
-	if sampleRate <= 0 {
-		return nil, fmt.Errorf("ffmpeg: invalid sample rate %q", opts.SampleRate)
+	sampleRate, err := outputSampleRate(opts.Format, opts.SampleRate)
+	if err != nil {
+		return nil, err
 	}
 
 	start, end := source.PlaybackBounds()
@@ -96,13 +96,30 @@ func encoderForFormat(format atypes.Format) (codec string, muxer string, err err
 		return "aac", "adts", nil
 	case atypes.FormatMP3:
 		return "libmp3lame", "mp3", nil
-	case atypes.FormatOGG:
-		return "libvorbis", "ogg", nil
 	case atypes.FormatOPUS:
+		// libopus in the "opus" muxer is Ogg (RFC 7845). Header pages are
+		// written once at the start of stdout; pkg/stream replays them to
+		// late HTTP listeners. FFmpeg does not do that replay itself.
 		return "libopus", "opus", nil
 	default:
 		return "", "", fmt.Errorf("ffmpeg: unsupported format %q", format)
 	}
+}
+
+func outputSampleRate(format atypes.Format, sampleRate atypes.SampleRate) (int, error) {
+	hz := sampleRate.SampleRate2Int()
+	if hz <= 0 {
+		return 0, fmt.Errorf("ffmpeg: invalid sample rate %q", sampleRate)
+	}
+	if format == atypes.FormatOPUS {
+		switch hz {
+		case 8000, 12000, 16000, 24000, 48000:
+			return hz, nil
+		default:
+			return 48000, nil
+		}
+	}
+	return hz, nil
 }
 
 func formatSeconds(value time.Duration) string {

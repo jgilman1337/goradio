@@ -15,8 +15,6 @@ const (
 	FormatAAC Format = "AAC"
 	// FormatMP3 is a Format of type MP3.
 	FormatMP3 Format = "MP3"
-	// FormatOGG is a Format of type OGG.
-	FormatOGG Format = "OGG"
 	// FormatOPUS is a Format of type OPUS.
 	FormatOPUS Format = "OPUS"
 )
@@ -26,7 +24,6 @@ var ErrInvalidFormat = fmt.Errorf("not a valid Format, try [%s]", strings.Join(_
 var _FormatNames = []string{
 	string(FormatAAC),
 	string(FormatMP3),
-	string(FormatOGG),
 	string(FormatOPUS),
 }
 
@@ -42,7 +39,6 @@ func FormatValues() []Format {
 	return []Format{
 		FormatAAC,
 		FormatMP3,
-		FormatOGG,
 		FormatOPUS,
 	}
 }
@@ -62,7 +58,6 @@ func (x Format) IsValid() bool {
 var _FormatValue = map[string]Format{
 	"AAC":  FormatAAC,
 	"MP3":  FormatMP3,
-	"OGG":  FormatOGG,
 	"OPUS": FormatOPUS,
 }
 

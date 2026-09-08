@@ -45,6 +45,7 @@ func (s *Station) Stop() {
 func newHTTPStream(manifest *Manifest) *stream.HTTPStream {
 	return stream.NewHTTPStream(stream.HTTPConfig{
 		BitrateKbps: manifest.AudioStream.Bitrate.Bitrate2Int(),
+		Format:      manifest.AudioStream.Format,
 		Headers: map[string]string{
 			"Content-Type":  manifest.AudioStream.Format.MimeType(),
 			"Connection":    "Close",

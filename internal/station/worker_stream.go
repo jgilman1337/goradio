@@ -6,7 +6,9 @@ import (
 	"time"
 
 	"github.com/jgilman1337/goradio/internal/queue"
+	"github.com/jgilman1337/goradio/pkg/atypes"
 	"github.com/jgilman1337/goradio/pkg/ffmpeg"
+	"github.com/jgilman1337/goradio/pkg/stream"
 )
 
 const streamPollInterval = 100 * time.Millisecond
@@ -19,6 +21,7 @@ func (s *Station) runStreamWorker() {
 
 	var source io.ReadCloser
 	var currentPath string
+	var opusHeaders *stream.OpusPreamble
 
 	defer func() {
 		if source != nil {
@@ -75,13 +78,20 @@ func (s *Station) runStreamWorker() {
 				continue
 			}
 
+			if s.Manifest.AudioStream.Format == atypes.FormatOPUS {
+				if opusHeaders == nil {
+					opusHeaders = stream.NewOpusPreamble()
+				} else {
+					opusHeaders.Reset()
+				}
+			}
+
 			source = audio
 			currentPath = path
 		}
 
 		n, err := source.Read(buffer)
-		if n > 0 {
-			s.Stream.Publish(buffer[:n])
+		if n > 0 && s.publishEncoded(buffer[:n], opusHeaders) {
 			time.Sleep(chunkDuration)
 		}
 		if err == io.EOF {
@@ -96,6 +106,28 @@ func (s *Station) runStreamWorker() {
 			continue
 		}
 	}
+}
+
+func (s *Station) publishEncoded(chunk []byte, opusHeaders *stream.OpusPreamble) bool {
+	// Opus needs Icecast-style header replay; FFmpeg already framed the Ogg
+	// pages but only wrote OpusHead/OpusTags at the start of this encode.
+	if s.Manifest.AudioStream.Format == atypes.FormatOPUS {
+		if opusHeaders == nil {
+			return false
+		}
+		headers, body := opusHeaders.Feed(chunk)
+		if headers != nil {
+			s.Stream.SetPreamble(headers)
+		}
+		if len(body) == 0 {
+			return false
+		}
+		s.Stream.Publish(body)
+		return true
+	}
+
+	s.Stream.Publish(chunk)
+	return true
 }
 
 func (s *Station) finishCurrentSong(source io.Closer) {
