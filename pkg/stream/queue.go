@@ -83,18 +83,28 @@ func (q *Queue[T]) Push(item T) bool {
 	}
 }
 
-// Receive waits for and returns the oldest queued item. It returns ok=false
-// when the queue is closed or ctx is canceled. ctx must not be nil.
+// Receive waits for and returns the oldest queued item. After Close it still
+// returns items that were already queued, then ok=false. ctx must not be nil.
 func (q *Queue[T]) Receive(ctx context.Context) (item T, ok bool) {
-	select {
-	case item = <-q.items:
-		if q.hooks.OnDequeue != nil {
-			q.hooks.OnDequeue(item)
+	for {
+		select {
+		case item = <-q.items:
+			if q.hooks.OnDequeue != nil {
+				q.hooks.OnDequeue(item)
+			}
+			return item, true
+		case <-ctx.Done():
+			return item, false
+		case <-q.done:
+			select {
+			case item = <-q.items:
+				if q.hooks.OnDequeue != nil {
+					q.hooks.OnDequeue(item)
+				}
+				return item, true
+			default:
+				return item, false
+			}
 		}
-		return item, true
-	case <-q.done:
-		return item, false
-	case <-ctx.Done():
-		return item, false
 	}
 }

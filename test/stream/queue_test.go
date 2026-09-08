@@ -49,6 +49,22 @@ func TestQueueCloseWakesReceiver(t *testing.T) {
 	}
 }
 
+func TestQueueCloseDrainsQueuedItems(t *testing.T) {
+	q := stream.NewQueue[int](2, stream.Callbacks[int]{})
+	if !q.Push(7) {
+		t.Fatal("expected push to succeed")
+	}
+	q.Close()
+
+	item, ok := q.Receive(context.Background())
+	if !ok || item != 7 {
+		t.Fatalf("received %d, %t; want queued item after close", item, ok)
+	}
+	if _, ok := q.Receive(context.Background()); ok {
+		t.Fatal("expected receive to fail after drain")
+	}
+}
+
 func TestQueueCallbacks(t *testing.T) {
 	var enqueued, dequeued int
 	q := stream.NewQueue[int](1, stream.Callbacks[int]{

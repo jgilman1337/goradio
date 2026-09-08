@@ -54,8 +54,6 @@ func TestServePlayingUsesTrimmedDurationAndQueues(t *testing.T) {
 	}
 	current.Playhead.Rewind(current.Queue.CurrentSong.PlayableDuration())
 	current.Playhead.Seek(10 * time.Second)
-	current.Playhead.AddListener()
-	t.Cleanup(current.Playhead.RemoveListener)
 
 	if !store.Add(current) {
 		t.Fatal("store rejected test station")
@@ -79,8 +77,8 @@ func TestServePlayingUsesTrimmedDurationAndQueues(t *testing.T) {
 	if got.StationID != stationID {
 		t.Fatalf("station_id = %q", got.StationID)
 	}
-	if got.Listeners != 1 {
-		t.Fatalf("listeners = %d, want 1", got.Listeners)
+	if got.Listeners != 0 {
+		t.Fatalf("listeners = %d, want 0 (no /listen body is open)", got.Listeners)
 	}
 	if got.Current == nil || got.Current.Title != "Now" {
 		t.Fatalf("current = %+v", got.Current)

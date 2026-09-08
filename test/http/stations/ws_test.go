@@ -171,3 +171,47 @@ func TestSubscribePlayingCoalescesNotifications(t *testing.T) {
 	case <-time.After(50 * time.Millisecond):
 	}
 }
+
+func TestServePlayingWSCaughtUpRepliesSnapshot(t *testing.T) {
+	store := station.NewStore()
+	const stationID = "playing-ws-caught-up-station"
+	t.Cleanup(func() { store.Remove(stationID) })
+
+	current := newPlayingTestStation(t, stationID)
+	if !store.Add(current) {
+		t.Fatal("store rejected test station")
+	}
+
+	router := chi.NewRouter()
+	stations.New(store, nil).RegisterRoutes(router)
+	server := httptest.NewServer(router)
+	t.Cleanup(server.Close)
+
+	url := "ws" + strings.TrimPrefix(server.URL, "http") + "/stations/" + stationID + "/ws"
+	conn, _, err := websocket.DefaultDialer.Dial(url, nil)
+	if err != nil {
+		t.Fatalf("dial: %v", err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+
+	var first stations.PlayingResponse
+	if err := conn.ReadJSON(&first); err != nil {
+		t.Fatalf("first snapshot: %v", err)
+	}
+
+	if err := conn.WriteJSON(map[string]string{"type": "caught_up"}); err != nil {
+		t.Fatalf("write caught_up: %v", err)
+	}
+
+	_ = conn.SetReadDeadline(time.Now().Add(2 * time.Second))
+	var reply stations.PlayingResponse
+	if err := conn.ReadJSON(&reply); err != nil {
+		t.Fatalf("caught_up snapshot: %v", err)
+	}
+	if reply.StationID != stationID || reply.Current == nil || reply.Current.Title != "Now" {
+		t.Fatalf("caught_up snapshot = %+v", reply)
+	}
+	if reply.SongEpoch != first.SongEpoch {
+		t.Fatalf("caught_up song_epoch = %d, want %d", reply.SongEpoch, first.SongEpoch)
+	}
+}

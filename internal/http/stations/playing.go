@@ -20,11 +20,9 @@ import (
 // position_ms + (now - server_time) as a fallback) while Playing, then
 // subtract their playback buffer so the UI matches what they hear.
 // SongEpoch increments on every Rewind: when it changes, drop the old
-// delay estimate and re-anchor. Apply a later snapshot only once that
-// delay has elapsed; otherwise title and artwork change before the song
-// reaches the output. If the client's clock drifts, a later snapshot of
-// the same epoch is the correction — retune to StartedAt instead of
-// stacking interpolation.
+// delay estimate and re-anchor. Listeners that hit /listen EOF should send
+// {"type":"caught_up"} and treat that reply as the speaker sync instead of
+// applying a new epoch as soon as the encoder moves on.
 type PlayingResponse struct {
 	// StationID is the station this snapshot belongs to.
 	StationID string `json:"station_id"`
@@ -33,7 +31,8 @@ type PlayingResponse struct {
 	ServerTime time.Time `json:"server_time"`
 	// Playing is true when the shared playhead is advancing.
 	Playing bool `json:"playing"`
-	// Listeners is the number of connected audio clients, not websocket clients.
+	// Listeners is how many HTTP /listen bodies are open. It is not whether
+	// a browser tab is paused, and it does not start or stop the station.
 	Listeners int `json:"listeners"`
 	// SongEpoch increments each time a new song is rewound onto the playhead.
 	// Clients treat a change as a hard resync point.
@@ -124,19 +123,22 @@ func NewPlayingResponse(current *station.Station) PlayingResponse {
 		resp.Queue.Previous = playingTracks(songs.Previous)
 	}
 
-	// Copy playhead clock under one lock so Playing, Position, and
-	// Listeners cannot tear across a pause or rewind.
+	// Copy playhead clock under one lock so Playing and Position cannot
+	// tear across a pause or rewind. HTTP listener count lives on the
+	// stream, not the playhead: a paused tab must not stop the station.
 	var playhead *player.Snapshot
 	if current.Playhead != nil {
 		snap := current.Playhead.Snapshot()
 		playhead = &snap
 		resp.Playing = snap.Playing
-		resp.Listeners = snap.Listeners
 		resp.SongEpoch = snap.SongEpoch
 		if !snap.StartedAt.IsZero() {
 			started := snap.StartedAt.UTC()
 			resp.StartedAt = &started
 		}
+	}
+	if current.Stream != nil {
+		resp.Listeners = current.Stream.ClientCount()
 	}
 
 	// Current is the only track that receives position and remaining.

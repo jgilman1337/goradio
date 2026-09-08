@@ -28,6 +28,16 @@ func logCompiledStream(ffmpegPath string, args []string) {
 func formatCompiledCommand(ffmpegPath string, args []string) string {
 	parts := make([]string, 0, len(args)+1)
 	parts = append(parts, ffmpegPath)
-	parts = append(parts, args...)
+	for _, arg := range args {
+		parts = append(parts, redactFFmpegArg(arg))
+	}
 	return strings.Join(parts, " ")
+}
+
+func redactFFmpegArg(arg string) string {
+	const prefix = "METADATA_BLOCK_PICTURE="
+	if i := strings.Index(arg, prefix); i >= 0 {
+		return arg[:i+len(prefix)] + "<omitted>"
+	}
+	return arg
 }

@@ -1,6 +1,7 @@
 package stream
 
 import (
+	"bytes"
 	"errors"
 	"io"
 
@@ -27,6 +28,8 @@ type OpusPreamble struct {
 	headers    []byte
 	headerDone bool
 	sawBOS     bool
+	serial     uint32
+	hasSerial  bool
 }
 
 // NewOpusPreamble returns an empty Opus header collector.
@@ -41,6 +44,23 @@ func (p *OpusPreamble) Reset() {
 	p.headers = nil
 	p.headerDone = false
 	p.sawBOS = false
+	p.serial = 0
+	p.hasSerial = false
+}
+
+// EndOfStream returns an Ogg EOS page for the current logical bitstream.
+// Icecast-style players treat that as the end of the song before the next
+// OpusHead/OpusTags. It uses the ogg encoder; there is no pulse if FFmpeg
+// never produced a page with a serial number.
+func (p *OpusPreamble) EndOfStream() []byte {
+	if p == nil || !p.hasSerial {
+		return nil
+	}
+	var buf bytes.Buffer
+	if err := ogg.NewEncoder(p.serial, &buf).EncodeEOS(); err != nil {
+		return nil
+	}
+	return buf.Bytes()
 }
 
 // Feed consumes Ogg bytes from FFmpeg and returns any newly completed codec
@@ -64,6 +84,8 @@ func (p *OpusPreamble) Feed(b []byte) (headers, body []byte) {
 
 		raw := append([]byte(nil), p.buf[:in.n]...)
 		p.buf = p.buf[in.n:]
+		p.serial = page.Serial
+		p.hasSerial = true
 
 		if page.Type&ogg.BOS != 0 && p.headerDone {
 			if len(body) > 0 {
@@ -102,18 +124,42 @@ func isIncompleteOgg(err error) bool {
 }
 
 func skipContinuedOggPages(buf []byte) []byte {
+	out, ok := alignOpusJoin(buf)
+	if !ok {
+		return nil
+	}
+	return out
+}
+
+// alignOpusJoin returns audio that starts on a fresh Ogg page. Leading
+// continued pages are dropped. A leading partial page is not emitted:
+// ok is false and the caller must append more bytes and try again.
+// Bytes that are not an Ogg stream are returned as-is.
+func alignOpusJoin(buf []byte) (out []byte, ok bool) {
+	if len(buf) == 0 {
+		return nil, false
+	}
+	if !bytes.Contains(buf, []byte("OggS")) {
+		return buf, true
+	}
+
 	for len(buf) > 0 {
 		in := &sliceReader{b: buf}
 		page, err := ogg.NewDecoder(in).Decode()
+		if isIncompleteOgg(err) {
+			return nil, false
+		}
 		if err != nil {
-			return buf
+			buf = buf[1:]
+			continue
 		}
-		if page.Type&ogg.COP == 0 {
-			return buf
+		if page.Type&ogg.COP != 0 {
+			buf = buf[in.n:]
+			continue
 		}
-		buf = buf[in.n:]
+		return buf, true
 	}
-	return nil
+	return nil, false
 }
 
 type sliceReader struct {

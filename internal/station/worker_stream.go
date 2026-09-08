@@ -3,6 +3,7 @@ package station
 import (
 	"errors"
 	"io"
+	"net/http"
 	"time"
 
 	"github.com/jgilman1337/goradio/internal/queue"
@@ -84,6 +85,10 @@ func (s *Station) runStreamWorker() {
 				} else {
 					opusHeaders.Reset()
 				}
+			} else {
+				// MP3 and AAC have no OpusTags. ID3v2 is the in-band tag
+				// those players understand; inject it at each song start.
+				s.Stream.SetPreamble(encodeSongID3(song))
 			}
 
 			source = audio
@@ -95,7 +100,7 @@ func (s *Station) runStreamWorker() {
 			time.Sleep(chunkDuration)
 		}
 		if err == io.EOF {
-			s.finishCurrentSong(source)
+			s.finishCurrentSong(source, opusHeaders)
 			source = nil
 			currentPath = ""
 			continue
@@ -130,9 +135,18 @@ func (s *Station) publishEncoded(chunk []byte, opusHeaders *stream.OpusPreamble)
 	return true
 }
 
-func (s *Station) finishCurrentSong(source io.Closer) {
+func (s *Station) finishCurrentSong(source io.Closer, opusHeaders *stream.OpusPreamble) {
 	if source != nil {
 		source.Close()
+	}
+	if s.Stream != nil {
+		if eos := opusHeaders.EndOfStream(); len(eos) > 0 {
+			// Ogg EOS is the song-boundary pulse for Opus listeners.
+			s.Stream.Publish(eos)
+		}
+		// HTML5 <audio> will not start the next Ogg logical stream on the
+		// same HTTP body. End the response so the player reconnects.
+		s.Stream.DisconnectListeners()
 	}
 
 	logger := s.Logger.With("worker", "stream")
@@ -144,4 +158,20 @@ func (s *Station) finishCurrentSong(source io.Closer) {
 	if advanced {
 		logger.Info("now playing", "song", s.Queue.CurrentSongPath())
 	}
+}
+
+func encodeSongID3(song *ffmpeg.Metadata) []byte {
+	if song == nil {
+		return nil
+	}
+	var picture []byte
+	var mime string
+	if song.Artwork != nil {
+		picture = song.Artwork.Data
+		mime = song.Artwork.MimeType
+		if mime == "" && len(picture) > 0 {
+			mime = http.DetectContentType(picture)
+		}
+	}
+	return stream.EncodeID3v2(song.Title, song.Artist, song.Album, picture, mime)
 }

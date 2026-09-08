@@ -64,6 +64,18 @@ func TestSkipContinuedOggPages(t *testing.T) {
 	}
 }
 
+func TestAlignOpusJoinHoldsPartialPage(t *testing.T) {
+	fresh := makeOggPage(0, 2880, 1, 4, []byte("fresh"))
+	out, ok := alignOpusJoin(fresh[:len(fresh)/2])
+	if ok || out != nil {
+		t.Fatal("partial page must wait for the rest of the page")
+	}
+	out, ok = alignOpusJoin(fresh)
+	if !ok || !bytes.Equal(out, fresh) {
+		t.Fatalf("complete page should be ready, ok=%v n=%d", ok, len(out))
+	}
+}
+
 func TestOpusPreambleFromFFmpeg(t *testing.T) {
 	data := ffmpegOpus(t)
 	p := NewOpusPreamble()

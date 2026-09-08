@@ -1,6 +1,7 @@
 package stations
 
 import (
+	"encoding/json"
 	"net/http"
 	"time"
 
@@ -16,8 +17,11 @@ const (
 	wsPongWait = 60 * time.Second
 	// wsPingInterval is how often the server pings to keep the connection alive.
 	wsPingInterval = 30 * time.Second
-	// wsReadLimit caps unexpected client payloads; this socket is server-to-client.
+	// wsReadLimit caps client frames. The only client message is a short type.
 	wsReadLimit = 1024
+	// wsCaughtUp is sent by a listener after its audio HTTP body reaches EOF
+	// so the server can reply with a fresh now-playing snapshot.
+	wsCaughtUp = "caught_up"
 )
 
 // playingUpgrader accepts websocket clients from any origin, matching the
@@ -26,14 +30,19 @@ var playingUpgrader = websocket.Upgrader{
 	CheckOrigin: func(*http.Request) bool { return true },
 }
 
+type playingClientMessage struct {
+	Type string `json:"type"`
+}
+
 // ServePlayingWS upgrades to a websocket and pushes the same now-playing
 // snapshot as GET /stations/{id}/playing. The first message is sent on
 // connect. Later messages are discrete station events (song change, pause,
-// resume, queue change), not a ticking playhead. Clients interpolate from
-// started_at / song_epoch while playing is true, then delay that clock by
-// their audio buffer so metadata matches the speakers. A new song_epoch is
-// a hard resync; later snapshots of the same epoch correct drift. This
-// connection is not an audio listener and does not start the playhead.
+// resume, queue change), not a ticking playhead.
+//
+// After /listen reaches EOF at a song boundary, the client sends
+// {"type":"caught_up"} and this handler replies with a fresh snapshot so
+// title, artwork, and the clock match the encode they are about to join.
+// This connection is not an audio listener and does not start the playhead.
 func (h *Handler) ServePlayingWS(w http.ResponseWriter, r *http.Request) {
 	// Resolve the station the same way as GET /playing.
 	stationID := chi.URLParam(r, "id")
@@ -74,13 +83,23 @@ func (h *Handler) ServePlayingWS(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Read in the background so a client close unblocks the write loop.
-	// Incoming data is ignored; this socket is one-way metadata.
+	// Writes stay on this goroutine; gorilla/websocket allows one writer.
+	incoming := make(chan string, 4)
 	readDone := make(chan struct{})
 	go func() {
 		defer close(readDone)
 		for {
-			if _, _, err := conn.ReadMessage(); err != nil {
+			_, payload, err := conn.ReadMessage()
+			if err != nil {
 				return
+			}
+			var msg playingClientMessage
+			if json.Unmarshal(payload, &msg) != nil || msg.Type == "" {
+				continue
+			}
+			select {
+			case incoming <- msg.Type:
+			default:
 			}
 		}
 	}()
@@ -97,6 +116,15 @@ func (h *Handler) ServePlayingWS(w http.ResponseWriter, r *http.Request) {
 		case <-readDone:
 			// Client closed the websocket or the read deadline expired.
 			return
+		case kind := <-incoming:
+			if kind != wsCaughtUp {
+				continue
+			}
+			// Speaker-side EOF: reply with the clock as it is now, not the
+			// snapshot from when the previous encode started.
+			if err := writePlaying(conn, current); err != nil {
+				return
+			}
 		case _, ok := <-updates:
 			// Station stopped or this subscriber was removed.
 			if !ok {

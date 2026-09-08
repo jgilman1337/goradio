@@ -1,6 +1,11 @@
 package ffmpeg
 
 import (
+	"bytes"
+	"image"
+	"image/color"
+	"image/jpeg"
+	"strings"
 	"testing"
 	"time"
 
@@ -46,6 +51,115 @@ func TestTranscodeKwArgsUsesSSAndTo(t *testing.T) {
 	if kwargs["f"] != "mp3" {
 		t.Fatalf("f = %v, want mp3", kwargs["f"])
 	}
+	if kwargs["map_metadata"] != -1 {
+		t.Fatalf("map_metadata = %v, want -1 (strip source tags)", kwargs["map_metadata"])
+	}
+}
+
+func TestTranscodeKwArgsWritesSongTags(t *testing.T) {
+	source := &Metadata{
+		Path:     "track.mp3",
+		Duration: time.Minute,
+		Title:    "O, Meile",
+		Artist:   "Linksmučiai",
+		Album:    "Duokim Gazo",
+	}
+	mp3, err := transcodeKwArgs(source, TranscodeOptions{
+		Format:     atypes.FormatMP3,
+		Bitrate:    atypes.Bitrate128,
+		SampleRate: atypes.SampleRate44100,
+	})
+	if err != nil {
+		t.Fatalf("mp3: %v", err)
+	}
+	meta, ok := mp3["metadata"].([]string)
+	if !ok {
+		t.Fatalf("metadata = %v, want []string", mp3["metadata"])
+	}
+	want := []string{"title=O, Meile", "artist=Linksmučiai", "album=Duokim Gazo"}
+	if len(meta) != len(want) {
+		t.Fatalf("metadata = %v, want %v", meta, want)
+	}
+	for i := range want {
+		if meta[i] != want[i] {
+			t.Fatalf("metadata[%d] = %q, want %q", i, meta[i], want[i])
+		}
+	}
+	if mp3["id3v2_version"] != 4 {
+		t.Fatalf("id3v2_version = %v, want 4", mp3["id3v2_version"])
+	}
+
+	opus, err := transcodeKwArgs(source, TranscodeOptions{
+		Format:     atypes.FormatOPUS,
+		Bitrate:    atypes.Bitrate192,
+		SampleRate: atypes.SampleRate48000,
+	})
+	if err != nil {
+		t.Fatalf("opus: %v", err)
+	}
+	if _, ok := opus["id3v2_version"]; ok {
+		t.Fatal("opus muxer should not set id3v2_version")
+	}
+	if _, ok := opus["metadata"].([]string); !ok {
+		t.Fatal("opus should pass the same title/artist/album metadata")
+	}
+}
+
+func TestTranscodeKwArgsEmbedsOpusCoverArt(t *testing.T) {
+	pic := tinyJPEG(t)
+	source := &Metadata{
+		Path:     "track.mp3",
+		Duration: time.Minute,
+		Title:    "O, Meile",
+		Artwork:  &Artwork{Data: pic, MimeType: "image/jpeg", Width: 2, Height: 2},
+	}
+
+	mp3, err := transcodeKwArgs(source, TranscodeOptions{
+		Format:     atypes.FormatMP3,
+		Bitrate:    atypes.Bitrate128,
+		SampleRate: atypes.SampleRate44100,
+	})
+	if err != nil {
+		t.Fatalf("mp3: %v", err)
+	}
+	for _, item := range mp3["metadata"].([]string) {
+		if strings.HasPrefix(item, "METADATA_BLOCK_PICTURE=") {
+			t.Fatal("mp3 muxer should not take Vorbis picture comments")
+		}
+	}
+
+	opus, err := transcodeKwArgs(source, TranscodeOptions{
+		Format:     atypes.FormatOPUS,
+		Bitrate:    atypes.Bitrate192,
+		SampleRate: atypes.SampleRate48000,
+	})
+	if err != nil {
+		t.Fatalf("opus: %v", err)
+	}
+	const pictureKey = "METADATA_BLOCK_PICTURE="
+	var picture string
+	for _, item := range opus["metadata"].([]string) {
+		if strings.HasPrefix(item, pictureKey) {
+			picture = strings.TrimPrefix(item, pictureKey)
+		}
+	}
+	if picture == "" {
+		t.Fatal("opus should write METADATA_BLOCK_PICTURE")
+	}
+	if picture != vorbisPicture(source.Artwork) {
+		t.Fatal("METADATA_BLOCK_PICTURE should come from flacpicture")
+	}
+}
+
+func tinyJPEG(t *testing.T) []byte {
+	t.Helper()
+	img := image.NewRGBA(image.Rect(0, 0, 2, 2))
+	img.Set(0, 0, color.RGBA{R: 200, A: 255})
+	var buf bytes.Buffer
+	if err := jpeg.Encode(&buf, img, &jpeg.Options{Quality: 80}); err != nil {
+		t.Fatalf("jpeg: %v", err)
+	}
+	return buf.Bytes()
 }
 
 func TestTranscodeKwArgsRejectsCopy(t *testing.T) {

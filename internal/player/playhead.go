@@ -369,7 +369,8 @@ type Snapshot struct {
 	Remaining time.Duration
 	// TotalLength is the audible length the playhead was rewound to.
 	TotalLength time.Duration
-	// Listeners is the number of audio clients, not websocket metadata clients.
+	// Listeners is playhead AddListener count. HTTP /listen no longer
+	// registers here; now-playing JSON uses HTTPStream.ClientCount instead.
 	Listeners int
 	// HasSong is true after the first Rewind.
 	HasSong bool

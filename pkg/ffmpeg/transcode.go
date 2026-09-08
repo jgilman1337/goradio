@@ -78,16 +78,51 @@ func transcodeKwArgs(source *Metadata, opts TranscodeOptions) (ffmpeggo.KwArgs, 
 	}
 
 	start, end := source.PlaybackBounds()
+	// -map_metadata -1 drops container tags from the source (encoder,
+	// copyright, iTunes sort names, etc.). Title/artist/album/cover are
+	// written back from Analyze, not copied through.
 	kwargs := ffmpeggo.KwArgs{
-		"map": "0:a:0",
-		"c:a": codec,
-		"b:a": fmt.Sprintf("%dk", bitrate),
-		"ar":  sampleRate,
-		"f":   muxer,
-		"ss":  formatSeconds(start),
-		"to":  formatSeconds(end),
+		"map":          "0:a:0",
+		"map_metadata": -1,
+		"c:a":          codec,
+		"b:a":          fmt.Sprintf("%dk", bitrate),
+		"ar":           sampleRate,
+		"f":            muxer,
+		"ss":           formatSeconds(start),
+		"to":           formatSeconds(end),
+	}
+	if meta := songMetadataArgs(source, opts.Format); len(meta) > 0 {
+		kwargs["metadata"] = meta
+	}
+	if opts.Format == atypes.FormatMP3 {
+		kwargs["id3v2_version"] = 4
 	}
 	return kwargs, nil
+}
+
+func songMetadataArgs(source *Metadata, format atypes.Format) []string {
+	if source == nil {
+		return nil
+	}
+	var meta []string
+	if source.Title != "" {
+		meta = append(meta, "title="+source.Title)
+	}
+	if source.Artist != "" {
+		meta = append(meta, "artist="+source.Artist)
+	}
+	if source.Album != "" {
+		meta = append(meta, "album="+source.Album)
+	}
+	// Opus cover art lives in Vorbis comments. Mapping a JPEG as a video
+	// stream would put Theora in the radio body; METADATA_BLOCK_PICTURE
+	// stays in OpusTags. MP3/AAC covers go out as ID3 APIC instead.
+	if format == atypes.FormatOPUS {
+		if pic := vorbisPicture(source.Artwork); pic != "" {
+			meta = append(meta, "METADATA_BLOCK_PICTURE="+pic)
+		}
+	}
+	return meta
 }
 
 func encoderForFormat(format atypes.Format) (codec string, muxer string, err error) {

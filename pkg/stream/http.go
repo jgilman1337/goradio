@@ -22,11 +22,10 @@
 //
 // Late joiners are handled the way Icecast does, because FFmpeg only writes
 // one sequential encode to a pipe. SetPreamble stores codec headers (Ogg
-// identification and comment pages for Opus) and sends them to each new
-// client before live audio; replacing the preamble also injects it into
-// listeners who are already connected so a new logical stream can start.
-// FFmpeg already framed those pages (`-f opus`); it cannot replay them to a
-// client that connected after they left the pipe.
+// OpusHead/OpusTags, or an ID3v2 tag for MP3/AAC) and sends them to each new
+// client before live audio. At a song boundary Opus listeners receive an Ogg
+// EOS page, then new comment headers; MP3/AAC listeners get HTTP EOF and
+// reconnect. FFmpeg already framed those bitstreams (`-f opus` / mp3 / adts).
 //
 // MP3 and AAC do not need stored headers. FFmpeg emits MPEG frames and ADTS,
 // each with its own sync word, so a new client receives the most recent
@@ -46,11 +45,15 @@ import (
 	"github.com/jgilman1337/goradio/pkg/atypes"
 )
 
-const (
+	const (
 	// These defaults apply only to durations. The audio bitrate is always
 	// supplied by the caller because it describes the caller's encoder.
 	defaultChunkDuration = time.Second
 	defaultQueueDuration = 5 * time.Second
+	// opusBurstChunks is how many recent Opus audio publishes a late joiner
+	// gets after codec headers. One live chunk is not enough for browsers
+	// to start an Ogg decoder; three seconds is.
+	opusBurstChunks = 3
 )
 
 // HTTPConfig configures an HTTP audio stream.
@@ -109,12 +112,24 @@ type HTTPStream struct {
 	// burst is the most recent Publish payload, used so an MP3 or AAC client
 	// can start immediately. Those formats are already framed by FFmpeg.
 	burst []byte
+	// recent is the last Opus audio publishes, replayed after preamble so a
+	// late joiner has decodeable pages instead of waiting on the next chunk.
+	recent [][]byte
 	// chunkSize is the recommended encoded byte count for one chunk.
 	chunkSize int
 	// queueSize is the maximum number of chunks retained by each client.
 	queueSize int
 	// nextID is only a fallback if secure client ID generation fails.
 	nextID atomic.Uint64
+}
+
+// ClientCount is the number of open HTTP /listen bodies. It does not
+// reflect whether a client has paused its speakers.
+func (s *HTTPStream) ClientCount() int {
+	if s == nil {
+		return 0
+	}
+	return s.clients.Count()
 }
 
 // NewHTTPStream creates an HTTP audio stream with bounded client queues.
@@ -207,9 +222,7 @@ func (s *HTTPStream) Publish(audio []byte) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	if s.burstOnConnectLocked() {
-		s.burst = chunk
-	}
+	s.rememberBurstLocked(chunk)
 
 	for item := range s.clients.IterBuffered() {
 		if !item.Val.Push(chunk) {
@@ -230,11 +243,14 @@ func (s *HTTPStream) SetPreamble(p []byte) {
 
 	if len(p) == 0 {
 		s.preamble = nil
+		s.burst = nil
+		s.recent = nil
 		return
 	}
 
 	s.preamble = append([]byte(nil), p...)
 	s.burst = nil
+	s.recent = nil
 
 	for item := range s.clients.IterBuffered() {
 		if !item.Val.Push(s.preamble) {
@@ -248,24 +264,61 @@ func (s *HTTPStream) burstOnConnectLocked() bool {
 	return s.format == atypes.FormatMP3 || s.format == atypes.FormatAAC
 }
 
-func (s *HTTPStream) snapshotIntroLocked() (intro []byte, skipContinuedOgg bool) {
-	if len(s.preamble) > 0 {
-		return append([]byte(nil), s.preamble...), s.format == atypes.FormatOPUS
+func (s *HTTPStream) rememberBurstLocked(chunk []byte) {
+	if s.format == atypes.FormatOPUS {
+		s.recent = append(s.recent, chunk)
+		if len(s.recent) > opusBurstChunks {
+			s.recent = append([][]byte(nil), s.recent[len(s.recent)-opusBurstChunks:]...)
+		}
+		return
 	}
-	if s.burstOnConnectLocked() && len(s.burst) > 0 {
-		return append([]byte(nil), s.burst...), false
+	if s.burstOnConnectLocked() {
+		s.burst = chunk
 	}
-	return nil, false
 }
 
-// Close disconnects all currently connected clients.
-func (s *HTTPStream) Close() {
+func (s *HTTPStream) snapshotIntroLocked() (intro, pending []byte, alignOgg bool) {
+	if len(s.preamble) > 0 {
+		intro = append([]byte(nil), s.preamble...)
+		if s.format != atypes.FormatOPUS {
+			return intro, nil, false
+		}
+
+		var body []byte
+		for _, chunk := range s.recent {
+			body = append(body, chunk...)
+		}
+		out, done := alignOpusJoin(body)
+		if done && len(out) > 0 {
+			return append(intro, out...), nil, false
+		}
+		if !done {
+			return intro, body, true
+		}
+		return intro, nil, true
+	}
+	if s.burstOnConnectLocked() && len(s.burst) > 0 {
+		return append([]byte(nil), s.burst...), nil, false
+	}
+	return nil, nil, s.format == atypes.FormatOPUS
+}
+
+// DisconnectListeners ends every current HTTP body once queued audio is
+// drained. Call this when an encode finishes so browsers get EOF and can
+// resync metadata, then reconnect for the next song. It does not clear the
+// stored preamble used by late joiners.
+func (s *HTTPStream) DisconnectListeners() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for item := range s.clients.IterBuffered() {
 		item.Val.Close()
 		s.clients.Remove(item.Key)
 	}
+}
+
+// Close disconnects all currently connected clients.
+func (s *HTTPStream) Close() {
+	s.DisconnectListeners()
 }
 
 // ServeHTTP registers the request as a client and streams subsequently
@@ -313,7 +366,7 @@ func (s *HTTPStream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	s.mu.Lock()
-	intro, skipContinuedOgg := s.snapshotIntroLocked()
+	intro, pending, alignOgg := s.snapshotIntroLocked()
 	s.clients.Set(clientID, client)
 	s.mu.Unlock()
 
@@ -333,12 +386,18 @@ func (s *HTTPStream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if !ok {
 			return
 		}
-		if skipContinuedOgg {
-			audio = skipContinuedOggPages(audio)
+		if alignOgg {
+			pending = append(pending, audio...)
+			out, done := alignOpusJoin(pending)
+			if !done {
+				continue
+			}
+			alignOgg = false
+			pending = nil
+			audio = out
 			if len(audio) == 0 {
 				continue
 			}
-			skipContinuedOgg = false
 		}
 
 		// Write hands the encoded bytes to net/http, which sends them over

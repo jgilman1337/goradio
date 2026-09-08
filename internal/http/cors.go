@@ -9,7 +9,7 @@ import (
 // CORS configures the server's cross-origin request policy.
 func CORS(next stdhttp.Handler) stdhttp.Handler {
 	return cors.Handler(cors.Options{
-		AllowedOrigins:   []string{"https://*", "http://*"},
+		AllowedOrigins:   []string{"https://*", "http://*", "null"},
 		AllowedMethods:   []string{"GET", "HEAD", "OPTIONS"},
 		AllowedHeaders:   []string{"Accept", "Content-Type", "Icy-MetaData", "Origin", "X-Requested-With"},
 		AllowCredentials: false,

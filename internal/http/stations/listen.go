@@ -36,9 +36,8 @@ func (h *Handler) ServeListen(w http.ResponseWriter, r *http.Request) {
 		stationID = stationIDFromPath(r.URL.Path)
 	}
 
-	//Get the station from the store.
-	current, ok := h.store.Get(stationID)
-	if !ok {
+	// Unknown stations are 404, same as info and playing.
+	if _, ok := h.store.Get(stationID); !ok {
 		http.NotFound(w, r)
 		return
 	}
@@ -49,9 +48,6 @@ func (h *Handler) ServeListen(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "station stream is not configured", http.StatusServiceUnavailable)
 		return
 	}
-
-	current.Playhead.AddListener()
-	defer current.Playhead.RemoveListener()
 
 	//Serve the audio stream.
 	h.logger.Debug("serving station stream", "station", stationID)

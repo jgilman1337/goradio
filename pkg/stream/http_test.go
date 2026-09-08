@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/jgilman1337/goradio/pkg/atypes"
+	"github.com/mccoyst/ogg"
 )
 
 func TestHTTPStreamSendsOpusPreambleFirst(t *testing.T) {
@@ -19,6 +20,40 @@ func TestHTTPStreamSendsOpusPreambleFirst(t *testing.T) {
 	body := readStreamPrefix(t, s, 4)
 	if string(body) != "HEAD" {
 		t.Fatalf("prefix = %q, want HEAD", body)
+	}
+}
+
+func TestHTTPStreamBurstsRecentOpusAfterPreamble(t *testing.T) {
+	s := NewHTTPStream(HTTPConfig{BitrateKbps: 128, Format: atypes.FormatOPUS})
+	defer s.Close()
+	s.SetPreamble([]byte("HEAD"))
+	s.Publish([]byte("one"))
+	s.Publish([]byte("two"))
+	s.Publish([]byte("three"))
+	s.Publish([]byte("four"))
+
+	body := readStreamPrefix(t, s, 16)
+	if string(body) != "HEADtwothreefour" {
+		t.Fatalf("prefix = %q, want HEAD plus the last three publishes", body)
+	}
+}
+
+func TestHTTPStreamOpusStartsOnFreshPageAcrossChunks(t *testing.T) {
+	s := NewHTTPStream(HTTPConfig{BitrateKbps: 128, Format: atypes.FormatOPUS})
+	defer s.Close()
+
+	head := makeOggPage(ogg.BOS, 0, 1, 0, []byte("OpusHead............"))
+	cont := makeOggPage(ogg.COP, 1920, 1, 3, []byte("tail"))
+	fresh := makeOggPage(0, 2880, 1, 4, []byte("fresh-audio"))
+	s.SetPreamble(head)
+	s.Publish(cont)
+	s.Publish(fresh[:len(fresh)/2])
+	s.Publish(fresh[len(fresh)/2:])
+
+	want := concat(head, fresh)
+	body := readStreamPrefix(t, s, len(want))
+	if string(body) != string(want) {
+		t.Fatalf("late join got %d bytes, want preamble plus the first complete audio page", len(body))
 	}
 }
 
@@ -112,7 +147,7 @@ func TestHTTPStreamInjectsPreambleIntoExistingClients(t *testing.T) {
 		got <- append([]byte(nil), buf[:n]...)
 	}()
 
-	time.Sleep(50 * time.Millisecond)
+		time.Sleep(50 * time.Millisecond)
 	s.Publish([]byte("LIVE"))
 	s.SetPreamble([]byte("HEADERS!"))
 
@@ -126,6 +161,93 @@ func TestHTTPStreamInjectsPreambleIntoExistingClients(t *testing.T) {
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("timed out")
+	}
+}
+
+func TestHTTPStreamClientCountTracksOpenBodies(t *testing.T) {
+	s := NewHTTPStream(HTTPConfig{BitrateKbps: 128, Format: atypes.FormatOPUS})
+	defer s.Close()
+	if s.ClientCount() != 0 {
+		t.Fatalf("ClientCount = %d, want 0", s.ClientCount())
+	}
+
+	srv := httptest.NewServer(s)
+	defer srv.Close()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	errCh := make(chan error, 1)
+	go func() {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, srv.URL, nil)
+		if err != nil {
+			errCh <- err
+			return
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			errCh <- err
+			return
+		}
+		defer resp.Body.Close()
+		_, err = io.Copy(io.Discard, resp.Body)
+		errCh <- err
+	}()
+
+	deadline := time.Now().Add(2 * time.Second)
+	for s.ClientCount() != 1 {
+		if time.Now().After(deadline) {
+			t.Fatal("ClientCount did not become 1")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	cancel()
+	select {
+	case <-errCh:
+	case <-time.After(2 * time.Second):
+		t.Fatal("listen body did not end")
+	}
+
+	deadline = time.Now().Add(2 * time.Second)
+	for s.ClientCount() != 0 {
+		if time.Now().After(deadline) {
+			t.Fatalf("ClientCount = %d, want 0 after close", s.ClientCount())
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func TestHTTPStreamDisconnectListenersEndsBody(t *testing.T) {
+	s := NewHTTPStream(HTTPConfig{BitrateKbps: 128, Format: atypes.FormatOPUS})
+	defer s.Close()
+
+	srv := httptest.NewServer(s)
+	defer srv.Close()
+
+	done := make(chan error, 1)
+	go func() {
+		resp, err := http.Get(srv.URL)
+		if err != nil {
+			done <- err
+			return
+		}
+		defer resp.Body.Close()
+		_, err = io.Copy(io.Discard, resp.Body)
+		done <- err
+	}()
+
+	time.Sleep(50 * time.Millisecond)
+	s.Publish([]byte("TAIL"))
+	s.DisconnectListeners()
+
+	select {
+	case err := <-done:
+		if err != nil && err != io.EOF {
+			t.Fatalf("body: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("listen body did not end after DisconnectListeners")
 	}
 }
 
