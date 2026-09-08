@@ -18,7 +18,7 @@ type Config struct {
 
 // Queue is a queue of songs containing the current song and the next and
 // previous songs. The queue is responsible for managing the queue of songs
-// and fully resolving the song metadata (including embedding the artwork).
+// and fully resolving the song metadata (including artwork bytes).
 type Queue struct {
 	mu sync.RWMutex
 
@@ -59,22 +59,25 @@ func (q *Queue) SetCurrent(song *Song) {
 	q.setCurrent(song)
 }
 
+// setCurrent is the unlocked form used by Play, which already holds q.mu.
 func (q *Queue) setCurrent(song *Song) {
-	q.ensureArtwork(song)
+	q.finalizeArtwork(song)
 	q.CurrentSong = song
 }
 
 // EnqueueNext appends a song to the upcoming queue, applying fallback artwork
 // if the song has none.
 func (q *Queue) EnqueueNext(song *Song) error {
-	q.ensureArtwork(song)
+	// Stamp fallback art before the ring buffer takes the song.
+	q.finalizeArtwork(song)
 	return q.NextSongs.TryWriteOne(song)
 }
 
 // EnqueuePrev appends a song to the previous queue, applying fallback artwork
 // if the song has none.
 func (q *Queue) EnqueuePrev(song *Song) error {
-	q.ensureArtwork(song)
+	// Stamp fallback art before the ring buffer takes the song.
+	q.finalizeArtwork(song)
 	return q.PrevSongs.TryWriteOne(song)
 }
 
@@ -103,12 +106,16 @@ func (q *Queue) HasCurrentSong() bool {
 // Previous songs are ordered most recently finished first. Next songs are in
 // play order.
 type Snapshot struct {
-	Current  *Song
-	Next     []*Song
+	// Current is the song on the playhead.
+	Current *Song
+	// Next is upcoming songs in play order.
+	Next []*Song
+	// Previous is finished songs, most recently finished first.
 	Previous []*Song
 }
 
-// Snapshot copies queue membership under one lock.
+// Snapshot copies queue membership under one lock so HTTP and websocket
+// handlers cannot see a song in both current and next during Play.
 func (q *Queue) Snapshot() Snapshot {
 	if q == nil {
 		return Snapshot{}
@@ -119,6 +126,7 @@ func (q *Queue) Snapshot() Snapshot {
 
 	next := collectSongs(q.NextSongs)
 	previous := collectSongs(q.PrevSongs)
+	// PrevSongs is oldest-first in the ring; listeners want newest first.
 	for i, j := 0, len(previous)-1; i < j; i, j = i+1, j-1 {
 		previous[i], previous[j] = previous[j], previous[i]
 	}
@@ -130,6 +138,7 @@ func (q *Queue) Snapshot() Snapshot {
 	}
 }
 
+// collectSongs copies non-nil songs from a ring buffer in insertion order.
 func collectSongs(buf *ringbuffer.RingBuffer[*Song]) []*Song {
 	if buf == nil {
 		return nil

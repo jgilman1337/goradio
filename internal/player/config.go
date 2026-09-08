@@ -27,7 +27,16 @@ type Config struct {
 	Logger *slog.Logger
 
 	// OnPause is called after an idle pause, with the saved source position.
+	// Station.Build wraps this to NotifyPlaying for websocket clients.
 	OnPause func(position time.Duration)
+
+	// OnResume is called when the playhead starts advancing again.
+	// Station.Build wraps this to NotifyPlaying for websocket clients.
+	OnResume func(position time.Duration)
+
+	// OnSong is called when a song starts, including the first Rewind.
+	// Station.Build wraps this to NotifyPlaying for websocket clients.
+	OnSong func(totalLength time.Duration)
 
 	// Clock is optional and primarily useful for deterministic tests.
 	Clock Clock

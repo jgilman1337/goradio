@@ -175,7 +175,7 @@ func TestQueueSnapshotOrdersHistoryAndUpcoming(t *testing.T) {
 }
 
 func TestEnqueueAppliesFallbackArtwork(t *testing.T) {
-	fallback := &ffmpeg.Artwork{MimeType: "image/png", Width: 320, Height: 180}
+	fallback := &ffmpeg.Artwork{MimeType: "image/png", Width: 320, Height: 180, Data: []byte("png")}
 	q := queue.New(queue.Config{
 		PrevQueueSize: 1,
 		NextQueueSize: 1,
@@ -190,12 +190,18 @@ func TestEnqueueAppliesFallbackArtwork(t *testing.T) {
 	if q.CurrentSong.Artwork == nil || q.CurrentSong.Artwork.MimeType != "image/png" {
 		t.Fatalf("current artwork = %+v, want fallback", q.CurrentSong.Artwork)
 	}
+	if string(q.CurrentSong.Artwork.Data) != "png" {
+		t.Fatalf("current artwork.data = %q, want fallback bytes", q.CurrentSong.Artwork.Data)
+	}
 	next, err := q.NextSongs.TryReadOne()
 	if err != nil {
 		t.Fatalf("read next: %v", err)
 	}
 	if next.Artwork == nil || next.Artwork.Width != 320 || next.Artwork.Height != 180 {
 		t.Fatalf("next artwork = %+v, want fallback dimensions", next.Artwork)
+	}
+	if string(next.Artwork.Data) != "png" {
+		t.Fatalf("next artwork.data = %q, want fallback bytes", next.Artwork.Data)
 	}
 
 	embedded := &queue.Song{
@@ -205,6 +211,9 @@ func TestEnqueueAppliesFallbackArtwork(t *testing.T) {
 	q.SetCurrent(embedded)
 	if q.CurrentSong.Artwork.MimeType != "image/jpeg" || q.CurrentSong.Artwork.Width != 100 {
 		t.Fatalf("embedded artwork was replaced: %+v", q.CurrentSong.Artwork)
+	}
+	if len(q.CurrentSong.Artwork.Data) != 1 || q.CurrentSong.Artwork.Data[0] != 1 {
+		t.Fatalf("embedded artwork.data = %v, want song bytes", q.CurrentSong.Artwork.Data)
 	}
 }
 

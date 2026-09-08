@@ -18,6 +18,7 @@ const (
 	infoPattern    = "/{id}/info"
 	listenPattern  = "/{id}/listen"
 	playingPattern = "/{id}/playing"
+	wsPattern      = "/{id}/ws"
 
 	// ListPath is the path for the station list handler.
 	ListPath = Prefix
@@ -30,6 +31,9 @@ const (
 
 	// PlayingPath is the path for the now-playing handler.
 	PlayingPath = Prefix + playingPattern
+
+	// WSPath is the path for the now-playing websocket handler.
+	WSPath = Prefix + wsPattern
 )
 
 // Handler serves HTTP routes under /stations.
@@ -66,6 +70,8 @@ func (h *Handler) RegisterRoutes(router chi.Router) {
 	router.Route(Prefix, func(r chi.Router) {
 		r.Get(infoPattern, h.ServeInfo)
 		r.Get(playingPattern, h.ServePlaying)
+		// Websocket metadata uses GET + Upgrade, same path shape as playing.
+		r.Get(wsPattern, h.ServePlayingWS)
 		r.Get(listenPattern, h.ServeListen)
 	})
 }

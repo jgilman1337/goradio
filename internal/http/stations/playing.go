@@ -12,21 +12,29 @@ import (
 	"github.com/jgilman1337/goradio/pkg/ffmpeg"
 )
 
-// PlayingResponse is the now-playing snapshot for GET /stations/{id}/playing.
-// A future websocket handler at /stations/{id}/ws can send the same payload
-// so a listener's UI stays aligned with the shared playhead.
+// PlayingResponse is the now-playing snapshot for GET /stations/{id}/playing
+// and websocket messages on GET /stations/{id}/ws. Clients use ServerTime
+// plus Duration.PositionMS to interpolate the playhead between snapshots.
 type PlayingResponse struct {
-	StationID  string        `json:"station_id"`
-	ServerTime time.Time     `json:"server_time"`
-	Playing    bool          `json:"playing"`
-	Listeners  int           `json:"listeners"`
-	Current    *PlayingTrack `json:"current"`
-	Queue      PlayingQueue  `json:"queue"`
+	// StationID is the station this snapshot belongs to.
+	StationID string `json:"station_id"`
+	// ServerTime is when this snapshot was taken, in UTC.
+	ServerTime time.Time `json:"server_time"`
+	// Playing is true when the shared playhead is advancing.
+	Playing bool `json:"playing"`
+	// Listeners is the number of connected audio clients, not websocket clients.
+	Listeners int `json:"listeners"`
+	// Current is the song on the playhead. It is nil when nothing is loaded.
+	Current *PlayingTrack `json:"current"`
+	// Queue is the upcoming and recently finished songs around Current.
+	Queue PlayingQueue `json:"queue"`
 }
 
-// PlayingQueue is the upcoming and recently finished songs.
+// PlayingQueue is the upcoming and recently finished songs around the current track.
 type PlayingQueue struct {
-	Next     []PlayingTrack `json:"next"`
+	// Next is upcoming songs in play order.
+	Next []PlayingTrack `json:"next"`
+	// Previous is finished songs, most recently finished first.
 	Previous []PlayingTrack `json:"previous"`
 }
 
@@ -34,38 +42,47 @@ type PlayingQueue struct {
 // Duration is the audible track after leading and trailing silence are
 // removed; the listener is not shown the source file's true length.
 type PlayingTrack struct {
-	Title       string          `json:"title,omitempty"`
-	Artist      string          `json:"artist,omitempty"`
-	Album       string          `json:"album,omitempty"`
-	Genre       string          `json:"genre,omitempty"`
-	Year        int             `json:"year,omitempty"`
-	TrackNumber int             `json:"track_number,omitempty"`
-	Filename    string          `json:"filename,omitempty"`
-	MimeType    string          `json:"mime_type,omitempty"`
-	Artwork     *PlayingArtwork `json:"artwork,omitempty"`
-	Duration    PlayingDuration `json:"duration"`
+	Title       string `json:"title,omitempty"`
+	Artist      string `json:"artist,omitempty"`
+	Album       string `json:"album,omitempty"`
+	Genre       string `json:"genre,omitempty"`
+	Year        int    `json:"year,omitempty"`
+	TrackNumber int    `json:"track_number,omitempty"`
+	// Path is the station-relative or filesystem path of the audio file.
+	Path     string          `json:"path,omitempty"`
+	MimeType string          `json:"mime_type,omitempty"`
+	Artwork  *PlayingArtwork `json:"artwork,omitempty"`
+	Duration PlayingDuration `json:"duration"`
 }
 
 // PlayingDuration is the audible clock for a track, in milliseconds.
 // Position and remaining are set only on the current song and use the same
 // playhead listeners hear.
 type PlayingDuration struct {
-	TotalMS     int64  `json:"total_ms"`
-	PositionMS  *int64 `json:"position_ms,omitempty"`
+	// TotalMS is the audible length after silence trim.
+	TotalMS int64 `json:"total_ms"`
+	// PositionMS is how far the shared playhead has advanced into TotalMS.
+	PositionMS *int64 `json:"position_ms,omitempty"`
+	// RemainingMS is TotalMS minus PositionMS, clamped at zero.
 	RemainingMS *int64 `json:"remaining_ms,omitempty"`
 }
 
-// PlayingArtwork describes track art without the pixel payload.
-// The queue stamps station fallback onto songs that have no embedded art
-// when they are enqueued, so this is present for listeners either way.
+// PlayingArtwork describes track art. Data is raw cover bytes; JSON encodes
+// them as base64. Clients wrap that with mime_type into a data URL for <img>.
 type PlayingArtwork struct {
 	MimeType string `json:"mime_type,omitempty"`
 	Width    int    `json:"width,omitempty"`
 	Height   int    `json:"height,omitempty"`
+	Data     []byte `json:"data,omitempty"`
 }
 
 // NewPlayingResponse builds a now-playing snapshot from station state.
+// HTTP GET /playing and the websocket handler both call this so they emit
+// the same JSON shape. A nil station still returns empty next/previous
+// arrays instead of JSON nulls.
 func NewPlayingResponse(current *station.Station) PlayingResponse {
+	// Stamp the origin time first so position interpolation is measured
+	// from the same instant as this payload.
 	resp := PlayingResponse{
 		ServerTime: time.Now().UTC(),
 		Queue: PlayingQueue{
@@ -73,12 +90,16 @@ func NewPlayingResponse(current *station.Station) PlayingResponse {
 			Previous: []PlayingTrack{},
 		},
 	}
+
+	// Nothing to snapshot when the station is missing.
 	if current == nil {
 		return resp
 	}
 
 	resp.StationID = current.ID
 
+	// Copy queue membership under the queue lock, then map songs into the
+	// public track shape. Queued tracks do not get playhead fields.
 	var songs queue.Snapshot
 	if current.Queue != nil {
 		songs = current.Queue.Snapshot()
@@ -86,6 +107,8 @@ func NewPlayingResponse(current *station.Station) PlayingResponse {
 		resp.Queue.Previous = playingTracks(songs.Previous)
 	}
 
+	// Copy playhead clock under one lock so Playing, Position, and
+	// Listeners cannot tear across a pause or rewind.
 	var playhead *player.Snapshot
 	if current.Playhead != nil {
 		snap := current.Playhead.Snapshot()
@@ -94,23 +117,30 @@ func NewPlayingResponse(current *station.Station) PlayingResponse {
 		resp.Listeners = snap.Listeners
 	}
 
+	// Current is the only track that receives position and remaining.
 	resp.Current = playingTrack(songs.Current, playhead)
 	return resp
 }
 
-// ServePlaying writes the currently playing song, playhead clock, and queues.
+// ServePlaying writes the currently playing song, playhead clock, and queues
+// as JSON. Each request is a fresh snapshot; clients that need push updates
+// should use GET /stations/{id}/ws instead of polling.
 func (h *Handler) ServePlaying(w http.ResponseWriter, r *http.Request) {
+	// Prefer Chi's {id} param; fall back to parsing the path for callers
+	// that hit the handler without the route context.
 	stationID := chi.URLParam(r, "id")
 	if stationID == "" {
 		stationID = stationIDFromPath(r.URL.Path)
 	}
 
+	// Unknown stations are 404, same as info and listen.
 	current, ok := h.store.Get(stationID)
 	if !ok || current == nil {
 		http.NotFound(w, r)
 		return
 	}
 
+	// no-store keeps browsers from caching a moving playhead.
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
 	if err := json.NewEncoder(w).Encode(NewPlayingResponse(current)); err != nil {
@@ -118,12 +148,16 @@ func (h *Handler) ServePlaying(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// playingTracks maps a queue slice to public tracks. Nil songs are skipped.
+// An empty input still returns a non-nil slice so JSON encodes [] not null.
 func playingTracks(songs []*queue.Song) []PlayingTrack {
 	if len(songs) == 0 {
 		return []PlayingTrack{}
 	}
+
 	out := make([]PlayingTrack, 0, len(songs))
 	for _, song := range songs {
+		// Pass a nil playhead so queued tracks only expose total length.
 		if track := playingTrack(song, nil); track != nil {
 			out = append(out, *track)
 		}
@@ -131,11 +165,14 @@ func playingTracks(songs []*queue.Song) []PlayingTrack {
 	return out
 }
 
+// playingTrack copies one song into the listener-facing payload.
+// playhead is set only for the current song; queued tracks omit position.
 func playingTrack(song *queue.Song, playhead *player.Snapshot) *PlayingTrack {
 	if song == nil {
 		return nil
 	}
 
+	// Use the trimmed audible length, not the source file duration.
 	total := song.PlayableDuration().Milliseconds()
 	track := &PlayingTrack{
 		Title:       song.Title,
@@ -144,7 +181,7 @@ func playingTrack(song *queue.Song, playhead *player.Snapshot) *PlayingTrack {
 		Genre:       song.Genre,
 		Year:        song.Year,
 		TrackNumber: song.TrackNumber,
-		Filename:    filenameOf(song),
+		Path:        pathOf(song),
 		MimeType:    song.MimeType,
 		Artwork:     playingArtwork(song.Artwork),
 		Duration: PlayingDuration{
@@ -152,6 +189,7 @@ func playingTrack(song *queue.Song, playhead *player.Snapshot) *PlayingTrack {
 		},
 	}
 
+	// Attach the shared clock only when this is the playing song.
 	if playhead != nil && playhead.HasSong {
 		position := playhead.Position.Milliseconds()
 		if position < 0 {
@@ -168,6 +206,8 @@ func playingTrack(song *queue.Song, playhead *player.Snapshot) *PlayingTrack {
 	return track
 }
 
+// playingArtwork copies finalized cover metadata and bytes into the payload.
+// This handler does not build a data URL; the client does that.
 func playingArtwork(art *ffmpeg.Artwork) *PlayingArtwork {
 	if art == nil {
 		return nil
@@ -176,15 +216,18 @@ func playingArtwork(art *ffmpeg.Artwork) *PlayingArtwork {
 		MimeType: art.MimeType,
 		Width:    art.Width,
 		Height:   art.Height,
+		Data:     art.Data,
 	}
 }
 
-func filenameOf(song *ffmpeg.Metadata) string {
+// pathOf returns the filesystem path listeners should see.
+// Path is preferred; Filename is a fallback for songs that only set that field.
+func pathOf(song *ffmpeg.Metadata) string {
 	if song == nil {
 		return ""
 	}
-	if song.Filename != "" {
-		return song.Filename
+	if song.Path != "" {
+		return song.Path
 	}
-	return song.Path
+	return song.Filename
 }

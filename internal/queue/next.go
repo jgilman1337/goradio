@@ -50,6 +50,8 @@ func (q *Queue) LoadNext() error {
 		return fmt.Errorf("station: resolve song %q: %w", path, err)
 	}
 
+	// Enqueue through EnqueueNext so station fallback art is stamped on
+	// the song if Analyze found none.
 	if err := q.EnqueueNext(song); err != nil {
 		return fmt.Errorf("station: enqueue song %q: %w", path, err)
 	}

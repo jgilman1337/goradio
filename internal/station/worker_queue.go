@@ -40,6 +40,9 @@ func (s *Station) Stop() {
 	if s.Stream != nil {
 		s.Stream.Close()
 	}
+	// Drop websocket subscribers after workers stop so they cannot race
+	// NotifyPlaying onto a closed hub channel.
+	s.closePlayingSubs()
 }
 
 func newHTTPStream(manifest *Manifest) *stream.HTTPStream {
@@ -82,6 +85,8 @@ func (s *Station) runQueueFiller() {
 			time.Sleep(queuePollInterval)
 			continue
 		}
+		// Upcoming queue membership changed; push now-playing to websocket clients.
+		s.NotifyPlaying()
 	}
 }
 

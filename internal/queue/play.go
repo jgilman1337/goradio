@@ -31,6 +31,7 @@ func (q *Queue) Play(playhead *player.Playhead) error {
 		return fmt.Errorf("station: dequeue next song: %w", err)
 	}
 
+	// Keep the song that just finished in history, with fallback art if needed.
 	if q.CurrentSong != nil {
 		if err := q.EnqueuePrev(q.CurrentSong); err != nil {
 			return fmt.Errorf("station: enqueue previous song: %w", err)
@@ -39,8 +40,11 @@ func (q *Queue) Play(playhead *player.Playhead) error {
 
 	q.setCurrent(next)
 
+	// Refill upcoming after promoting next; Rewind even if refill fails so
+	// the current song can still play.
 	loadErr := q.LoadNext()
 	if playhead != nil {
+		// Rewind uses audible length; OnSong then wakes websocket clients.
 		playhead.Rewind(q.CurrentSong.PlayableDuration())
 	}
 	if loadErr != nil {
@@ -59,6 +63,8 @@ func (q *Queue) AdvanceAtSongEnd(playhead *player.Playhead) (bool, error) {
 
 	err := q.Play(playhead)
 	if err != nil {
+		// ErrNoSongs means the new current song started but the next slot
+		// could not be refilled. Still treat that as an advance.
 		if errors.Is(err, ErrNoSongs) {
 			return true, err
 		}

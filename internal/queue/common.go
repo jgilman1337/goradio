@@ -46,15 +46,31 @@ func randomIndex(count int) (int, error) {
 	return int(value.Int64()), nil
 }
 
+// hasArtwork reports whether art can be shown to a listener: either pixel
+// data or at least a MIME type from station fallback.
 func hasArtwork(art *ffmpeg.Artwork) bool {
 	return art != nil && (len(art.Data) > 0 || art.MimeType != "")
 }
 
+// finalizeArtwork stamps station fallback if the song has no cover.
+// Call this at every enqueue boundary so queued tracks always have art
+// bytes the HTTP layer can copy. Clients turn those bytes into a data URL.
+func (q *Queue) finalizeArtwork(song *Song) {
+	if song == nil {
+		return
+	}
+	q.ensureArtwork(song)
+}
+
 // ensureArtwork copies station fallback onto a song that has no art.
+// LoadNext already runs resolveArtwork through ImageMagick. This path is
+// for songs stuffed into the queue without Analyze (tests and SetCurrent).
 func (q *Queue) ensureArtwork(song *Song) {
 	if q == nil || song == nil || hasArtwork(song.Artwork) || !hasArtwork(q.artwork) {
 		return
 	}
+	// Copy the struct so a later mutation of song.Artwork cannot change
+	// the station fallback. The pixel slice is still shared.
 	art := *q.artwork
 	song.Artwork = &art
 }

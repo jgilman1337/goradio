@@ -32,6 +32,9 @@ type Station struct {
 	// Stream publishes encoded audio to connected HTTP clients.
 	Stream *stream.HTTPStream
 
+	// playing fans out now-playing wakeups to websocket subscribers.
+	playing *playingHub
+
 	startOnce sync.Once
 	stopOnce  sync.Once
 	stop      chan struct{}

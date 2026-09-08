@@ -43,7 +43,8 @@ type Artwork struct {
 	ffmpeg.Artwork `mapstructure:",squash"`
 
 	// FallbackPath is the path to the fallback artwork.
-	FallbackPath string `json:"fallback_path" yaml:"fallback_path" mapstructure:"fallback_path"`
+	// It is YAML-only; listeners get the resolved cover bytes, not a filesystem path.
+	FallbackPath string `json:"-" yaml:"fallback_path" mapstructure:"fallback_path"`
 }
 
 // AudioStream is the audio stream for the station.

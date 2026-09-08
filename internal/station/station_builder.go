@@ -2,6 +2,7 @@ package station
 
 import (
 	"log/slog"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -31,11 +32,18 @@ func NewStationBuilder() *StationBuilder {
 	}
 }
 
-// NewStationBuilder creates a builder for a station with id.
+// NewStationBuilderFromManifest creates a builder for a station loaded from
+// a YAML manifest. PauseAfter is -1 so the playhead stays on air with zero
+// audio listeners: GET /playing and late joiners share one advancing clock.
 func NewStationBuilderFromManifest(manifest *Manifest) *StationBuilder {
+	config := player.DefaultConfig()
+	// Radio stations keep the playhead running with no listeners so now-playing
+	// and late joiners share one advancing clock.
+	config.PauseAfter = -1
 	return &StationBuilder{
-		id:       manifest.ID,
-		manifest: manifest,
+		id:             manifest.ID,
+		manifest:       manifest,
+		playheadConfig: config,
 	}
 }
 
@@ -67,6 +75,8 @@ func (b *StationBuilder) WithPlayheadConfig(config player.Config) *StationBuilde
 }
 
 // Build constructs a station from the builder's current settings.
+// Playhead pause/resume/song callbacks always NotifyPlaying so websocket
+// clients see discrete state changes. Caller-supplied callbacks still run.
 func (b *StationBuilder) Build() *Station {
 	config := b.playheadConfig
 
@@ -79,11 +89,38 @@ func (b *StationBuilder) Build() *Station {
 	}
 	config.Logger = config.Logger.With("station", b.id)
 
-	// Create the station with the configured playhead.
-	return &Station{
+	// Allocate the hub before the playhead so callbacks can notify immediately.
+	current := &Station{
 		ID:       b.id,
 		Logger:   config.Logger,
-		Playhead: player.NewPlayheadWithConfig(config),
 		Manifest: b.manifest,
+		playing:  newPlayingHub(),
 	}
+
+	// Wrap playhead callbacks so websocket subscribers wake on song, pause,
+	// and resume without the HTTP package importing worker internals.
+	onPause := config.OnPause
+	onResume := config.OnResume
+	onSong := config.OnSong
+	config.OnPause = func(position time.Duration) {
+		current.NotifyPlaying()
+		if onPause != nil {
+			onPause(position)
+		}
+	}
+	config.OnResume = func(position time.Duration) {
+		current.NotifyPlaying()
+		if onResume != nil {
+			onResume(position)
+		}
+	}
+	config.OnSong = func(totalLength time.Duration) {
+		current.NotifyPlaying()
+		if onSong != nil {
+			onSong(totalLength)
+		}
+	}
+
+	current.Playhead = player.NewPlayheadWithConfig(config)
+	return current
 }

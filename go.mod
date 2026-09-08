@@ -9,6 +9,7 @@ require (
 	github.com/go-playground/validator/v10 v10.30.4
 	github.com/go-viper/mapstructure/v2 v2.5.0
 	github.com/google/uuid v1.6.0
+	github.com/gorilla/websocket v1.5.3
 	github.com/jessevdk/go-flags v1.6.1
 	github.com/mccoyst/ogg v0.0.0-20160329013035-74f95136384d
 	github.com/orcaman/concurrent-map/v2 v2.0.1

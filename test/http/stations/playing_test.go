@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"sync"
 	"testing"
 	"time"
 
@@ -23,7 +24,12 @@ func TestServePlayingUsesTrimmedDurationAndQueues(t *testing.T) {
 	current := station.NewStationBuilderWithID(stationID).
 		WithPlayheadConfig(player.Config{PauseAfter: 0}).
 		Build()
-	fallback := &ffmpeg.Artwork{MimeType: "image/jpeg", Width: 512, Height: 512}
+	fallback := &ffmpeg.Artwork{
+		MimeType: "image/jpeg",
+		Width:    512,
+		Height:   512,
+		Data:     []byte("cover"),
+	}
 	current.Queue = queue.New(queue.Config{
 		PrevQueueSize: 2,
 		NextQueueSize: 2,
@@ -32,6 +38,7 @@ func TestServePlayingUsesTrimmedDurationAndQueues(t *testing.T) {
 	current.Queue.SetCurrent(&queue.Song{
 		Title:    "Now",
 		Artist:   "Lithu",
+		Path:     "songs/now.mp3",
 		Filename: "now.mp3",
 		Duration: 120 * time.Second,
 		Silence: &ffmpeg.Silence{
@@ -87,9 +94,15 @@ func TestServePlayingUsesTrimmedDurationAndQueues(t *testing.T) {
 	if got.Current.Duration.RemainingMS == nil || *got.Current.Duration.RemainingMS != 89000 {
 		t.Fatalf("duration.remaining_ms = %d, want 89000", ptrMS(got.Current.Duration.RemainingMS))
 	}
+	if got.Current.Path != "songs/now.mp3" {
+		t.Fatalf("path = %q, want songs/now.mp3", got.Current.Path)
+	}
 	if got.Current.Artwork == nil || got.Current.Artwork.MimeType != "image/jpeg" ||
 		got.Current.Artwork.Width != 512 || got.Current.Artwork.Height != 512 {
 		t.Fatalf("current artwork = %+v, want station fallback", got.Current.Artwork)
+	}
+	if string(got.Current.Artwork.Data) != "cover" {
+		t.Fatalf("current artwork.data = %q, want cover bytes", got.Current.Artwork.Data)
 	}
 	if len(got.Queue.Next) != 1 || got.Queue.Next[0].Title != "Later" {
 		t.Fatalf("next = %+v", got.Queue.Next)
@@ -102,6 +115,9 @@ func TestServePlayingUsesTrimmedDurationAndQueues(t *testing.T) {
 	}
 	if got.Queue.Next[0].Artwork == nil || got.Queue.Next[0].Artwork.MimeType != "image/jpeg" {
 		t.Fatalf("next artwork = %+v, want station fallback", got.Queue.Next[0].Artwork)
+	}
+	if string(got.Queue.Next[0].Artwork.Data) != "cover" {
+		t.Fatalf("next artwork.data = %q, want cover bytes", got.Queue.Next[0].Artwork.Data)
 	}
 	if len(got.Queue.Previous) != 1 || got.Queue.Previous[0].Title != "Earlier" {
 		t.Fatalf("previous = %+v", got.Queue.Previous)
@@ -118,6 +134,82 @@ func TestServePlayingUnknownStation(t *testing.T) {
 	if rec.Code != http.StatusNotFound {
 		t.Fatalf("status = %d, want 404", rec.Code)
 	}
+}
+
+func TestServePlayingDurationAdvancesWithoutListeners(t *testing.T) {
+	store := station.NewStore()
+	const stationID = "playing-clock-station"
+	t.Cleanup(func() { store.Remove(stationID) })
+
+	clock := &playingClock{now: time.Unix(0, 0)}
+	current := station.NewStationBuilderWithID(stationID).
+		WithPlayheadConfig(player.Config{PauseAfter: -1, Clock: clock}).
+		Build()
+	current.Queue = queue.New(queue.Config{PrevQueueSize: 1, NextQueueSize: 1})
+	current.Queue.SetCurrent(&queue.Song{
+		Title:    "Now",
+		Path:     "songs/now.mp3",
+		Duration: 30 * time.Second,
+	})
+	current.Playhead.Rewind(30 * time.Second)
+	if !store.Add(current) {
+		t.Fatal("store rejected test station")
+	}
+
+	router := chi.NewRouter()
+	stations.New(store, nil).RegisterRoutes(router)
+
+	first := getPlaying(t, router, stationID)
+	if !first.Playing {
+		t.Fatal("station should be on air without listeners")
+	}
+	if first.Current == nil || first.Current.Path != "songs/now.mp3" {
+		t.Fatalf("path = %+v", first.Current)
+	}
+	if first.Current.Duration.PositionMS == nil || *first.Current.Duration.PositionMS != 0 {
+		t.Fatalf("position_ms = %v, want 0", first.Current.Duration.PositionMS)
+	}
+
+	clock.Advance(3 * time.Second)
+	second := getPlaying(t, router, stationID)
+	if second.Current.Duration.PositionMS == nil || *second.Current.Duration.PositionMS != 3000 {
+		t.Fatalf("position_ms = %v, want 3000 after 3s", second.Current.Duration.PositionMS)
+	}
+	if second.Current.Duration.RemainingMS == nil || *second.Current.Duration.RemainingMS != 27000 {
+		t.Fatalf("remaining_ms = %v, want 27000", second.Current.Duration.RemainingMS)
+	}
+}
+
+func getPlaying(t *testing.T, router chi.Router, stationID string) stations.PlayingResponse {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodGet, "/stations/"+stationID+"/playing", nil)
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	var got stations.PlayingResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	return got
+}
+
+type playingClock struct {
+	mu  sync.Mutex
+	now time.Time
+}
+
+func (c *playingClock) Now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.now
+}
+
+func (c *playingClock) Advance(d time.Duration) {
+	c.mu.Lock()
+	c.now = c.now.Add(d)
+	c.mu.Unlock()
 }
 
 func ptrMS(v *int64) int64 {

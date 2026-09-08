@@ -355,23 +355,32 @@ func (p *Playhead) TotalLength() time.Duration {
 	return p.config.TotalLength
 }
 
-// Snapshot is a consistent view of playhead clock state. HTTP and a future
-// websocket handler should read this instead of calling Position, Remaining,
-// and Playing separately.
+// Snapshot is a consistent view of playhead clock state. HTTP and websocket
+// handlers should read this instead of calling Position, Remaining, and
+// Playing separately.
 type Snapshot struct {
-	Playing     bool
-	Position    time.Duration
-	Remaining   time.Duration
+	// Playing is true when wall-clock time is advancing the position.
+	Playing bool
+	// Position is the audible offset into the current song.
+	Position time.Duration
+	// Remaining is TotalLength minus Position.
+	Remaining time.Duration
+	// TotalLength is the audible length the playhead was rewound to.
 	TotalLength time.Duration
-	Listeners   int
-	HasSong     bool
+	// Listeners is the number of audio clients, not websocket metadata clients.
+	Listeners int
+	// HasSong is true after the first Rewind.
+	HasSong bool
 }
 
 // Snapshot returns position, remaining time, and listener state from one lock.
+// HTTP and websocket handlers must use this instead of calling Position,
+// Remaining, and Playing separately, which can tear across a rewind.
 func (p *Playhead) Snapshot() Snapshot {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 
+	// Compute position once so Remaining uses the same instant.
 	position := p.positionLocked()
 	return Snapshot{
 		Playing:     p.running,

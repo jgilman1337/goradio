@@ -9,7 +9,8 @@ import "time"
 // for concurrent use; callbacks are responsible for protecting their own
 // mutable state.
 
-// notifyCreated logs the first song initialization when logging is enabled.
+// notifyCreated logs the first song initialization when logging is enabled,
+// then runs OnSong so websocket now-playing can treat Rewind as a song start.
 func (p *Playhead) notifyCreated(totalLength time.Duration) {
 	if p.config.Logger != nil {
 		p.config.Logger.Debug(
@@ -18,6 +19,8 @@ func (p *Playhead) notifyCreated(totalLength time.Duration) {
 			"totalLength", totalLength,
 		)
 	}
+	// First Rewind is a song start for websocket now-playing.
+	p.notifySong(totalLength)
 }
 
 // notifyListenerChange logs a listener transition and source position when
@@ -47,13 +50,14 @@ func (p *Playhead) notifyPaused(position, totalLength, remaining time.Duration) 
 		}
 		p.config.Logger.Debug("playhead paused", args...)
 	}
+	// Station.Build maps this to NotifyPlaying for websocket clients.
 	if p.config.OnPause != nil {
 		p.config.OnPause(position)
 	}
 }
 
 // notifyResumed logs a transition from paused to playing when logging is
-// enabled.
+// enabled, then runs OnResume so stations can wake websocket subscribers.
 func (p *Playhead) notifyResumed(position, totalLength, remaining time.Duration) {
 	if p.config.Logger != nil {
 		args := []any{"position", position}
@@ -62,10 +66,23 @@ func (p *Playhead) notifyResumed(position, totalLength, remaining time.Duration)
 		}
 		p.config.Logger.Debug("playhead resumed", args...)
 	}
+	// Station.Build maps this to NotifyPlaying for websocket clients.
+	if p.config.OnResume != nil {
+		p.config.OnResume(position)
+	}
+}
+
+// notifySong runs OnSong after a song is created or rewound. Logging for
+// those transitions lives in notifyCreated and notifyRewound.
+func (p *Playhead) notifySong(totalLength time.Duration) {
+	// Optional; Station.Build always installs NotifyPlaying here.
+	if p.config.OnSong != nil {
+		p.config.OnSong(totalLength)
+	}
 }
 
 // notifyRewound logs the start of a newly selected song when logging is
-// enabled.
+// enabled, then runs OnSong.
 func (p *Playhead) notifyRewound(totalLength time.Duration) {
 	if p.config.Logger != nil {
 		p.config.Logger.Debug(
@@ -74,4 +91,5 @@ func (p *Playhead) notifyRewound(totalLength time.Duration) {
 			"totalLength", totalLength,
 		)
 	}
+	p.notifySong(totalLength)
 }
