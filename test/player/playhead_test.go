@@ -229,6 +229,12 @@ func TestPlayheadSnapshotIsConsistent(t *testing.T) {
 	if !snap.Playing {
 		t.Fatal("snapshot playing = false")
 	}
+	if snap.SongEpoch != 1 {
+		t.Fatalf("snapshot song_epoch = %d, want 1 after Rewind", snap.SongEpoch)
+	}
+	if snap.StartedAt.IsZero() {
+		t.Fatal("snapshot started_at is zero")
+	}
 	if snap.Position != 5*time.Second {
 		t.Fatalf("snapshot position = %s, want 5s", snap.Position)
 	}
@@ -240,5 +246,14 @@ func TestPlayheadSnapshotIsConsistent(t *testing.T) {
 	}
 	if snap.TotalLength != 30*time.Second {
 		t.Fatalf("snapshot length = %s, want 30s", snap.TotalLength)
+	}
+
+	p.Rewind(20 * time.Second)
+	second := p.Snapshot()
+	if second.SongEpoch != snap.SongEpoch+1 {
+		t.Fatalf("song_epoch after second Rewind = %d, want %d", second.SongEpoch, snap.SongEpoch+1)
+	}
+	if !second.StartedAt.After(snap.StartedAt) && !second.StartedAt.Equal(clock.Now()) {
+		t.Fatalf("started_at after Rewind = %s, want reanchor at %s", second.StartedAt, clock.Now())
 	}
 }

@@ -29,10 +29,11 @@ var playingUpgrader = websocket.Upgrader{
 // ServePlayingWS upgrades to a websocket and pushes the same now-playing
 // snapshot as GET /stations/{id}/playing. The first message is sent on
 // connect. Later messages are discrete station events (song change, pause,
-// resume, queue change), not a ticking playhead. Clients interpolate
-// position from server_time while playing is true, then delay that clock
-// by their audio buffer so metadata matches the speakers. This connection
-// is not an audio listener and does not start the playhead.
+// resume, queue change), not a ticking playhead. Clients interpolate from
+// started_at / song_epoch while playing is true, then delay that clock by
+// their audio buffer so metadata matches the speakers. A new song_epoch is
+// a hard resync; later snapshots of the same epoch correct drift. This
+// connection is not an audio listener and does not start the playhead.
 func (h *Handler) ServePlayingWS(w http.ResponseWriter, r *http.Request) {
 	// Resolve the station the same way as GET /playing.
 	stationID := chi.URLParam(r, "id")

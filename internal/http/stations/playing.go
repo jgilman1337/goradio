@@ -16,11 +16,15 @@ import (
 // and websocket messages on GET /stations/{id}/ws.
 //
 // ServerTime and Duration.PositionMS are the station encoder clock, not a
-// listener's speakers. Audio clients interpolate position as
-// position_ms + (now - server_time) while Playing, then subtract their
-// playback buffer (typically buffered.end - currentTime) so the UI matches
-// what they hear. Apply a later snapshot only once that delay has elapsed;
-// otherwise title and artwork change before the song reaches the output.
+// listener's speakers. Audio clients interpolate from StartedAt (or
+// position_ms + (now - server_time) as a fallback) while Playing, then
+// subtract their playback buffer so the UI matches what they hear.
+// SongEpoch increments on every Rewind: when it changes, drop the old
+// delay estimate and re-anchor. Apply a later snapshot only once that
+// delay has elapsed; otherwise title and artwork change before the song
+// reaches the output. If the client's clock drifts, a later snapshot of
+// the same epoch is the correction — retune to StartedAt instead of
+// stacking interpolation.
 type PlayingResponse struct {
 	// StationID is the station this snapshot belongs to.
 	StationID string `json:"station_id"`
@@ -31,6 +35,12 @@ type PlayingResponse struct {
 	Playing bool `json:"playing"`
 	// Listeners is the number of connected audio clients, not websocket clients.
 	Listeners int `json:"listeners"`
+	// SongEpoch increments each time a new song is rewound onto the playhead.
+	// Clients treat a change as a hard resync point.
+	SongEpoch uint64 `json:"song_epoch"`
+	// StartedAt is when position 0 of the current song occurred on the
+	// playhead clock. Pause and seek reanchor it. Omit when unknown.
+	StartedAt *time.Time `json:"started_at,omitempty"`
 	// Current is the song on the playhead. It is nil when nothing is loaded.
 	Current *PlayingTrack `json:"current"`
 	// Queue is the upcoming and recently finished songs around Current.
@@ -122,6 +132,11 @@ func NewPlayingResponse(current *station.Station) PlayingResponse {
 		playhead = &snap
 		resp.Playing = snap.Playing
 		resp.Listeners = snap.Listeners
+		resp.SongEpoch = snap.SongEpoch
+		if !snap.StartedAt.IsZero() {
+			started := snap.StartedAt.UTC()
+			resp.StartedAt = &started
+		}
 	}
 
 	// Current is the only track that receives position and remaining.

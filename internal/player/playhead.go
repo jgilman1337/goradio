@@ -42,6 +42,12 @@ type Playhead struct {
 	pauseTimer *time.Timer
 	// idleToken invalidates timers from previous idle periods.
 	idleToken uint64
+	// songEpoch increments on every Rewind so clients can hard-resync.
+	songEpoch uint64
+	// startedAt is when position 0 of this song occurred on the playhead clock.
+	// While running, Position is now minus startedAt. Pause and seek reanchor
+	// it so the same formula still holds.
+	startedAt time.Time
 }
 
 // NewPlayhead creates a playhead with the supplied initial source position and
@@ -78,8 +84,10 @@ func NewPlayheadWithConfig(config Config) *Playhead {
 	// station starts playing immediately even before a listener connects.
 	running := config.PauseAfter < 0
 	var runningAt time.Time
+	var startedAt time.Time
 	if running {
 		runningAt = config.Clock.Now()
+		startedAt = runningAt.Add(-config.InitialPosition)
 	}
 
 	return &Playhead{
@@ -87,6 +95,7 @@ func NewPlayheadWithConfig(config Config) *Playhead {
 		position:  config.InitialPosition,
 		runningAt: runningAt,
 		running:   running,
+		startedAt: startedAt,
 	}
 }
 
@@ -107,8 +116,8 @@ func (p *Playhead) AddListener() {
 	if p.listeners == 0 && !p.running {
 		// Only the first listener starts a new running interval. Additional
 		// listeners must not reset the station's source position.
-		p.runningAt = p.config.Clock.Now()
 		p.running = true
+		p.reanchorLocked()
 		resumed = true
 	}
 	p.listeners++
@@ -269,8 +278,8 @@ func (p *Playhead) Resume() {
 	if p.listeners > 0 && !p.running {
 		// Resume from the committed position without changing the listener
 		// count or creating a second running interval.
-		p.runningAt = p.config.Clock.Now()
 		p.running = true
+		p.reanchorLocked()
 		resumed = true
 	}
 
@@ -305,11 +314,8 @@ func (p *Playhead) Rewind(totalLength time.Duration) {
 	p.position = 0
 	p.config.TotalLength = totalLength
 	p.hasSong = true
-	if p.running {
-		// Start measuring the new song from this instant without changing
-		// listener state.
-		p.runningAt = p.config.Clock.Now()
-	}
+	p.songEpoch++
+	p.reanchorLocked()
 	p.mu.Unlock()
 
 	// Log the transition after unlocking so logging cannot block playhead
@@ -340,11 +346,7 @@ func (p *Playhead) Seek(position time.Duration) {
 	if p.config.TotalLength > 0 && p.position > p.config.TotalLength {
 		p.position = p.config.TotalLength
 	}
-	if p.running {
-		// Reset the interval origin so elapsed time after the seek is measured
-		// from the new source position.
-		p.runningAt = p.config.Clock.Now()
-	}
+	p.reanchorLocked()
 }
 
 // TotalLength returns the known duration of the current song. A zero value
@@ -371,6 +373,13 @@ type Snapshot struct {
 	Listeners int
 	// HasSong is true after the first Rewind.
 	HasSong bool
+	// SongEpoch increments on every Rewind so a client can hard-resync
+	// instead of stacking interpolation error across tracks.
+	SongEpoch uint64
+	// StartedAt is when position 0 of this song occurred on the playhead clock.
+	// While playing, position is heardNow minus StartedAt after subtracting
+	// the client's playback buffer. Pause and seek reanchor this time.
+	StartedAt time.Time
 }
 
 // Snapshot returns position, remaining time, and listener state from one lock.
@@ -389,6 +398,8 @@ func (p *Playhead) Snapshot() Snapshot {
 		TotalLength: p.config.TotalLength,
 		Listeners:   p.listeners,
 		HasSong:     p.hasSong,
+		SongEpoch:   p.songEpoch,
+		StartedAt:   p.startedAt,
 	}
 }
 
@@ -445,8 +456,19 @@ func (p *Playhead) pauseLocked() (time.Duration, bool) {
 	}
 	p.runningAt = time.Time{}
 	p.running = false
+	p.startedAt = now.Add(-p.position)
 
 	return p.position, true
+}
+
+// reanchorLocked sets startedAt so now minus startedAt equals the committed
+// position. While running it also restarts the elapsed-time interval.
+func (p *Playhead) reanchorLocked() {
+	now := p.config.Clock.Now()
+	if p.running {
+		p.runningAt = now
+	}
+	p.startedAt = now.Add(-p.position)
 }
 
 // positionLocked calculates the current position. p.mu must be held by the

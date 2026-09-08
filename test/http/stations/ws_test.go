@@ -60,6 +60,9 @@ func TestServePlayingWSPushesSnapshotAndUpdates(t *testing.T) {
 	if first.Current.Duration.PositionMS == nil || *first.Current.Duration.PositionMS != 10000 {
 		t.Fatalf("duration.position_ms = %v, want 10000", first.Current.Duration.PositionMS)
 	}
+	if first.SongEpoch == 0 {
+		t.Fatal("song_epoch = 0, want Rewind generation")
+	}
 
 	current.Queue.SetCurrent(&queue.Song{
 		Title:    "NextUp",
@@ -79,6 +82,9 @@ func TestServePlayingWSPushesSnapshotAndUpdates(t *testing.T) {
 	}
 	if second.Current.Duration.TotalMS != 60000 {
 		t.Fatalf("update duration.total_ms = %d, want 60000", second.Current.Duration.TotalMS)
+	}
+	if second.SongEpoch <= first.SongEpoch {
+		t.Fatalf("song_epoch = %d, want > %d after Rewind", second.SongEpoch, first.SongEpoch)
 	}
 }
 

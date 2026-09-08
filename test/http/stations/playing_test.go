@@ -169,6 +169,14 @@ func TestServePlayingDurationAdvancesWithoutListeners(t *testing.T) {
 	if first.Current.Duration.PositionMS == nil || *first.Current.Duration.PositionMS != 0 {
 		t.Fatalf("position_ms = %v, want 0", first.Current.Duration.PositionMS)
 	}
+	if first.SongEpoch == 0 {
+		t.Fatal("song_epoch = 0, want Rewind generation")
+	}
+	if first.StartedAt == nil {
+		t.Fatal("started_at missing")
+	}
+	firstEpoch := first.SongEpoch
+	firstStarted := *first.StartedAt
 
 	clock.Advance(3 * time.Second)
 	second := getPlaying(t, router, stationID)
@@ -177,6 +185,12 @@ func TestServePlayingDurationAdvancesWithoutListeners(t *testing.T) {
 	}
 	if second.Current.Duration.RemainingMS == nil || *second.Current.Duration.RemainingMS != 27000 {
 		t.Fatalf("remaining_ms = %v, want 27000", second.Current.Duration.RemainingMS)
+	}
+	if second.SongEpoch != firstEpoch {
+		t.Fatalf("song_epoch changed mid-track: %d -> %d", firstEpoch, second.SongEpoch)
+	}
+	if second.StartedAt == nil || !second.StartedAt.Equal(firstStarted) {
+		t.Fatalf("started_at drifted mid-track: %v -> %v", firstStarted, second.StartedAt)
 	}
 }
 
