@@ -1,5 +1,4 @@
-import { parseBuffer, selectCover } from "https://cdn.jsdelivr.net/npm/music-metadata@11.10.3/+esm";
-import { VorbisPictureToken } from "https://cdn.jsdelivr.net/npm/music-metadata@11.10.3/lib/ogg/vorbis/Vorbis.js/+esm";
+import { parseBuffer, selectCover, VorbisPictureToken } from "./vendor/music-metadata.js";
 import {
 	artKey,
 	artSrc,
@@ -57,6 +56,7 @@ export function createNowPlayingRuntime({
 	let streamDurationMS = 0;
 	let catchingUp = false;
 	let lastSkipAt = 0;
+	let pendingIdentity = null;
 
 	function snapTime(item) {
 		if (!item) {
@@ -143,6 +143,13 @@ export function createNowPlayingRuntime({
 		}
 		const remaining = Math.max(0, (streamDurationMS || 0) - heard);
 		return remaining + enc.position;
+	}
+
+	function remainingHeardMS() {
+		if (!hasStreamTags || streamDurationMS <= 0) {
+			return 0;
+		}
+		return Math.max(0, streamDurationMS - displayedPositionMS());
 	}
 
 	function freezeClock() {
@@ -484,15 +491,70 @@ export function createNowPlayingRuntime({
 		});
 	}
 
-	function applyIdentity({ title, artist, album, cover, durationMS, positionMS }) {
+	function applyIdentity(identity) {
+		const title = identity.title || "";
+		const artist = identity.artist || "";
+		const first = !hasStreamTags && !pendingIdentity && !!(title || artist || identity.album);
+		const against = pendingIdentity || streamTags;
+		const songChanged = hasStreamTags && (
+			(title && title !== against.title) ||
+			(artist && artist !== against.artist)
+		);
+		if (pendingIdentity) {
+			const samePending = (!title || title === pendingIdentity.title) &&
+				(!artist || artist === pendingIdentity.artist);
+			if (samePending || songChanged) {
+				pendingIdentity = mergeIdentity(pendingIdentity, identity);
+				return;
+			}
+		}
+		// New headers often arrive before the previous song's last pages
+		// finish playing. Keep the current identity until the heard clock
+		// reaches DURATION_MS, then commit. Skip the hold on catch-up or
+		// when remaining is missing/implausible.
+		if (songChanged && !catchingUp) {
+			const remain = remainingHeardMS();
+			if (remain > 80 && remain <= 30000) {
+				pendingIdentity = identity;
+				return;
+			}
+		}
+		commitIdentity(identity, first, songChanged);
+	}
+
+	function mergeIdentity(base, next) {
+		return {
+			title: next.title || base.title,
+			artist: next.artist || base.artist,
+			album: next.album || base.album,
+			cover: (next.cover && next.cover.data) ? next.cover : base.cover,
+			durationMS: next.durationMS > 0 ? next.durationMS : base.durationMS,
+			positionMS: next.positionMS != null ? next.positionMS : base.positionMS,
+		};
+	}
+
+	function maybeFlushPending() {
+		if (!pendingIdentity || catchingUp) {
+			return;
+		}
+		if (remainingHeardMS() <= 0) {
+			flushPendingIdentity();
+		}
+	}
+
+	function flushPendingIdentity() {
+		if (!pendingIdentity) {
+			return;
+		}
+		const next = pendingIdentity;
+		pendingIdentity = null;
+		commitIdentity(next, false, true);
+	}
+
+	function commitIdentity({ title, artist, album, cover, durationMS, positionMS }, first, songChanged) {
 		const nextTitle = title || streamTags.title;
 		const nextArtist = artist || streamTags.artist;
 		const nextAlbum = album || streamTags.album;
-		const first = !hasStreamTags && !!(title || artist || album);
-		const songChanged = hasStreamTags && (
-			(title && title !== streamTags.title) ||
-			(artist && artist !== streamTags.artist)
-		);
 		let changed = false;
 		if (title || artist || album) {
 			hasStreamTags = true;
@@ -541,6 +603,15 @@ export function createNowPlayingRuntime({
 		return state === "playing" || state === "loading" || state === "retrying";
 	}
 
+	function isIgnorableStreamError(message, err) {
+		const name = err && err.name;
+		const text = [message, err && err.message, err].map((part) => String(part || "")).join(" ");
+		if (name === "AbortError") {
+			return true;
+		}
+		return /abort|NetworkError|Failed to fetch|Load failed/i.test(text);
+	}
+
 	function maybeCatchUp() {
 		if (!wantPlay || clockFrozen || catchingUp || !icePlaying()) {
 			return;
@@ -564,6 +635,7 @@ export function createNowPlayingRuntime({
 		resetTagBuffer();
 		hasStreamTags = false;
 		streamClockSynced = false;
+		pendingIdentity = null;
 		setStreamCover(null);
 		if (liveSnap) {
 			applySnapshot(liveSnap);
@@ -606,7 +678,12 @@ export function createNowPlayingRuntime({
 					freezeClock();
 				}
 			},
-			onError: (message, err) => console.error("stream", message, err || ""),
+			onError: (message, err) => {
+				if (isIgnorableStreamError(message, err)) {
+					return;
+				}
+				console.error("stream", message, err || "");
+			},
 		});
 		return ice;
 	}
@@ -644,6 +721,7 @@ export function createNowPlayingRuntime({
 	function tick() {
 		paintClock();
 		maybeCatchUp();
+		maybeFlushPending();
 		requestAnimationFrame(tick);
 	}
 
