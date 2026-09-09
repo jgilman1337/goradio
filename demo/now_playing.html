@@ -198,8 +198,10 @@
 				<span id="duration">0:00</span>
 			</div>
 		</div>
-		<div id="title">Connecting…</div>
-		<div id="byline"></div>
+		<div id="identity">
+			<div id="title">Connecting…</div>
+			<div id="byline"></div>
+		</div>
 		<div class="next-label">Up next</div>
 		<div class="next" id="next"></div>
 		<script type="module">
@@ -208,11 +210,11 @@
 
 			const params = new URLSearchParams(location.search);
 			const stationID = params.get("station") || "lithu";
-			const proto = location.protocol === "https:" ? "wss" : "ws";
 			const httpProto = location.protocol === "https:" ? "https" : "http";
 			const host = params.get("host") || "127.0.0.1:9999";
 			const listenURL = httpProto + "://" + host + "/stations/" + encodeURIComponent(stationID) + "/listen";
 			const infoURL = httpProto + "://" + host + "/stations/" + encodeURIComponent(stationID) + "/info";
+			const playingURL = httpProto + "://" + host + "/stations/" + encodeURIComponent(stationID) + "/playing";
 
 			const coverEl = document.getElementById("cover");
 			const playBtn = document.getElementById("playBtn");
@@ -226,13 +228,11 @@
 
 			let snap = null;
 			let liveSnap = null;
-			let socket = null;
-			let retryMs = 750;
+			let playingFetch = 0;
 			let wantPlay = true;
 			let clockPos = 0;
 			let clockWall = 0;
 			let clockFrozen = true;
-			let wsGen = 0;
 			let songEpoch = -1;
 			let streamMime = "audio/ogg";
 			let isOpus = true;
@@ -244,6 +244,7 @@
 			let coverObjectURL = "";
 			let coverKey = "";
 			let lastQueueSig = "";
+			let stationArtwork = null;
 			let ice = null;
 			let streamDurationMS = 0;
 			const tagByteLimit = 256 * 1024;
@@ -491,27 +492,52 @@
 				paintClock();
 			}
 
-			function onServerSnapshot(parsed) {
-				liveSnap = parsed;
-				if (!wantPlay) {
-					return;
+			async function refreshQueue() {
+				const gen = ++playingFetch;
+				try {
+					const res = await fetch(playingURL, { cache: "no-store" });
+					if (!res.ok) {
+						throw new Error("playing " + res.status);
+					}
+					const parsed = await res.json();
+					if (gen !== playingFetch) {
+						return;
+					}
+					liveSnap = parsed;
+					applySnapshot(parsed);
+				} catch (err) {
+					if (gen === playingFetch) {
+						console.error("now playing snapshot", err);
+					}
 				}
-				applySnapshot(parsed);
 			}
 
-			function wsCurrent() {
+			function playingCurrent() {
 				return snap && snap.current;
 			}
 
+			function stationArtTrack() {
+				return stationArtwork ? { artwork: stationArtwork } : null;
+			}
+
+			function fallbackCoverTrack() {
+				const current = playingCurrent();
+				if (artSrc(current)) {
+					return current;
+				}
+				return stationArtTrack();
+			}
+
 			function renderNowPlaying() {
-				const ws = wsCurrent();
-				const title = hasStreamTags ? streamTags.title : ((ws && ws.title) || "");
-				const artist = hasStreamTags ? streamTags.artist : ((ws && ws.artist) || "");
-				const album = hasStreamTags ? streamTags.album : ((ws && ws.album) || "");
+				const current = playingCurrent();
+				const title = hasStreamTags ? streamTags.title : ((current && current.title) || "");
+				const artist = hasStreamTags ? streamTags.artist : ((current && current.artist) || "");
+				const album = hasStreamTags ? streamTags.album : ((current && current.album) || "");
 				if (coverObjectURL) {
 					setCover(coverEl, coverObjectURL, title, coverKey);
 				} else if (!isOpus) {
-					setCover(coverEl, artSrc(ws), title, artKey(ws));
+					const art = fallbackCoverTrack();
+					setCover(coverEl, artSrc(art), title, artKey(art) || "id3-empty");
 				} else {
 					setCover(coverEl, "", title, "opus-empty");
 				}
@@ -794,6 +820,7 @@
 					}
 					setStreamCover(null);
 					changed = true;
+					refreshQueue();
 				} else if (positionMS != null && positionMS >= 0 && !streamClockSynced) {
 					clockPos = positionMS;
 					clockWall = Date.now();
@@ -900,38 +927,6 @@
 				syncPlayButton();
 			});
 
-			function connect() {
-				const gen = ++wsGen;
-				const url = proto + "://" + host + "/stations/" + encodeURIComponent(stationID) + "/ws";
-				socket = new WebSocket(url);
-				socket.addEventListener("open", () => {
-					if (gen !== wsGen) {
-						return;
-					}
-					retryMs = 750;
-				});
-				socket.addEventListener("message", (event) => {
-					if (gen !== wsGen) {
-						return;
-					}
-					try {
-						onServerSnapshot(JSON.parse(event.data));
-					} catch (err) {
-						console.error("now playing snapshot", err);
-					}
-				});
-				socket.addEventListener("close", () => {
-					if (gen !== wsGen) {
-						return;
-					}
-					if (socket && socket.url === url) {
-						socket = null;
-					}
-					window.setTimeout(connect, retryMs);
-					retryMs = Math.min(retryMs * 2, 8000);
-				});
-			}
-
 			function tick() {
 				paintClock();
 				requestAnimationFrame(tick);
@@ -954,12 +949,15 @@
 					const kind = mimeForFormat(info && info.audio_stream && info.audio_stream.format);
 					streamMime = kind.mime;
 					isOpus = kind.opus;
+					if (info && info.artwork && info.artwork.data) {
+						stationArtwork = info.artwork;
+					}
 				} catch (err) {
 					streamMime = "audio/ogg";
 					isOpus = true;
 				}
 
-				connect();
+				refreshQueue();
 				startAudio();
 				requestAnimationFrame(tick);
 			}
