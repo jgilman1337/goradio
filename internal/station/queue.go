@@ -2,7 +2,6 @@ package station
 
 import (
 	"github.com/jgilman1337/goradio/internal/queue"
-	"github.com/jgilman1337/goradio/pkg/atypes"
 	"github.com/jgilman1337/goradio/pkg/ffmpeg"
 )
 
@@ -32,7 +31,7 @@ func NewQueueFromManifest(manifest *Manifest) *queue.Queue {
 		PrevQueueSize: prevQueueSize,
 		NextQueueSize: nextQueueSize,
 		Artwork:       artwork,
-		IsAudioFile:   atypes.IsValidExtension,
+		IsAudioFile:   queue.IsAcceptedSongExtension,
 		StreamMime:    streamMimeFromManifest(manifest),
 	})
 }

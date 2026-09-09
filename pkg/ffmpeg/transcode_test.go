@@ -124,12 +124,14 @@ func TestSongMetadataArgsPlayableDurationForAllFormats(t *testing.T) {
 // as FFmpeg metadata and that ID3v2 version 4 is used only for MP3.
 func TestTranscodeKwArgsWritesSongTags(t *testing.T) {
 	source := &Metadata{
-		Path:     "track.mp3",
-		Duration: time.Minute,
-		Title:    "O, Meile",
-		Artist:   "Linksmučiai",
-		Album:    "Duokim Gazo",
-		Genre:    "Folk",
+		Path:        "track.mp3",
+		Duration:    time.Minute,
+		Title:       "O, Meile",
+		Artist:      "Linksmučiai",
+		Album:       "Duokim Gazo",
+		Genre:       "Folk",
+		Year:        2012,
+		TrackNumber: 8,
 	}
 	mp3, err := transcodeKwArgs(source, TranscodeOptions{
 		Format:     atypes.FormatMP3,
@@ -148,6 +150,8 @@ func TestTranscodeKwArgsWritesSongTags(t *testing.T) {
 		"artist=Linksmučiai",
 		"album=Duokim Gazo",
 		"genre=Folk",
+		"date=2012",
+		"track=8",
 		"duration=60.000000",
 		"duration_ms=60000",
 	}
@@ -174,8 +178,17 @@ func TestTranscodeKwArgsWritesSongTags(t *testing.T) {
 	if _, ok := opus["id3v2_version"]; ok {
 		t.Fatal("opus muxer should not set id3v2_version")
 	}
-	if _, ok := opus["metadata"].([]string); !ok {
+	opusMeta, ok := opus["metadata"].([]string)
+	if !ok {
 		t.Fatal("opus should pass the same title/artist/album metadata")
+	}
+	if len(opusMeta) != len(want) {
+		t.Fatalf("opus metadata = %v, want %v", opusMeta, want)
+	}
+	for i := range want {
+		if opusMeta[i] != want[i] {
+			t.Fatalf("opus metadata[%d] = %q, want %q", i, opusMeta[i], want[i])
+		}
 	}
 }
 

@@ -213,6 +213,7 @@ func firstAudioTags(data *ffprobe.ProbeData) ffprobe.Tags {
 // applyListenerTags copies whitelist tags from ffprobe onto metadata.
 // Format tags are applied first; audio-stream tags fill empty fields.
 // Container junk (encoder, brands, sort names) is not copied.
+// Vorbis TRACKNUMBER/DATE and WAV INFO fourccs map onto the same fields.
 func applyListenerTags(metadata *Metadata, tags ffprobe.Tags) {
 	if metadata == nil || len(tags) == 0 {
 		return
@@ -235,14 +236,16 @@ func applyListenerTags(metadata *Metadata, tags ffprobe.Tags) {
 		}
 	}
 
-	setString(&metadata.Title, "title")
-	setString(&metadata.Artist, "artist")
-	setString(&metadata.Album, "album")
-	setString(&metadata.Genre, "genre")
-	setInt(&metadata.TrackNumber, "track")
+	// ID3/MP4 use title/artist; Vorbis/FLAC/Opus use the same keys or
+	// TRACKNUMBER; WAV INFO uses INAM/IART/IPRD/IGNR/ICRD/ITRK.
+	setString(&metadata.Title, "title", "inam")
+	setString(&metadata.Artist, "artist", "author", "iart")
+	setString(&metadata.Album, "album", "iprd")
+	setString(&metadata.Genre, "genre", "ignr")
+	setInt(&metadata.TrackNumber, "track", "tracknumber", "track_number", "itrk")
 	setInt(&metadata.Year, "year")
 	if metadata.Year == 0 {
-		metadata.Year = yearFromDate(tagString(tags, "date"))
+		metadata.Year = yearFromDate(tagString(tags, "date", "icrd"))
 	}
 }
 

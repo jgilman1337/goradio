@@ -153,6 +153,12 @@ func songMetadataArgs(source *Metadata, format atypes.Format) []string {
 	appendMeta("artist", source.Artist)
 	appendMeta("album", source.Album)
 	appendMeta("genre", source.Genre)
+	if source.Year > 0 {
+		appendMeta("date", strconv.Itoa(source.Year))
+	}
+	if source.TrackNumber > 0 {
+		appendMeta("track", strconv.Itoa(source.TrackNumber))
+	}
 	if length := source.PlayableDuration(); length > 0 {
 		// duration / duration_ms are audible length after boundary silence.
 		appendMeta("duration", formatSeconds(length))

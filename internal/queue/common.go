@@ -21,6 +21,19 @@ const (
 )
 
 var (
+	// AcceptedSongExtensions is a map of accepted song extensions by the queue discovery process.
+	// These are not the same formats that are allowed to be streamed, hence why the list is bigger.
+	AcceptedSongExtensions = map[string]struct{}{
+		"aac":  {},
+		"flac": {},
+		"m4a":  {},
+		"mp3":  {},
+		"ogg":  {},
+		"opus": {},
+		"wav":  {},
+		"wma":  {},
+	}
+
 	// ErrNoSongs is returned when the station data directory has no playable songs.
 	ErrNoSongs = errors.New("station: no songs available")
 	// ErrTooFewSongs is returned when the library cannot fill the playhead
@@ -213,6 +226,20 @@ func songPath(song *Song) string {
 	}
 	// Tests sometimes set only Filename; treat it as the identity path.
 	return song.Filename
+}
+
+// IsAcceptedSongExtension reports whether ext is a library file the queue
+// will discover. ext may be ".mp3" or "mp3"; matching is case-insensitive.
+func IsAcceptedSongExtension(ext string) bool {
+	if ext == "" {
+		return false
+	}
+	ext = strings.ToLower(ext)
+	if after, ok := strings.CutPrefix(ext, "."); ok {
+		ext = after
+	}
+	_, ok := AcceptedSongExtensions[ext]
+	return ok
 }
 
 // RequiredLibrarySize is how many unique files a station needs: one on the

@@ -19,7 +19,8 @@ type Config struct {
 	Artwork *ffmpeg.Artwork
 	// StreamMime is the station /listen Content-Type stamped onto each song.
 	StreamMime string
-	// IsAudioFile reports whether a file extension is a playable audio type.
+	// IsAudioFile reports whether a file extension is a library audio type.
+	// Station queues use IsAcceptedSongExtension, not pkg/atypes.
 	IsAudioFile func(ext string) bool
 }
 

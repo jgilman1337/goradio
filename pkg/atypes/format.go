@@ -48,17 +48,6 @@ func FormatFromFilename(filename string) (Format, error) {
 	return FormatFromExtension(ext)
 }
 
-// IsValidExtension reports whether a file extension is a playable source.
-// Source containers such as Ogg are accepted even though Ogg is not a
-// station output format.
-func IsValidExtension(ext string) bool {
-	switch strings.ToLower(strings.TrimPrefix(ext, ".")) {
-	case "aac", "m4a", "mp3", "ogg", "oga", "opus":
-		return true
-	}
-	return false
-}
-
 // FormatFromMimeType attempts to convert a MIME type to a Format.
 func FormatFromMimeType(mimeType string) (Format, error) {
 	switch strings.ToLower(mimeType) {
