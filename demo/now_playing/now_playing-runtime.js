@@ -12,6 +12,8 @@ import {
 
 const tagByteLimit = 256 * 1024;
 const opusHeadBytes = [0x4f, 0x70, 0x75, 0x73, 0x48, 0x65, 0x61, 0x64];
+const lagSkipMS = 60 * 1000;
+const lagSkipCooldownMS = 8 * 1000;
 
 export function createNowPlayingRuntime({
 	elements,
@@ -53,6 +55,8 @@ export function createNowPlayingRuntime({
 	let stationArtwork = null;
 	let ice = null;
 	let streamDurationMS = 0;
+	let catchingUp = false;
+	let lastSkipAt = 0;
 
 	function snapTime(item) {
 		if (!item) {
@@ -79,18 +83,9 @@ export function createNowPlayingRuntime({
 		return clockPos + (Date.now() - clockWall);
 	}
 
-	function stationPositionMS() {
-		if (hasStreamTags) {
-			const total = streamDurationMS || 0;
-			let position = displayedPositionMS();
-			position = Math.max(0, position);
-			if (total > 0 && position > total) {
-				position = total;
-			}
-			return { position, total };
-		}
+	function encoderPositionMS() {
 		if (!snap || !snap.current || !snap.current.duration) {
-			return { position: 0, total: 0 };
+			return null;
 		}
 		const duration = snap.current.duration;
 		const total = duration.total_ms || 0;
@@ -106,6 +101,48 @@ export function createNowPlayingRuntime({
 			position = total;
 		}
 		return { position, total };
+	}
+
+	function stationPositionMS() {
+		if (hasStreamTags) {
+			const total = streamDurationMS || 0;
+			let position = displayedPositionMS();
+			position = Math.max(0, position);
+			if (total > 0 && position > total) {
+				position = total;
+			}
+			return { position, total };
+		}
+		return encoderPositionMS() || { position: 0, total: 0 };
+	}
+
+	function heardMatchesServer() {
+		const current = snap && snap.current;
+		if (!current || !hasStreamTags) {
+			return !hasStreamTags;
+		}
+		const title = (current.title || "").trim();
+		const artist = (current.artist || "").trim();
+		if (streamTags.title && title && streamTags.title !== title) {
+			return false;
+		}
+		if (streamTags.artist && artist && streamTags.artist !== artist) {
+			return false;
+		}
+		return true;
+	}
+
+	function serverLagMS() {
+		const enc = encoderPositionMS();
+		if (!enc || !hasStreamTags) {
+			return 0;
+		}
+		const heard = displayedPositionMS();
+		if (heardMatchesServer()) {
+			return enc.position - heard;
+		}
+		const remaining = Math.max(0, (streamDurationMS || 0) - heard);
+		return remaining + enc.position;
 	}
 
 	function freezeClock() {
@@ -192,6 +229,7 @@ export function createNowPlayingRuntime({
 		applyAudibleDuration(streamDurationMS);
 		renderNowPlaying();
 		paintClock();
+		maybeCatchUp();
 	}
 
 	async function refreshQueue() {
@@ -503,6 +541,36 @@ export function createNowPlayingRuntime({
 		return state === "playing" || state === "loading" || state === "retrying";
 	}
 
+	function maybeCatchUp() {
+		if (!wantPlay || clockFrozen || catchingUp || !icePlaying()) {
+			return;
+		}
+		if (Date.now() - lastSkipAt < lagSkipCooldownMS) {
+			return;
+		}
+		if (serverLagMS() < lagSkipMS) {
+			return;
+		}
+		catchUpToServer();
+	}
+
+	function catchUpToServer() {
+		catchingUp = true;
+		lastSkipAt = Date.now();
+		if (ice) {
+			ice.stop();
+			ice = null;
+		}
+		resetTagBuffer();
+		hasStreamTags = false;
+		streamClockSynced = false;
+		setStreamCover(null);
+		if (liveSnap) {
+			applySnapshot(liveSnap);
+		}
+		startAudio();
+	}
+
 	function ensureIcecastPlayer() {
 		if (ice) {
 			return ice;
@@ -528,6 +596,7 @@ export function createNowPlayingRuntime({
 				appendTagBytes(chunk);
 			},
 			onPlay: () => {
+				catchingUp = false;
 				unfreezeClock();
 				syncPlayButton();
 			},
@@ -547,7 +616,10 @@ export function createNowPlayingRuntime({
 		if (!hasStreamTags) {
 			syncClockToStation();
 		}
-		ensureIcecastPlayer().play().then(syncPlayButton).catch(syncPlayButton);
+		ensureIcecastPlayer().play().then(syncPlayButton).catch(() => {
+			catchingUp = false;
+			syncPlayButton();
+		});
 	}
 
 	function toggleAudio() {
@@ -571,6 +643,7 @@ export function createNowPlayingRuntime({
 
 	function tick() {
 		paintClock();
+		maybeCatchUp();
 		requestAnimationFrame(tick);
 	}
 
