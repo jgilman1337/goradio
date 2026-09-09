@@ -174,7 +174,7 @@ func getMetadata(path string) (*Metadata, error) {
 
 	metadata := &Metadata{
 		Duration: data.Format.Duration(),
-		Filename: path,
+		Filename: filepath.Base(path),
 		MimeType: mime.TypeByExtension(filepath.Ext(path)),
 	}
 	// Format tags win; audio-stream tags fill fields the container left empty.
@@ -238,18 +238,11 @@ func applyListenerTags(metadata *Metadata, tags ffprobe.Tags) {
 	setString(&metadata.Title, "title")
 	setString(&metadata.Artist, "artist")
 	setString(&metadata.Album, "album")
-	setString(&metadata.AlbumArtist, "album_artist", "albumartist")
-	setString(&metadata.Composer, "composer")
 	setString(&metadata.Genre, "genre")
-	setString(&metadata.Copyright, "copyright")
-	setString(&metadata.Date, "date")
-	setString(&metadata.Track, "track")
-	setString(&metadata.Disc, "disc", "discnumber")
 	setInt(&metadata.TrackNumber, "track")
-	setInt(&metadata.DiscNumber, "disc", "discnumber")
-	setInt(&metadata.Year, "date")
+	setInt(&metadata.Year, "year")
 	if metadata.Year == 0 {
-		metadata.Year = yearFromDate(metadata.Date)
+		metadata.Year = yearFromDate(tagString(tags, "date"))
 	}
 }
 

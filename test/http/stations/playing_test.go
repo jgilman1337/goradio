@@ -124,6 +124,9 @@ func TestServePlayingUsesTrimmedDurationAndQueues(t *testing.T) {
 	if got.Current.Path != "songs/now.mp3" {
 		t.Fatalf("path = %q, want songs/now.mp3", got.Current.Path)
 	}
+	if got.Current.Filename != "now.mp3" {
+		t.Fatalf("filename = %q, want now.mp3", got.Current.Filename)
+	}
 	if got.Current.Artwork == nil || got.Current.Artwork.MimeType != "image/jpeg" ||
 		got.Current.Artwork.Width != 512 || got.Current.Artwork.Height != 512 {
 		t.Fatalf("current artwork = %+v, want station fallback", got.Current.Artwork)

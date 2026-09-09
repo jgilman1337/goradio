@@ -30,18 +30,6 @@ func TestApplyListenerTagsWhitelistsProbeFields(t *testing.T) {
 	if metadata.Title != "O, Meile" || metadata.Artist != "Linksmučiai" || metadata.Album != "Duokim Gazo" {
 		t.Fatalf("core tags = %+v", metadata)
 	}
-	if metadata.AlbumArtist != "Linksmučiai" || metadata.Composer != "Anon" || metadata.Genre != "Folk" {
-		t.Fatalf("extra tags = %+v", metadata)
-	}
-	if metadata.Copyright != "2012 Example" || metadata.Date != "2012-03-01" {
-		t.Fatalf("date/copyright = %+v", metadata)
-	}
-	if metadata.Track != "8/13" || metadata.TrackNumber != 8 {
-		t.Fatalf("track = %q / %d", metadata.Track, metadata.TrackNumber)
-	}
-	if metadata.Disc != "1/1" || metadata.DiscNumber != 1 {
-		t.Fatalf("disc = %q / %d", metadata.Disc, metadata.DiscNumber)
-	}
 	if metadata.Year != 2012 {
 		t.Fatalf("year = %d, want 2012", metadata.Year)
 	}
@@ -61,7 +49,7 @@ func TestApplyListenerTagsIgnoresEncoderJunk(t *testing.T) {
 		"compilation":      "1",
 		"gapless_playback": "0",
 	})
-	if metadata.Title != "" || metadata.Artist != "" || metadata.Date != "" {
+	if metadata.Title != "" || metadata.Artist != "" {
 		t.Fatalf("encoder/container tags leaked into metadata: %+v", metadata)
 	}
 }
@@ -77,8 +65,5 @@ func TestApplyListenerTagsFillsEmptyFromSecondMap(t *testing.T) {
 	})
 	if metadata.Title != "Format Title" {
 		t.Fatalf("title = %q, want format tag to win", metadata.Title)
-	}
-	if metadata.Composer != "From Stream" {
-		t.Fatalf("composer = %q, want stream fill-in", metadata.Composer)
 	}
 }

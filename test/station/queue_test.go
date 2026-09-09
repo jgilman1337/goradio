@@ -378,6 +378,30 @@ func TestEnqueueAppliesFallbackArtwork(t *testing.T) {
 	}
 }
 
+// TestEnqueueStampsBasenameAndStationMime keeps Path as the library file and
+// Filename as its base name, and sets mime_type from the station stream.
+func TestEnqueueStampsBasenameAndStationMime(t *testing.T) {
+	q := queue.New(queue.Config{
+		PrevQueueSize: 1,
+		NextQueueSize: 1,
+		StreamMime:    "audio/ogg",
+	})
+	q.SetCurrent(&queue.Song{
+		Path:     "demo/lithu_songs/album/track.mp3",
+		Filename: "demo/lithu_songs/album/track.mp3",
+		MimeType: "audio/mpeg",
+	})
+	if q.CurrentSong.Path != "demo/lithu_songs/album/track.mp3" {
+		t.Fatalf("path = %q", q.CurrentSong.Path)
+	}
+	if q.CurrentSong.Filename != "track.mp3" {
+		t.Fatalf("filename = %q, want track.mp3", q.CurrentSong.Filename)
+	}
+	if q.CurrentSong.MimeType != "audio/ogg" {
+		t.Fatalf("mime_type = %q, want audio/ogg", q.CurrentSong.MimeType)
+	}
+}
+
 // TestLoadNextResolvesDemoSong loads a real demo track with duration, silence, and art.
 func TestLoadNextResolvesDemoSong(t *testing.T) {
 	_, testFile, _, ok := runtime.Caller(0)
@@ -417,6 +441,16 @@ func TestLoadNextResolvesDemoSong(t *testing.T) {
 		t.Fatalf("artwork dimensions = %dx%d, want %dx%d",
 			song.Artwork.Width, song.Artwork.Height,
 			manifest.Artwork.Width, manifest.Artwork.Height)
+	}
+	if song.Path == "" || song.Filename == "" || song.Filename == song.Path {
+		t.Fatalf("path/filename = %q / %q, want distinct path and basename", song.Path, song.Filename)
+	}
+	if song.Filename != filepath.Base(song.Path) {
+		t.Fatalf("filename = %q, want %q", song.Filename, filepath.Base(song.Path))
+	}
+	wantMime := manifest.AudioStream.Format.MimeType()
+	if song.MimeType != wantMime {
+		t.Fatalf("mime_type = %q, want station %q", song.MimeType, wantMime)
 	}
 }
 

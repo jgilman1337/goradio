@@ -64,7 +64,9 @@ export function createNowPlayingRuntime({
 	let resumeTimer = 0;
 	let listenRetryMS = listenRetryMinMS;
 	let listenStartedAt = 0;
+	let listenLock = false;
 	let watchTimer = 0;
+	let watchDelayMS = watchWhenLiveMS;
 
 	function snapTime(item) {
 		if (!item) {
@@ -705,7 +707,7 @@ export function createNowPlayingRuntime({
 	// Ogg EOS at a song boundary also ends the element; play() on that
 	// instance will not fetch the next track. Tear it down and /listen again.
 	function scheduleResume() {
-		if (!wantPlay || catchingUp) {
+		if (!wantPlay || catchingUp || listenLock) {
 			return;
 		}
 		if (iceBusy() && !iceStuck()) {
@@ -719,7 +721,7 @@ export function createNowPlayingRuntime({
 		}
 		resumeTimer = window.setTimeout(() => {
 			resumeTimer = 0;
-			if (!wantPlay || catchingUp) {
+			if (!wantPlay || catchingUp || listenLock) {
 				return;
 			}
 			if (iceBusy() && !iceStuck()) {
@@ -733,6 +735,10 @@ export function createNowPlayingRuntime({
 	}
 
 	function reconnectListen() {
+		if (listenLock && !iceStuck()) {
+			return;
+		}
+		listenLock = true;
 		const prev = ice;
 		ice = null;
 		resetTagBuffer();
@@ -745,6 +751,7 @@ export function createNowPlayingRuntime({
 			if (wantPlay) {
 				startAudio();
 			} else {
+				listenLock = false;
 				catchingUp = false;
 			}
 		});
@@ -800,6 +807,7 @@ export function createNowPlayingRuntime({
 			},
 			onPlay: () => {
 				catchingUp = false;
+				listenLock = false;
 				noteListenAlive();
 				unfreezeClock();
 				syncPlayButton();
@@ -829,6 +837,7 @@ export function createNowPlayingRuntime({
 
 	function startAudio() {
 		wantPlay = true;
+		listenLock = true;
 		if (resumeTimer) {
 			window.clearTimeout(resumeTimer);
 			resumeTimer = 0;
@@ -838,9 +847,11 @@ export function createNowPlayingRuntime({
 		}
 		listenStartedAt = Date.now();
 		ensureIcecastPlayer().play().then(() => {
+			listenLock = false;
 			noteListenAlive();
 			syncPlayButton();
 		}).catch(() => {
+			listenLock = false;
 			catchingUp = false;
 			syncPlayButton();
 			if (!wantPlay) {
@@ -858,6 +869,7 @@ export function createNowPlayingRuntime({
 	function toggleAudio() {
 		if (icePlaying()) {
 			wantPlay = false;
+			listenLock = false;
 			if (resumeTimer) {
 				window.clearTimeout(resumeTimer);
 				resumeTimer = 0;
@@ -882,13 +894,8 @@ export function createNowPlayingRuntime({
 		paintClock();
 		maybeCatchUp();
 		maybeFlushPending();
-		if (wantPlay && !catchingUp && (player.ended || iceState() === "stopped")) {
+		if (wantPlay && !catchingUp && !listenLock && (player.ended || iceState() === "stopped")) {
 			scheduleResume();
-		} else if (wantPlay && !catchingUp) {
-			const { position, total } = stationPositionMS();
-			if (total > 0 && position >= total - 80 && (player.ended || player.paused)) {
-				scheduleResume();
-			}
 		}
 		requestAnimationFrame(tick);
 	}
@@ -910,7 +917,6 @@ export function createNowPlayingRuntime({
 				return false;
 			}
 			setInfo(await res.json());
-			listenRetryMS = listenRetryMinMS;
 			return true;
 		} catch {
 			return false;
@@ -920,19 +926,21 @@ export function createNowPlayingRuntime({
 	function watchServer() {
 		refreshInfo().then((up) => {
 			if (!up) {
-				bumpListenRetry();
+				watchDelayMS = Math.min(Math.max(watchDelayMS, listenRetryMinMS) * 2, listenRetryMaxMS);
+			} else {
+				watchDelayMS = watchWhenLiveMS;
 			}
 			return refreshQueue();
 		}).finally(() => {
-			if (wantPlay && (!icePlaying() || iceStuck() || player.ended || player.error)) {
+			if (wantPlay && !listenLock && (!icePlaying() || iceStuck() || player.ended || player.error)) {
 				scheduleResume();
 			}
-			watchTimer = window.setTimeout(watchServer, icePlaying() && !iceStuck() ? watchWhenLiveMS : listenRetryMS);
+			watchTimer = window.setTimeout(watchServer, watchDelayMS);
 		});
 	}
 
 	function kickWatch() {
-		listenRetryMS = listenRetryMinMS;
+		watchDelayMS = watchWhenLiveMS;
 		if (watchTimer) {
 			window.clearTimeout(watchTimer);
 			watchTimer = 0;
@@ -952,7 +960,10 @@ export function createNowPlayingRuntime({
 			return;
 		}
 		syncPlayButton();
-		if (!iceBusy() || iceStuck()) {
+		if (listenLock || (iceBusy() && !iceStuck())) {
+			return;
+		}
+		if (player.ended || iceState() === "stopped") {
 			scheduleResume();
 		}
 	});

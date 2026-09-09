@@ -34,27 +34,12 @@ func EncodeID3v2(source *ffmpeg.Metadata, positionMS int64) []byte {
 	if source.Genre != "" {
 		tag.SetGenre(source.Genre)
 	}
-	// ID3 year is a string; prefer Date, then a numeric Year from FFmpeg.
-	date := source.Date
-	if date == "" && source.Year > 0 {
-		date = strconv.Itoa(source.Year)
+	if source.Year > 0 {
+		tag.SetYear(strconv.Itoa(source.Year))
 	}
-	if date != "" {
-		tag.SetYear(date)
+	if source.TrackNumber > 0 {
+		addTextFrame(tag, "TRCK", strconv.Itoa(source.TrackNumber))
 	}
-	addTextFrame(tag, "TCOM", source.Composer)
-	addTextFrame(tag, "TPE2", source.AlbumArtist)
-	addTextFrame(tag, "TCOP", source.Copyright)
-	track := source.Track
-	if track == "" && source.TrackNumber > 0 {
-		track = strconv.Itoa(source.TrackNumber)
-	}
-	addTextFrame(tag, "TRCK", track)
-	disc := source.Disc
-	if disc == "" && source.DiscNumber > 0 {
-		disc = strconv.Itoa(source.DiscNumber)
-	}
-	addTextFrame(tag, "TPOS", disc)
 	if length := source.PlayableDuration(); length > 0 {
 		// TLEN and DURATION_MS are the audible length after leading and
 		// trailing silence, not the source file duration.
@@ -103,10 +88,8 @@ func EncodeID3v2(source *ffmpeg.Metadata, positionMS int64) []byte {
 // art, so EncodeID3v2 can skip writing a preamble.
 func id3Empty(source *ffmpeg.Metadata) bool {
 	if source.Title != "" || source.Artist != "" || source.Album != "" ||
-		source.AlbumArtist != "" || source.Composer != "" || source.Genre != "" ||
-		source.Date != "" || source.Copyright != "" || source.Track != "" ||
-		source.Disc != "" || source.Year > 0 || source.TrackNumber > 0 ||
-		source.DiscNumber > 0 || source.PlayableDuration() > 0 {
+		source.Genre != "" || source.Year > 0 || source.TrackNumber > 0 ||
+		source.PlayableDuration() > 0 {
 		return false
 	}
 	return source.Artwork == nil || len(source.Artwork.Data) == 0

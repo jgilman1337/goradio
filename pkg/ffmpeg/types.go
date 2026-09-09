@@ -16,22 +16,8 @@ type Metadata struct {
 	TrackNumber int `json:"track_number" yaml:"track_number" mapstructure:"track_number"`
 	// Genre is the genre of the media file.
 	Genre string `json:"genre" yaml:"genre" mapstructure:"genre"`
-	// AlbumArtist is the album artist tag, when it differs from Artist.
-	AlbumArtist string `json:"album_artist" yaml:"album_artist" mapstructure:"album_artist"`
-	// Composer is the composer tag.
-	Composer string `json:"composer" yaml:"composer" mapstructure:"composer"`
-	// Copyright is the copyright tag.
-	Copyright string `json:"copyright" yaml:"copyright" mapstructure:"copyright"`
-	// Date is the original date tag from the source file.
-	Date string `json:"date" yaml:"date" mapstructure:"date"`
-	// Track is the raw track tag, such as "8/13".
-	Track string `json:"track" yaml:"track" mapstructure:"track"`
-	// Disc is the raw disc tag, such as "1/1".
-	Disc string `json:"disc" yaml:"disc" mapstructure:"disc"`
 	// Year is the year of the media file.
 	Year int `json:"year" yaml:"year" mapstructure:"year"`
-	// DiscNumber is the parsed disc number.
-	DiscNumber int `json:"disc_number" yaml:"disc_number" mapstructure:"disc_number"`
 	// Duration is the duration of the media file.
 	Duration time.Duration `json:"duration" yaml:"duration" mapstructure:"duration"`
 
@@ -40,11 +26,11 @@ type Metadata struct {
 	// Silence is the surrounding silence intervals for the media file.
 	Silence *Silence `json:"silence" yaml:"silence" mapstructure:"silence"`
 
-	// Path is the path of the media file.
+	// Path is the filesystem path of the source file.
 	Path string `json:"path" yaml:"path" mapstructure:"path"`
-	// Filename is the filename of the media file.
+	// Filename is the base name of Path, not a second copy of Path.
 	Filename string `json:"filename" yaml:"filename" mapstructure:"filename"`
-	// MimeType is the MIME type of the media file.
+	// MimeType is the station stream MIME type this song is encoded as.
 	MimeType string `json:"mime_type" yaml:"mime_type" mapstructure:"mime_type"`
 	// PlaybackFailed is true when the encoder could not play this file.
 	// Previous-queue entries use it so clients can show that the track did not air.

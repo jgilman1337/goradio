@@ -17,6 +17,8 @@ type Config struct {
 	NextQueueSize int
 	// Artwork is optional station fallback cover copied onto songs that have none.
 	Artwork *ffmpeg.Artwork
+	// StreamMime is the station /listen Content-Type stamped onto each song.
+	StreamMime string
 	// IsAudioFile reports whether a file extension is a playable audio type.
 	IsAudioFile func(ext string) bool
 }
@@ -39,6 +41,8 @@ type Queue struct {
 	songDir string
 	// artwork is station fallback cover copied onto songs without art.
 	artwork *ffmpeg.Artwork
+	// streamMime is the station output MIME type copied onto queued songs.
+	streamMime string
 	// isAudioFile reports whether a path extension is playable.
 	isAudioFile func(ext string) bool
 	// prevQueueSize is the configured previous-queue capacity.
@@ -69,6 +73,7 @@ func New(config Config) *Queue {
 	return &Queue{
 		songDir:       config.SongDir,
 		artwork:       config.Artwork,
+		streamMime:    config.StreamMime,
 		isAudioFile:   config.IsAudioFile,
 		prevQueueSize: config.PrevQueueSize,
 		nextQueueSize: config.NextQueueSize,

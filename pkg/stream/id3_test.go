@@ -17,17 +17,11 @@ import (
 // EncodeID3v2 and ParseReader, including POSITION_MS as TXXX.
 func TestEncodeID3v2RoundTrip(t *testing.T) {
 	raw := EncodeID3v2(&ffmpeg.Metadata{
-		Title:       "O, Meile",
-		Artist:      "Linksmučiai",
-		Album:       "Duokim Gazo",
-		AlbumArtist: "Linksmučiai",
-		Composer:    "Anon",
-		Genre:       "Folk",
-		Date:        "2012",
-		Copyright:   "2012 Example",
-		Track:       "8/13",
-		Disc:        "1/1",
-		Duration:    180 * time.Second,
+		Title:    "O, Meile",
+		Artist:   "Linksmučiai",
+		Album:    "Duokim Gazo",
+		Genre:    "Folk",
+		Duration: 180 * time.Second,
 	}, 90000)
 	if len(raw) == 0 {
 		t.Fatal("expected ID3 tag bytes")
@@ -42,14 +36,6 @@ func TestEncodeID3v2RoundTrip(t *testing.T) {
 	}
 	if tag.Genre() != "Folk" {
 		t.Fatalf("genre = %q, want Folk", tag.Genre())
-	}
-	gotTrack := textFrame(t, tag, "TRCK")
-	if gotTrack != "8/13" {
-		t.Fatalf("track = %q, want 8/13", gotTrack)
-	}
-	gotComposer := textFrame(t, tag, "TCOM")
-	if gotComposer != "Anon" {
-		t.Fatalf("composer = %q, want Anon", gotComposer)
 	}
 	gotLen := textFrame(t, tag, "TLEN")
 	if gotLen != "180000" {

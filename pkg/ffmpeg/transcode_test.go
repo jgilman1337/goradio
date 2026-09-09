@@ -124,18 +124,12 @@ func TestSongMetadataArgsPlayableDurationForAllFormats(t *testing.T) {
 // as FFmpeg metadata and that ID3v2 version 4 is used only for MP3.
 func TestTranscodeKwArgsWritesSongTags(t *testing.T) {
 	source := &Metadata{
-		Path:        "track.mp3",
-		Duration:    time.Minute,
-		Title:       "O, Meile",
-		Artist:      "Linksmučiai",
-		Album:       "Duokim Gazo",
-		AlbumArtist: "Linksmučiai",
-		Composer:    "Anon",
-		Genre:       "Folk",
-		Copyright:   "2012 Example",
-		Date:        "2012-03-01",
-		Track:       "8/13",
-		Disc:        "1/1",
+		Path:     "track.mp3",
+		Duration: time.Minute,
+		Title:    "O, Meile",
+		Artist:   "Linksmučiai",
+		Album:    "Duokim Gazo",
+		Genre:    "Folk",
 	}
 	mp3, err := transcodeKwArgs(source, TranscodeOptions{
 		Format:     atypes.FormatMP3,
@@ -153,13 +147,7 @@ func TestTranscodeKwArgsWritesSongTags(t *testing.T) {
 		"title=O, Meile",
 		"artist=Linksmučiai",
 		"album=Duokim Gazo",
-		"album_artist=Linksmučiai",
-		"composer=Anon",
 		"genre=Folk",
-		"copyright=2012 Example",
-		"date=2012-03-01",
-		"track=8/13",
-		"disc=1/1",
 		"duration=60.000000",
 		"duration_ms=60000",
 	}

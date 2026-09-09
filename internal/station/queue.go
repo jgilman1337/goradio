@@ -33,5 +33,14 @@ func NewQueueFromManifest(manifest *Manifest) *queue.Queue {
 		NextQueueSize: nextQueueSize,
 		Artwork:       artwork,
 		IsAudioFile:   atypes.IsValidExtension,
+		StreamMime:    streamMimeFromManifest(manifest),
 	})
+}
+
+// streamMimeFromManifest is the /listen Content-Type listeners receive.
+func streamMimeFromManifest(manifest *Manifest) string {
+	if manifest == nil || manifest.AudioStream == nil {
+		return ""
+	}
+	return manifest.AudioStream.Format.MimeType()
 }

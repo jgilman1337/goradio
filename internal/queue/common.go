@@ -43,6 +43,10 @@ func (q *Queue) finalizeSong(song *Song) {
 	// that is about to be replaced by station fallback.
 	q.ensureArtwork(song)
 	ensureMetadata(song)
+	if q.streamMime != "" {
+		// Listeners hear the station codec, not the library file container.
+		song.MimeType = q.streamMime
+	}
 }
 
 // ensureArtwork copies station fallback onto a song that has no art.
@@ -67,20 +71,17 @@ func hasArtwork(art *ffmpeg.Artwork) bool {
 // ensureMetadata fills missing tags so every queued song has title, artist,
 // album, genre, year, track number, and Path. Title and artist prefer the
 // filename when those tags are empty; artist then falls back to "Unknown Artist".
-// Path and Filename are mirrored if only one is set so HTTP can copy Path.
-// Idempotent so Play can move a song from next to current without changing
-// already-stamped values.
+// Path is the full filesystem path. Filename is only the base name so HTTP
+// never repeats Path. Path and Filename are filled from whichever is set.
 func ensureMetadata(song *Song) {
 	if song == nil {
 		return
 	}
-	// Mirror Path and Filename so HTTP can copy Path regardless of which
-	// field Analyze or tests populated.
 	if song.Path == "" {
 		song.Path = song.Filename
 	}
-	if song.Filename == "" {
-		song.Filename = song.Path
+	if name := songFilename(song); name != "" {
+		song.Filename = name
 	}
 	if missing(song.Title) {
 		if name := songFilename(song); name != "" {
@@ -178,10 +179,7 @@ func resolveSong(path string, artwork *ffmpeg.Artwork) (*Song, error) {
 	}
 
 	song.Path = path
-	if song.Filename == "" {
-		// Analyze sometimes omits Filename; HTTP and exclusion maps use Path.
-		song.Filename = path
-	}
+	song.Filename = filepath.Base(path)
 
 	song.Artwork, err = resolveArtwork(song.Artwork, artwork)
 	if err != nil {
