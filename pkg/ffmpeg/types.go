@@ -1,6 +1,7 @@
 package ffmpeg
 
 import (
+	"encoding/json"
 	"time"
 )
 
@@ -19,7 +20,7 @@ type Metadata struct {
 	// Year is the year of the media file.
 	Year int `json:"year" yaml:"year" mapstructure:"year"`
 	// Duration is the duration of the media file.
-	Duration time.Duration `json:"duration" yaml:"duration" mapstructure:"duration"`
+	Duration time.Duration `json:"-" yaml:"duration" mapstructure:"duration"`
 
 	// Artwork is the artwork of the media file.
 	Artwork *Artwork `json:"artwork" yaml:"artwork" mapstructure:"artwork"`
@@ -52,9 +53,68 @@ type Artwork struct {
 // Silence represents the surrounding silence intervals for a media file.
 type Silence struct {
 	// SilenceStart is when leading silence ends and audible content begins.
-	SilenceStart time.Duration `json:"silence_start" yaml:"silence_start" mapstructure:"silence_start"`
+	SilenceStart time.Duration `json:"-" yaml:"silence_start" mapstructure:"silence_start"`
 	// SilenceEnd is when trailing silence begins and audible content ends.
-	SilenceEnd time.Duration `json:"silence_end" yaml:"silence_end" mapstructure:"silence_end"`
+	SilenceEnd time.Duration `json:"-" yaml:"silence_end" mapstructure:"silence_end"`
+}
+
+// MarshalJSON writes silence timestamps as milliseconds instead of the raw
+// nanosecond representation used internally by time.Duration.
+func (s Silence) MarshalJSON() ([]byte, error) {
+	return json.Marshal(struct {
+		SilenceStartMS int64 `json:"silence_start_ms"`
+		SilenceEndMS   int64 `json:"silence_end_ms"`
+	}{
+		SilenceStartMS: s.SilenceStart.Milliseconds(),
+		SilenceEndMS:   s.SilenceEnd.Milliseconds(),
+	})
+}
+
+// UnmarshalJSON reads millisecond silence timestamps into time.Duration
+// values used by the analysis and playback code.
+func (s *Silence) UnmarshalJSON(data []byte) error {
+	var encoded struct {
+		SilenceStartMS int64 `json:"silence_start_ms"`
+		SilenceEndMS   int64 `json:"silence_end_ms"`
+	}
+	if err := json.Unmarshal(data, &encoded); err != nil {
+		return err
+	}
+	s.SilenceStart = time.Duration(encoded.SilenceStartMS) * time.Millisecond
+	s.SilenceEnd = time.Duration(encoded.SilenceEndMS) * time.Millisecond
+	return nil
+}
+
+// MarshalJSON writes media duration as milliseconds while preserving the
+// internal time.Duration representation for calculations.
+func (m Metadata) MarshalJSON() ([]byte, error) {
+	type metadataJSON Metadata
+
+	return json.Marshal(struct {
+		metadataJSON
+		DurationMS int64 `json:"duration_ms"`
+	}{
+		metadataJSON: metadataJSON(m),
+		DurationMS:   m.Duration.Milliseconds(),
+	})
+}
+
+// UnmarshalJSON reads millisecond media duration into the time.Duration used
+// by the analysis and playback code.
+func (m *Metadata) UnmarshalJSON(data []byte) error {
+	type metadataJSON Metadata
+	var encoded struct {
+		*metadataJSON
+		DurationMS *int64 `json:"duration_ms"`
+	}
+	encoded.metadataJSON = (*metadataJSON)(m)
+	if err := json.Unmarshal(data, &encoded); err != nil {
+		return err
+	}
+	if encoded.DurationMS != nil {
+		m.Duration = time.Duration(*encoded.DurationMS) * time.Millisecond
+	}
+	return nil
 }
 
 // PlaybackBounds returns the audible start and end of the media file.

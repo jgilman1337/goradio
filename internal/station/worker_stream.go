@@ -60,7 +60,7 @@ func (s *Station) runStreamWorker() {
 		}
 		if path == "" {
 			// Analyze never resolved a file; skip so the queue can advance.
-			s.skipUnplayable(nil, opusHeaders, false, errors.New("empty audio path"))
+			s.skipUnplayable(nil, errors.New("empty audio path"))
 			source = nil
 			currentPath = ""
 			published = false
@@ -88,7 +88,7 @@ func (s *Station) runStreamWorker() {
 			})
 			if err != nil {
 				// Unreadable source; mark failed and try the next queue item.
-				s.skipUnplayable(nil, opusHeaders, false, err)
+				s.skipUnplayable(nil, err)
 				currentPath = ""
 				published = false
 				clock.reset()
@@ -140,7 +140,7 @@ func (s *Station) runStreamWorker() {
 		// capped, so waitUntilPlayhead would return immediately).
 		if published && s.Playhead != nil {
 			if total := s.Playhead.TotalLength(); total > 0 && s.Playhead.Position() >= total {
-				s.finishCurrentSong(source, opusHeaders)
+				s.finishCurrentSong(source)
 				source = nil
 				currentPath = ""
 				published = false
@@ -150,9 +150,9 @@ func (s *Station) runStreamWorker() {
 		}
 		if err == io.EOF || errors.Is(err, io.ErrUnexpectedEOF) {
 			if !published {
-				s.skipUnplayable(source, opusHeaders, false, errors.New("ffmpeg produced no audio"))
+				s.skipUnplayable(source, errors.New("ffmpeg produced no audio"))
 			} else {
-				s.finishCurrentSong(source, opusHeaders)
+				s.finishCurrentSong(source)
 			}
 			source = nil
 			currentPath = ""
@@ -161,7 +161,7 @@ func (s *Station) runStreamWorker() {
 			continue
 		}
 		if err != nil {
-			s.skipUnplayable(source, opusHeaders, published, err)
+			s.skipUnplayable(source, err)
 			source = nil
 			currentPath = ""
 			published = false
@@ -208,16 +208,15 @@ func (s *Station) publishEncoded(chunk []byte, opusHeaders *stream.OpusPreamble,
 }
 
 // finishCurrentSong closes the encoder and advances the queue after a full song.
-func (s *Station) finishCurrentSong(source io.Closer, opusHeaders *stream.OpusPreamble) {
+func (s *Station) finishCurrentSong(source io.Closer) {
 	if source != nil {
 		source.Close()
 	}
-	s.publishOpusEOS(opusHeaders)
 	s.advanceAfterSong()
 }
 
 // skipUnplayable marks the current song failed and tries to move to the next.
-func (s *Station) skipUnplayable(source io.Closer, opusHeaders *stream.OpusPreamble, published bool, reason error) {
+func (s *Station) skipUnplayable(source io.Closer, reason error) {
 	if source != nil {
 		source.Close()
 	}
@@ -228,21 +227,8 @@ func (s *Station) skipUnplayable(source io.Closer, opusHeaders *stream.OpusPream
 	} else {
 		logger.Warn("song failed to play", "error", reason)
 	}
-	if published {
-		s.publishOpusEOS(opusHeaders)
-	}
 	if !s.advanceAfterSong() {
 		time.Sleep(streamPollInterval)
-	}
-}
-
-// publishOpusEOS writes an Ogg end-of-stream page so players finish the song cleanly.
-func (s *Station) publishOpusEOS(opusHeaders *stream.OpusPreamble) {
-	if s.Stream == nil || opusHeaders == nil {
-		return
-	}
-	if eos := opusHeaders.EndOfStream(); len(eos) > 0 {
-		s.Stream.Publish(eos)
 	}
 }
 

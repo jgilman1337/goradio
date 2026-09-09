@@ -89,11 +89,9 @@ func encodeOggPage(headerType byte, granule uint64, serial, seq uint32, packet [
 	return buf
 }
 
-// oggCRC computes the Ogg CRC-32 of a page, treating the checksum field itself
-// as zeros so the value is independent of whatever placeholder is already there.
-func oggCRC(page []byte) uint32 {
-	// The Ogg polynomial matches libogg / mccoyst/ogg; the table is rebuilt
-	// per call because this path is cold (header rewrite, not live audio).
+// oggCRCTable is the RFC 3533 CRC-32 table, shared by header rewrites and
+// per-listener granule rebasing on the live /listen path.
+var oggCRCTable = func() [256]uint32 {
 	var table [256]uint32
 	const poly = 0x04c11db7
 	for i := range table {
@@ -107,14 +105,19 @@ func oggCRC(page []byte) uint32 {
 		}
 		table[i] = r
 	}
+	return table
+}()
 
+// oggCRC computes the Ogg CRC-32 of a page, treating the checksum field itself
+// as zeros so the value is independent of whatever placeholder is already there.
+func oggCRC(page []byte) uint32 {
 	// Zero the CRC bytes (offset 22–25) before folding so a second pass
 	// over an already-checksummed page still yields the same result.
 	zeroed := append([]byte(nil), page...)
 	zeroed[22], zeroed[23], zeroed[24], zeroed[25] = 0, 0, 0, 0
 	var crc uint32
 	for _, v := range zeroed {
-		crc = (crc << 8) ^ table[byte(crc>>24)^v]
+		crc = (crc << 8) ^ oggCRCTable[byte(crc>>24)^v]
 	}
 	return crc
 }

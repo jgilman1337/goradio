@@ -151,10 +151,10 @@ func TestHTTPStreamOpusStartsOnFreshPageAcrossChunks(t *testing.T) {
 	s.Publish(fresh[:len(fresh)/2])
 	s.Publish(fresh[len(fresh)/2:])
 
-	want := concat(head, fresh)
+	want := rebaseOpusGranules(concat(head, fresh), &opusJoinClock{})
 	body := readStreamPrefix(t, s, len(want))
 	if string(body) != string(want) {
-		t.Fatalf("late join got %d bytes, want preamble plus the first complete audio page", len(body))
+		t.Fatalf("late join got %d bytes, want preamble plus a granule-zero audio page", len(body))
 	}
 }
 

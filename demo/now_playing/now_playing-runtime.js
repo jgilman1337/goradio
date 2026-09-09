@@ -65,6 +65,7 @@ export function createNowPlayingRuntime({
 	let listenRetryMS = listenRetryMinMS;
 	let listenStartedAt = 0;
 	let listenLock = false;
+	let heardPlay = false;
 	let watchTimer = 0;
 	let watchDelayMS = watchWhenLiveMS;
 
@@ -327,10 +328,9 @@ export function createNowPlayingRuntime({
 	}
 
 	function syncPlayButton() {
-		const playing = ice && (ice.state === "playing" || ice.state === "loading" || ice.state === "retrying");
-		const paused = !playing && player.paused;
-		playBtn.hidden = !paused;
-		playBtn.setAttribute("aria-label", paused ? "Play" : "Pause");
+		const playing = ice && ice.state === "playing";
+		playBtn.hidden = playing;
+		playBtn.setAttribute("aria-label", playing ? "Pause" : "Play");
 	}
 
 	function setStreamCover(pic) {
@@ -674,6 +674,28 @@ export function createNowPlayingRuntime({
 		return iceBusy() && listenStartedAt > 0 && Date.now() - listenStartedAt > listenStuckMS;
 	}
 
+	function snapToPlayable() {
+		if (!player || player.buffered.length === 0) {
+			return;
+		}
+		try {
+			const start = player.buffered.start(0);
+			const end = player.buffered.end(player.buffered.length - 1);
+			if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) {
+				return;
+			}
+			if (player.currentTime < start) {
+				player.currentTime = start;
+				return;
+			}
+			if (end - player.currentTime > 2) {
+				player.currentTime = Math.max(start, end - 0.75);
+			}
+		} catch {
+			// currentTime cannot be set until the element has a timeline.
+		}
+	}
+
 	function noteListenAlive() {
 		listenRetryMS = listenRetryMinMS;
 		listenStartedAt = 0;
@@ -703,58 +725,14 @@ export function createNowPlayingRuntime({
 		}
 	}
 
-	// IcecastMetadataPlayer html5 abort()s the audio element on stop/reconnect.
-	// Ogg EOS at a song boundary also ends the element; play() on that
-	// instance will not fetch the next track. Tear it down and /listen again.
-	function scheduleResume() {
-		if (!wantPlay || catchingUp || listenLock) {
-			return;
-		}
-		if (iceBusy() && !iceStuck()) {
-			return;
-		}
-		if (icePlaying() && !player.paused && !player.ended && !iceStuck()) {
-			return;
-		}
-		if (resumeTimer) {
-			return;
-		}
-		resumeTimer = window.setTimeout(() => {
-			resumeTimer = 0;
-			if (!wantPlay || catchingUp || listenLock) {
-				return;
-			}
-			if (iceBusy() && !iceStuck()) {
-				return;
-			}
-			if (icePlaying() && !player.paused && !player.ended && !iceStuck()) {
-				return;
-			}
-			reconnectListen();
-		}, listenRetryMS);
-	}
-
+	// Same control path as the official IcecastMetadataPlayer demo Play
+	// button: stop the current instance, construct a new player, play().
+	// https://eshaz.github.io/icecast-metadata-js/demo.html
 	function reconnectListen() {
-		if (listenLock && !iceStuck()) {
+		if (!wantPlay) {
 			return;
 		}
-		listenLock = true;
-		const prev = ice;
-		ice = null;
-		resetTagBuffer();
-		hasStreamTags = false;
-		streamClockSynced = false;
-		pendingIdentity = null;
-		setStreamCover(null);
-		renderNowPlaying();
-		stopIce(prev).then(() => {
-			if (wantPlay) {
-				startAudio();
-			} else {
-				listenLock = false;
-				catchingUp = false;
-			}
-		});
+		startAudio();
 	}
 
 	function maybeCatchUp() {
@@ -790,11 +768,10 @@ export function createNowPlayingRuntime({
 		}
 		ice = new IcecastMetadataPlayer(listenURL, {
 			audioElement: player,
-			metadataTypes: isOpus ? ["ogg"] : [],
-			icyDetectionTimeout: 0,
-			playbackMethod: isOpus ? "html5" : "mediasource",
+			metadataTypes: isOpus ? ["ogg"] : ["icy"],
+			playbackMethod: "mediasource",
 			enableCodecUpdate: true,
-			retryTimeout: 24 * 60 * 60,
+			bufferLength: 1,
 			onMetadata: applyIcecastMetadata,
 			onStream: (data) => {
 				let chunk = data && (data.stream || data);
@@ -804,11 +781,14 @@ export function createNowPlayingRuntime({
 					chunk = new Uint8Array(chunk.buffer, chunk.byteOffset, chunk.byteLength);
 				}
 				appendTagBytes(chunk);
+				snapToPlayable();
 			},
 			onPlay: () => {
 				catchingUp = false;
 				listenLock = false;
+				heardPlay = true;
 				noteListenAlive();
+				snapToPlayable();
 				unfreezeClock();
 				syncPlayButton();
 			},
@@ -818,18 +798,23 @@ export function createNowPlayingRuntime({
 					freezeClock();
 					return;
 				}
-				scheduleResume();
-			},
-			onRetryTimeout: () => {
-				syncPlayButton();
-				scheduleResume();
+				// Play() itself stops any previous attempt; ignore that.
+				// After real playback, EOS/stop means start a new instance
+				// the same way the official demo Play button does.
+				if (heardPlay) {
+					heardPlay = false;
+					window.setTimeout(() => {
+						if (wantPlay) {
+							startAudio();
+						}
+					}, 0);
+				}
 			},
 			onError: (message, err) => {
 				if (isIgnorableStreamError(message, err)) {
 					return;
 				}
 				console.error("stream", message, err || "");
-				scheduleResume();
 			},
 		});
 		return ice;
@@ -838,6 +823,7 @@ export function createNowPlayingRuntime({
 	function startAudio() {
 		wantPlay = true;
 		listenLock = true;
+		heardPlay = false;
 		if (resumeTimer) {
 			window.clearTimeout(resumeTimer);
 			resumeTimer = 0;
@@ -846,44 +832,37 @@ export function createNowPlayingRuntime({
 			syncClockToStation();
 		}
 		listenStartedAt = Date.now();
-		ensureIcecastPlayer().play().then(() => {
-			listenLock = false;
-			noteListenAlive();
-			syncPlayButton();
-		}).catch(() => {
-			listenLock = false;
-			catchingUp = false;
-			syncPlayButton();
-			if (!wantPlay) {
-				return;
-			}
-			bumpListenRetry();
-			const prev = ice;
-			ice = null;
-			stopIce(prev).then(() => {
-				scheduleResume();
+		const prev = ice;
+		ice = null;
+		resetTagBuffer();
+		const playNow = () => {
+			ensureIcecastPlayer().play().then(() => {
+				listenLock = false;
+				noteListenAlive();
+				syncPlayButton();
+			}).catch(() => {
+				listenLock = false;
+				catchingUp = false;
+				syncPlayButton();
 			});
-		});
+		};
+		if (prev) {
+			stopIce(prev).then(playNow);
+		} else {
+			playNow();
+		}
 	}
 
 	function toggleAudio() {
-		if (icePlaying()) {
+		if (ice && ice.state === "playing") {
 			wantPlay = false;
+			heardPlay = false;
 			listenLock = false;
-			if (resumeTimer) {
-				window.clearTimeout(resumeTimer);
-				resumeTimer = 0;
-			}
-			if (ice) {
-				stopIce(ice);
-			} else {
-				player.pause();
-			}
+			stopIce(ice);
 			freezeClock();
 			syncPlayButton();
 			return;
 		}
-		wantPlay = true;
 		if (liveSnap) {
 			applySnapshot(liveSnap);
 		}
@@ -894,9 +873,6 @@ export function createNowPlayingRuntime({
 		paintClock();
 		maybeCatchUp();
 		maybeFlushPending();
-		if (wantPlay && !catchingUp && !listenLock && (player.ended || iceState() === "stopped")) {
-			scheduleResume();
-		}
 		requestAnimationFrame(tick);
 	}
 
@@ -932,9 +908,6 @@ export function createNowPlayingRuntime({
 			}
 			return refreshQueue();
 		}).finally(() => {
-			if (wantPlay && !listenLock && (!icePlaying() || iceStuck() || player.ended || player.error)) {
-				scheduleResume();
-			}
 			watchTimer = window.setTimeout(watchServer, watchDelayMS);
 		});
 	}
@@ -950,37 +923,17 @@ export function createNowPlayingRuntime({
 
 	coverEl.addEventListener("click", toggleAudio);
 	player.addEventListener("play", () => {
+		snapToPlayable();
 		unfreezeClock();
 		syncPlayButton();
 	});
+	player.addEventListener("canplay", snapToPlayable);
+	player.addEventListener("progress", snapToPlayable);
 	player.addEventListener("pause", () => {
 		if (!wantPlay) {
 			freezeClock();
-			syncPlayButton();
-			return;
 		}
 		syncPlayButton();
-		if (listenLock || (iceBusy() && !iceStuck())) {
-			return;
-		}
-		if (player.ended || iceState() === "stopped") {
-			scheduleResume();
-		}
-	});
-	player.addEventListener("ended", () => {
-		if (!iceBusy() || iceStuck()) {
-			scheduleResume();
-		}
-	});
-	player.addEventListener("stalled", () => {
-		if (!iceBusy() || iceStuck()) {
-			scheduleResume();
-		}
-	});
-	player.addEventListener("error", () => {
-		if (!iceBusy() || iceStuck()) {
-			scheduleResume();
-		}
 	});
 	window.addEventListener("unhandledrejection", (event) => {
 		if (isIgnorableStreamError("", event.reason)) {

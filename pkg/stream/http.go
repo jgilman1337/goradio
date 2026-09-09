@@ -23,10 +23,11 @@
 // Late joiners are handled the way Icecast does, because FFmpeg only writes
 // one sequential encode to a pipe. SetPreamble stores codec headers (Ogg
 // OpusHead/OpusTags, or an ID3v2 tag for MP3/AAC) and sends them to each new
-// client before live audio. At a song boundary Opus listeners receive an Ogg
-// EOS page, then new comment headers on the same HTTP body. MP3/AAC listeners
-// receive a new ID3v2 tag and the next frames without EOF. FFmpeg already
-// framed those bitstreams (`-f opus` / mp3 / adts).
+// client before live audio. Song boundaries do not emit an Ogg EOS page or
+// close the HTTP body: EOS means the entire media stream ended, not that one
+// track ended. MP3/AAC listeners receive a new ID3v2 tag and the next frames
+// without EOF. FFmpeg already framed those bitstreams (`-f opus` / mp3 /
+// adts).
 //
 // MP3 and AAC do not need stored headers. FFmpeg emits MPEG frames and ADTS,
 // each with its own sync word, so a new client receives the most recent
@@ -305,8 +306,9 @@ func (s *HTTPStream) Publish(audio []byte) {
 // SetPreamble stores codec headers that a late joiner needs before live
 // audio, such as Ogg Opus identification and comment pages. The bytes are
 // copied. Replacing a non-empty preamble also pushes it to listeners who are
-// already connected so they can follow a new logical stream at a song
-// boundary. An empty preamble clears the stored headers.
+// already connected so they can follow updated stream metadata at a song
+// boundary. It does not emit an end-of-stream marker. An empty preamble
+// clears the stored headers.
 func (s *HTTPStream) SetPreamble(p []byte) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -330,9 +332,9 @@ func (s *HTTPStream) SetPreamble(p []byte) {
 	}
 }
 
-// DisconnectListeners ends every current HTTP body once queued audio is
-// drained. Close uses this when the station stops. Song boundaries stay on
-// the same HTTP body: next-song headers are pushed with SetPreamble.
+// DisconnectListeners closes every current HTTP body. Close uses this when
+// the station stops. Song boundaries stay on the same HTTP body: next-song
+// headers are pushed with SetPreamble without emitting an EOS marker.
 func (s *HTTPStream) DisconnectListeners() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -409,12 +411,29 @@ func (s *HTTPStream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusOK)
 	flusher.Flush()
 
-	if len(intro) > 0 {
-		if _, err := out.Write(intro); err != nil {
-			// The client disconnected before live audio; drop this queue.
-			return
+	// One clock per /listen body so a late joiner's Ogg timestamps start at 0.
+	var joinClock opusJoinClock
+	writeAudio := func(audio []byte) error {
+		// Opus late joiners must not see the encoder's absolute granule clock.
+		if s.format == atypes.FormatOPUS {
+			audio = rebaseOpusGranules(audio, &joinClock)
+		}
+		// Rebase can drop a headers-only slice; skip the TCP write.
+		if len(audio) == 0 {
+			return nil
+		}
+		// The TCP write failed; stop rather than blocking Publish.
+		if _, err := out.Write(audio); err != nil {
+			return err
 		}
 		flusher.Flush()
+		return nil
+	}
+
+	if len(intro) > 0 {
+		if err := writeAudio(intro); err != nil {
+			return
+		}
 	}
 
 	// The loop continues until the request is canceled, the client disconnects,
@@ -445,14 +464,10 @@ func (s *HTTPStream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 		// Write hands the encoded bytes to net/http, which sends them over
 		// the response's underlying TCP connection.
-		if _, err := out.Write(audio); err != nil {
+		if err := writeAudio(audio); err != nil {
 			// The TCP write failed; stop rather than blocking Publish.
 			return
 		}
-
-		// Make this chunk available to the browser immediately instead of
-		// waiting for net/http's normal response buffering.
-		flusher.Flush()
 	}
 }
 

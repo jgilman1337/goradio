@@ -14,7 +14,7 @@
 				<span></span>
 			</button>
 		</div>
-		<audio id="player" preload="auto"></audio>
+		<audio id="player" preload="auto" autoplay></audio>
 		<script src="./vendor/icecast-metadata-player-1.17.13.main.min.js"></script>
 		<div class="progress">
 			<div class="bar">
@@ -59,6 +59,7 @@
 			});
 
 			async function boot() {
+				runtime.startAudio();
 				try {
 					const info = await fetch(baseURL + "/info").then((res) => res.json());
 					runtime.setInfo(info);
@@ -66,7 +67,6 @@
 					runtime.setInfo(null);
 				}
 				runtime.refreshQueue();
-				runtime.startAudio();
 				requestAnimationFrame(runtime.tick);
 			}
 
