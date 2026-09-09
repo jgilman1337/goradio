@@ -1,10 +1,13 @@
 package queue
 
 import (
+	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 
 	iopkg "github.com/jgilman1337/goradio/pkg/io"
+	"github.com/jgilman1337/goradio/pkg/ringbuffer"
 )
 
 // FillNextQueue loads songs until the next-song queue is full.
@@ -19,24 +22,16 @@ func (q *Queue) FillNextQueue() error {
 	return nil
 }
 
-// LoadNext picks a song from the station data directory, resolves its metadata,
-// and enqueues it in the next-song buffer.
+// LoadNext scans the library, drops queued paths that vanished, then enqueues
+// a song that is not on the playhead or already in the next queue.
 func (q *Queue) LoadNext() error {
-	// Walk the station data directory recursively and return compatible audio file paths.
-	songs, err := iopkg.WalkRecursive(q.songDir, func(path string) bool {
-		if q.isAudioFile == nil {
-			return false
-		}
-		return q.isAudioFile(filepath.Ext(path))
-	})
+	songs, err := q.listSongPaths()
 	if err != nil {
-		return fmt.Errorf("station: walk songs: %w", err)
+		return err
 	}
 
-	// If there are no songs, return an error.
-	if len(songs) == 0 {
-		return ErrNoSongs
-	}
+	// Drop files that were deleted since the last scan before picking.
+	q.dropMissingSongs(libraryPathSet(songs))
 
 	// Pick a song from the list of songs.
 	path, err := q.PickSongPath(songs)
@@ -59,29 +54,33 @@ func (q *Queue) LoadNext() error {
 	return nil
 }
 
+// ReconcileLibrary scans the data directory, removes queued songs whose files
+// are gone, and errors when the live library cannot fill the playhead and next
+// queue without repeats.
+func (q *Queue) ReconcileLibrary() (dropped bool, err error) {
+	songs, err := q.listSongPaths()
+	if err != nil {
+		return false, err
+	}
+	dropped = q.dropMissingSongs(libraryPathSet(songs))
+	return dropped, q.checkLibrarySize(songs)
+}
+
 // PickSongPath selects the next song path from songs without resolving metadata.
+// It refuses any path already on the playhead or in the next queue. A library
+// smaller than one playhead slot plus the next-queue length is an error.
 func (q *Queue) PickSongPath(songs []string) (string, error) {
-	// If the recent song ratio is not met, exclude recent songs.
-	candidates := songs
-	if ShouldExcludeRecent(len(songs), q.prevQueueSize, q.nextQueueSize) {
-		// Get the recent song paths.
-		excluded := q.recentSongPaths()
-
-		// Filter the songs to exclude recent songs.
-		filtered := make([]string, 0, len(songs))
-		for _, path := range songs {
-			if !excluded[path] {
-				filtered = append(filtered, path)
-			}
-		}
-
-		// If there are any remaining songs, use them as candidates.
-		if len(filtered) > 0 {
-			candidates = filtered
-		}
+	if err := q.checkLibrarySize(songs); err != nil {
+		return "", err
 	}
 
-	// Pick a random song from the candidates.
+	// Never choose the playing song or anything already queued to play.
+	candidates := filterExcludedPaths(songs, q.excludedPickPaths())
+	if len(candidates) == 0 {
+		return "", fmt.Errorf("%w: every library path is on the playhead or in the next queue", ErrTooFewSongs)
+	}
+
+	// Pick a random song from the remaining files.
 	index, err := randomIndex(len(candidates))
 	if err != nil {
 		return "", err
@@ -90,33 +89,143 @@ func (q *Queue) PickSongPath(songs []string) (string, error) {
 	return candidates[index], nil
 }
 
-// recentSongPaths returns the current, next, and previous song paths so
-// PickSongPath can avoid repeating them when the library is large enough.
-func (q *Queue) recentSongPaths() map[string]bool {
+// excludedPickPaths returns playhead and next-queue paths that must not be chosen.
+func (q *Queue) excludedPickPaths() map[string]bool {
 	q.mu.RLock()
 	defer q.mu.RUnlock()
 
-	// Create a map to store the recent song paths.
-	recent := make(map[string]bool)
+	excluded := make(map[string]bool)
 
-	// Add the current song to the map.
+	// Repeating the playhead song would air the same file back-to-back.
 	if path := songPath(q.CurrentSong); path != "" {
-		recent[path] = true
+		excluded[path] = true
 	}
 
-	// Add the next songs to the map.
+	// Upcoming slots already hold these paths.
 	for song := range q.NextSongs.All() {
 		if path := songPath(song); path != "" {
-			recent[path] = true
+			excluded[path] = true
 		}
 	}
 
-	// Add the previous songs to the map.
-	for song := range q.PrevSongs.All() {
-		if path := songPath(song); path != "" {
-			recent[path] = true
-		}
+	return excluded
+}
+
+// dropMissingSongs removes next and previous entries whose files are not in live.
+func (q *Queue) dropMissingSongs(live map[string]bool) bool {
+	if q.isAudioFile == nil {
+		// Tests that enqueue synthetic paths never scan a real library.
+		return false
 	}
 
-	return recent
+	q.mu.Lock()
+	defer q.mu.Unlock()
+
+	nextDropped := keepLiveSongs(q.NextSongs, live)
+	prevDropped := keepLiveSongs(q.PrevSongs, live)
+	return nextDropped || prevDropped
+}
+
+// keepLiveSongs rewrites buf to songs whose paths still exist in live.
+func keepLiveSongs(buf *ringbuffer.RingBuffer[*Song], live map[string]bool) bool {
+	if buf == nil {
+		return false
+	}
+
+	missing := false
+	for song := range buf.All() {
+		path := songPath(song)
+		if path != "" && !live[path] {
+			missing = true
+			break
+		}
+	}
+	if !missing {
+		return false
+	}
+
+	kept := make([]*Song, 0, buf.Length())
+	for {
+		song, err := buf.TryReadOne()
+		if err != nil {
+			break
+		}
+		if song == nil {
+			continue
+		}
+		path := songPath(song)
+		if path != "" && !live[path] {
+			continue
+		}
+		kept = append(kept, song)
+	}
+	for _, song := range kept {
+		if err := buf.TryWriteOne(song); err != nil {
+			return true
+		}
+	}
+	return true
+}
+
+// listSongPaths walks the station data directory for playable audio files.
+func (q *Queue) listSongPaths() ([]string, error) {
+	songs, err := iopkg.WalkRecursive(q.songDir, func(path string) bool {
+		if q.isAudioFile == nil {
+			// Tests that never set IsAudioFile have no playable files.
+			return false
+		}
+		return q.isAudioFile(filepath.Ext(path))
+	})
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, ErrNoSongs
+		}
+		return nil, fmt.Errorf("station: walk songs: %w", err)
+	}
+	return songs, nil
+}
+
+// checkLibrarySize errors when unique files cannot fill the playhead and next queue.
+func (q *Queue) checkLibrarySize(songs []string) error {
+	have := uniquePathCount(songs)
+	if have == 0 {
+		return ErrNoSongs
+	}
+	need := RequiredLibrarySize(q.nextQueueSize)
+	if have < need {
+		return fmt.Errorf("%w: have %d unique, need %d (1 playhead + next queue of %d)", ErrTooFewSongs, have, need, q.nextQueueSize)
+	}
+	return nil
+}
+
+// libraryPathSet is a set of filesystem paths from a library scan.
+func libraryPathSet(songs []string) map[string]bool {
+	live := make(map[string]bool, len(songs))
+	for _, path := range songs {
+		if path == "" {
+			continue
+		}
+		live[path] = true
+	}
+	return live
+}
+
+// uniquePathCount is the number of distinct filesystem paths in songs.
+func uniquePathCount(songs []string) int {
+	return len(libraryPathSet(songs))
+}
+
+// filterExcludedPaths keeps library paths that are not in excluded.
+func filterExcludedPaths(songs []string, excluded map[string]bool) []string {
+	if len(songs) == 0 {
+		return nil
+	}
+	filtered := make([]string, 0, len(songs))
+	for _, path := range songs {
+		if excluded[path] {
+			continue
+		}
+		filtered = append(filtered, path)
+	}
+	return filtered
 }

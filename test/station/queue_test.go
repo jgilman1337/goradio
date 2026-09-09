@@ -2,6 +2,7 @@ package station_test
 
 import (
 	"errors"
+	"os"
 	"path/filepath"
 	"runtime"
 	"testing"
@@ -13,50 +14,21 @@ import (
 	"github.com/jgilman1337/goradio/pkg/ffmpeg"
 )
 
-// TestShouldExcludeRecent documents when recent-song exclusion can actually fire.
-func TestShouldExcludeRecent(t *testing.T) {
-	tests := []struct {
-		name          string
-		songCount     int
-		prevQueueSize int
-		nextQueueSize int
-		want          bool
-	}{
-		{
-			name:          "disabled when next queue cannot reach ratio",
-			songCount:     10,
-			prevQueueSize: 5,
-			nextQueueSize: 10,
-			want:          false,
-		},
-		{
-			name:          "disabled when prev queue cannot reach ratio",
-			songCount:     10,
-			prevQueueSize: 10,
-			nextQueueSize: 5,
-			want:          false,
-		},
-		{
-			name:          "enabled when both queues meet ratio",
-			songCount:     13,
-			prevQueueSize: 10,
-			nextQueueSize: 10,
-			want:          true,
-		},
+// TestRequiredLibrarySize is one playhead slot plus the next-queue length.
+func TestRequiredLibrarySize(t *testing.T) {
+	if got := queue.RequiredLibrarySize(10); got != 11 {
+		t.Fatalf("RequiredLibrarySize(10) = %d, want 11", got)
 	}
-
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			got := queue.ShouldExcludeRecent(tc.songCount, tc.prevQueueSize, tc.nextQueueSize)
-			if got != tc.want {
-				t.Fatalf("ShouldExcludeRecent(...) = %t, want %t", got, tc.want)
-			}
-		})
+	if got := queue.RequiredLibrarySize(0); got != 1 {
+		t.Fatalf("RequiredLibrarySize(0) = %d, want 1", got)
+	}
+	if got := queue.RequiredLibrarySize(-3); got != 1 {
+		t.Fatalf("RequiredLibrarySize(-3) = %d, want 1", got)
 	}
 }
 
-// TestPickSongPathAvoidsRecentSongs picks a path that is not current, next, or prev.
-func TestPickSongPathAvoidsRecentSongs(t *testing.T) {
+// TestPickSongPathAvoidsPlayheadAndNext picks a path that is not current or next.
+func TestPickSongPathAvoidsPlayheadAndNext(t *testing.T) {
 	q := queue.New(queue.Config{PrevQueueSize: 2, NextQueueSize: 2})
 	q.CurrentSong = &queue.Song{Path: "current.mp3"}
 	q.NextSongs.TryWriteOne(&queue.Song{Path: "next.mp3"})
@@ -65,7 +37,6 @@ func TestPickSongPathAvoidsRecentSongs(t *testing.T) {
 	path, err := q.PickSongPath([]string{
 		"current.mp3",
 		"next.mp3",
-		"prev.mp3",
 		"fresh.mp3",
 	})
 	if err != nil {
@@ -76,17 +47,101 @@ func TestPickSongPathAvoidsRecentSongs(t *testing.T) {
 	}
 }
 
-// TestPickSongPathAllowsRepeatsWhenLibraryIsSmall repeats the only available file.
-func TestPickSongPathAllowsRepeatsWhenLibraryIsSmall(t *testing.T) {
+// TestPickSongPathErrorsWhenLibraryTooSmall refuses a library that cannot
+// fill the playhead and next queue without a repeat.
+func TestPickSongPathErrorsWhenLibraryTooSmall(t *testing.T) {
 	q := queue.New(queue.Config{PrevQueueSize: 10, NextQueueSize: 10})
 	q.CurrentSong = &queue.Song{Path: "only.mp3"}
 
-	path, err := q.PickSongPath([]string{"only.mp3"})
-	if err != nil {
-		t.Fatalf("PickSongPath: %v", err)
+	_, err := q.PickSongPath([]string{"only.mp3"})
+	if !errors.Is(err, queue.ErrTooFewSongs) {
+		t.Fatalf("PickSongPath() = %v, want ErrTooFewSongs", err)
 	}
-	if path != "only.mp3" {
-		t.Fatalf("picked %q, want only.mp3", path)
+}
+
+// TestPickSongPathRefusesPlayheadAndNext never returns a path already playing
+// or queued, when the library is large enough for a full next queue.
+func TestPickSongPathRefusesPlayheadAndNext(t *testing.T) {
+	q := queue.New(queue.Config{PrevQueueSize: 2, NextQueueSize: 2})
+	q.CurrentSong = &queue.Song{Path: "now.mp3"}
+	if err := q.NextSongs.TryWriteOne(&queue.Song{Path: "queued.mp3"}); err != nil {
+		t.Fatalf("enqueue next: %v", err)
+	}
+
+	library := []string{"now.mp3", "queued.mp3", "other.mp3"}
+	for i := 0; i < 32; i++ {
+		path, err := q.PickSongPath(library)
+		if err != nil {
+			t.Fatalf("PickSongPath: %v", err)
+		}
+		if path != "other.mp3" {
+			t.Fatalf("picked %q, want other.mp3 (not playhead or next)", path)
+		}
+	}
+}
+
+// TestReconcileLibraryDropsMissingQueuedSongs removes next-queue entries whose
+// files disappeared since the last scan.
+func TestReconcileLibraryDropsMissingQueuedSongs(t *testing.T) {
+	dir := t.TempDir()
+	keep := filepath.Join(dir, "keep.mp3")
+	gone := filepath.Join(dir, "gone.mp3")
+	extra := filepath.Join(dir, "extra.mp3")
+	fourth := filepath.Join(dir, "fourth.mp3")
+	for _, path := range []string{keep, gone, extra, fourth} {
+		if err := os.WriteFile(path, []byte("x"), 0o600); err != nil {
+			t.Fatalf("write %s: %v", path, err)
+		}
+	}
+
+	q := queue.New(queue.Config{
+		SongDir:       dir,
+		PrevQueueSize: 2,
+		NextQueueSize: 2,
+		IsAudioFile:   func(ext string) bool { return ext == ".mp3" },
+	})
+	if err := q.EnqueueNext(&queue.Song{Path: gone, Title: "Gone"}); err != nil {
+		t.Fatalf("enqueue gone: %v", err)
+	}
+	if err := q.EnqueueNext(&queue.Song{Path: keep, Title: "Keep"}); err != nil {
+		t.Fatalf("enqueue keep: %v", err)
+	}
+	if err := os.Remove(gone); err != nil {
+		t.Fatalf("remove gone: %v", err)
+	}
+
+	dropped, err := q.ReconcileLibrary()
+	if err != nil {
+		t.Fatalf("ReconcileLibrary: %v", err)
+	}
+	if !dropped {
+		t.Fatal("expected a missing next-queue song to be dropped")
+	}
+	snap := q.Snapshot()
+	if len(snap.Next) != 1 || snap.Next[0].Path != keep {
+		t.Fatalf("next = %+v, want only keep.mp3", snap.Next)
+	}
+}
+
+// TestLoadNextErrorsWhenLibraryTooSmall scans the directory and refuses to
+// enqueue when unique files cannot fill the playhead and next queue.
+func TestLoadNextErrorsWhenLibraryTooSmall(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "a.mp3"), []byte("x"), 0o600); err != nil {
+		t.Fatalf("write a: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "b.mp3"), []byte("x"), 0o600); err != nil {
+		t.Fatalf("write b: %v", err)
+	}
+
+	q := queue.New(queue.Config{
+		SongDir:       dir,
+		PrevQueueSize: 1,
+		NextQueueSize: 10,
+		IsAudioFile:   func(ext string) bool { return ext == ".mp3" },
+	})
+	if err := q.LoadNext(); !errors.Is(err, queue.ErrTooFewSongs) {
+		t.Fatalf("LoadNext() = %v, want ErrTooFewSongs", err)
 	}
 }
 

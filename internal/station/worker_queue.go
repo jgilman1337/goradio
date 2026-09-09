@@ -65,15 +65,23 @@ func (s *Station) runQueueFiller() {
 			// Keep filling; stop is checked every loop, not only on sleep.
 		}
 
-		// Sleep when the upcoming queue is already full so we do not spin.
+		// Sleep when the upcoming queue is already full, but still scan so
+		// deleted files are dropped and new files can be picked on the next gap.
 		if s.Queue.NextSongs.IsFull() {
+			dropped, err := s.Queue.ReconcileLibrary()
+			if dropped {
+				s.NotifyPlaying()
+			}
+			if err != nil && !errors.Is(err, queue.ErrNoSongs) && !errors.Is(err, queue.ErrTooFewSongs) {
+				logger.Error("failed to scan library", "error", err)
+			}
 			time.Sleep(queuePollInterval)
 			continue
 		}
 
 		if err := s.Queue.LoadNext(); err != nil {
-			// Empty libraries are expected; other errors are logged and retried.
-			if !errors.Is(err, queue.ErrNoSongs) {
+			// Empty or undersized libraries are retried; other errors are logged.
+			if !errors.Is(err, queue.ErrNoSongs) && !errors.Is(err, queue.ErrTooFewSongs) {
 				logger.Error("failed to load next song", "error", err)
 			}
 			time.Sleep(queuePollInterval)
@@ -92,9 +100,13 @@ func (s *Station) runQueueWorker() {
 
 	// Load and play the first track so the station is not silent after Start.
 	if err := s.Queue.LoadNext(); err != nil {
-		logger.Error("failed to load first song", "error", err)
+		if !errors.Is(err, queue.ErrNoSongs) && !errors.Is(err, queue.ErrTooFewSongs) {
+			logger.Error("failed to load first song", "error", err)
+		}
 	} else if err := s.Queue.Play(s.Playhead); err != nil {
-		logger.Error("failed to start playback", "error", err)
+		if !errors.Is(err, queue.ErrNoSongs) && !errors.Is(err, queue.ErrTooFewSongs) {
+			logger.Error("failed to start playback", "error", err)
+		}
 	} else {
 		logger.Info("now playing", "song", s.Queue.CurrentSongPath())
 	}
@@ -121,11 +133,15 @@ func (s *Station) maintainQueue(logger *slog.Logger) {
 	}
 
 	if err := s.Queue.LoadNext(); err != nil {
-		logger.Error("failed to load song", "error", err)
+		if !errors.Is(err, queue.ErrNoSongs) && !errors.Is(err, queue.ErrTooFewSongs) {
+			logger.Error("failed to load song", "error", err)
+		}
 		return
 	}
 	if err := s.Queue.Play(s.Playhead); err != nil {
-		logger.Error("failed to start playback", "error", err)
+		if !errors.Is(err, queue.ErrNoSongs) && !errors.Is(err, queue.ErrTooFewSongs) {
+			logger.Error("failed to start playback", "error", err)
+		}
 		return
 	}
 	logger.Info("now playing", "song", s.Queue.CurrentSongPath())

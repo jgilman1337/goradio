@@ -257,7 +257,7 @@ func (s *Station) advanceAfterSong() bool {
 		s.NotifyPlaying()
 		return false
 	}
-	if err != nil && !errors.Is(err, queue.ErrNoSongs) {
+	if err != nil && !errors.Is(err, queue.ErrNoSongs) && !errors.Is(err, queue.ErrTooFewSongs) {
 		logger.Error("failed to advance queue", "error", err)
 		return false
 	}

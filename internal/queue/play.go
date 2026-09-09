@@ -23,9 +23,9 @@ func (q *Queue) AdvanceAtSongEnd(playhead *player.Playhead) (bool, error) {
 
 	err := q.Play(playhead)
 	if err != nil {
-		// ErrNoSongs means the new current song started but the next slot
-		// could not be refilled. Still treat that as an advance.
-		if errors.Is(err, ErrNoSongs) {
+		// ErrNoSongs or ErrTooFewSongs means the new current song started but
+		// the next slot could not be refilled. Still treat that as an advance.
+		if errors.Is(err, ErrNoSongs) || errors.Is(err, ErrTooFewSongs) {
 			return true, err
 		}
 		return false, err
@@ -57,7 +57,7 @@ func (q *Queue) MarkCurrentFailed() *Song {
 func (q *Queue) Play(playhead *player.Playhead) error {
 	// Commit the queue transition while holding q.mu, but do not hold it
 	// while loading metadata for the replacement next song. LoadNext may
-	// call recentSongPaths, which takes q.mu.RLock.
+	// call excludedPickPaths, which takes q.mu.RLock.
 	q.mu.Lock()
 	next, err := q.NextSongs.TryReadOne()
 	if err != nil {

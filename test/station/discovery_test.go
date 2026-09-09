@@ -38,6 +38,7 @@ audio_stream: {}
 	if !ok {
 		t.Fatal("discovered station was not registered")
 	}
+	t.Cleanup(loaded.Stop)
 	if loaded.Manifest == nil {
 		t.Fatal("discovered station has no manifest")
 	}
@@ -69,5 +70,8 @@ audio_stream: {}
 
 	if err := station.DiscoverStations(root); err == nil {
 		t.Fatal("expected duplicate station IDs to return an error")
+	}
+	if loaded, ok := station.NewStore().Get("duplicate-station"); ok {
+		t.Cleanup(loaded.Stop)
 	}
 }

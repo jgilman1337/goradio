@@ -12,10 +12,6 @@ import (
 )
 
 const (
-	// recentSongRatio is the library-size multiple of each queue that must
-	// be met before recently played paths are excluded from the next pick.
-	recentSongRatio = 1.25
-
 	// unknownArtist is stamped when a song has no artist tag or filename.
 	unknownArtist = "Unknown Artist"
 	// unknownAlbum is stamped when a song has no album tag.
@@ -27,6 +23,9 @@ const (
 var (
 	// ErrNoSongs is returned when the station data directory has no playable songs.
 	ErrNoSongs = errors.New("station: no songs available")
+	// ErrTooFewSongs is returned when the library cannot fill the playhead
+	// and the next queue without repeating a path.
+	ErrTooFewSongs = errors.New("station: not enough songs to fill the playhead and next queue")
 )
 
 // Song is a wrapper around the ffmpeg.Metadata type.
@@ -57,19 +56,6 @@ func (q *Queue) ensureArtwork(song *Song) {
 	// the station fallback. The pixel slice is still shared.
 	art := *q.artwork
 	song.Artwork = &art
-}
-
-// ShouldExcludeRecent reports whether recently queued songs should be avoided
-// when picking the next track.
-func ShouldExcludeRecent(songCount int, prevQueueSize int, nextQueueSize int) bool {
-	if songCount == 0 {
-		// An empty library has nothing to exclude.
-		return false
-	}
-	// Both queues must be small enough relative to the library; otherwise
-	// exclusion would leave too few (or zero) candidates.
-	return float64(songCount) >= recentSongRatio*float64(prevQueueSize) &&
-		float64(songCount) >= recentSongRatio*float64(nextQueueSize)
 }
 
 // hasArtwork reports whether art can be shown to a listener: either pixel
@@ -229,4 +215,14 @@ func songPath(song *Song) string {
 	}
 	// Tests sometimes set only Filename; treat it as the identity path.
 	return song.Filename
+}
+
+// RequiredLibrarySize is how many unique files a station needs: one on the
+// playhead plus a full next queue with no repeats.
+func RequiredLibrarySize(nextQueueSize int) int {
+	if nextQueueSize < 0 {
+		// Negative YAML values are treated as an empty next queue.
+		nextQueueSize = 0
+	}
+	return nextQueueSize + 1
 }
