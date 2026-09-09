@@ -501,7 +501,7 @@ func (s *HTTPStream) snapshotIntroLocked() (intro, pending []byte, alignOgg bool
 	if len(s.preamble) > 0 {
 		intro = append([]byte(nil), s.preamble...)
 		if s.format == atypes.FormatOPUS {
-			intro = stampOpusPosition(intro, positionMS)
+			intro = StampOpusTags(intro, positionMS, playableDurationMS(s.listenSong))
 			var body []byte
 			for _, chunk := range s.recent {
 				body = append(body, chunk...)
@@ -538,6 +538,19 @@ func (s *HTTPStream) snapshotIntroLocked() (intro, pending []byte, alignOgg bool
 		return intro, nil, false
 	}
 	return nil, nil, s.format == atypes.FormatOPUS
+}
+
+// playableDurationMS is the audible length in milliseconds after leading
+// and trailing silence. Zero means DURATION_MS should not be written.
+func playableDurationMS(song *ffmpeg.Metadata) int64 {
+	if song == nil {
+		return 0
+	}
+	length := song.PlayableDuration()
+	if length <= 0 {
+		return 0
+	}
+	return length.Milliseconds()
 }
 
 // newClientID returns a random ID for a connected client. The atomic fallback

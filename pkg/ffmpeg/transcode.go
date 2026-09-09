@@ -169,6 +169,7 @@ func songMetadataArgs(source *Metadata, format atypes.Format) []string {
 		appendMeta("disc", strconv.Itoa(source.DiscNumber))
 	}
 	if length := source.PlayableDuration(); length > 0 {
+		// duration / duration_ms are audible length after boundary silence.
 		appendMeta("duration", formatSeconds(length))
 		appendMeta("duration_ms", strconv.FormatInt(length.Milliseconds(), 10))
 	}

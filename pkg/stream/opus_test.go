@@ -165,6 +165,31 @@ func TestStampOpusPositionKeepsVendorAndTitle(t *testing.T) {
 	}
 }
 
+// TestStampOpusTagsWritesPlayableDuration writes DURATION_MS as the audible
+// window after leading and trailing silence, not the file length.
+func TestStampOpusTagsWritesPlayableDuration(t *testing.T) {
+	packet := buildOpusTags("Lavf62.3.100", []string{"TITLE=Afrikoj", "duration=180.000000"})
+	headers := concat(
+		makeOggPage(ogg.BOS, 0, 9, 0, []byte("OpusHead............")),
+		makeOggPage(0, 0, 9, 1, packet),
+	)
+	got := StampOpusTags(headers, 125000, 48000)
+	pages, ok := decodeOggPages(got)
+	if !ok || len(pages) < 2 {
+		t.Fatal("stamped headers")
+	}
+	tags := pages[1].packet
+	if !bytes.Contains(tags, []byte("DURATION_MS=48000")) {
+		t.Fatalf("missing DURATION_MS: %q", tags)
+	}
+	if !bytes.Contains(tags, []byte("POSITION_MS=125000")) {
+		t.Fatal("missing POSITION_MS")
+	}
+	if !bytes.Contains(tags, []byte("TITLE=Afrikoj")) {
+		t.Fatal("title dropped")
+	}
+}
+
 // TestOpusPreambleFeedStillDecodes verifies that concatenated Feed output
 // is still a valid Ogg Opus bitstream for FFmpeg.
 func TestOpusPreambleFeedStillDecodes(t *testing.T) {

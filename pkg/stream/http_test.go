@@ -62,6 +62,32 @@ func TestHTTPStreamStampsID3PositionForLateJoiner(t *testing.T) {
 	}
 }
 
+// TestHTTPStreamStampsID3PlayableDurationForMP3AndAAC verifies late-join
+// ID3 TXXX DURATION_MS is the audible length after silence for both muxers.
+func TestHTTPStreamStampsID3PlayableDurationForMP3AndAAC(t *testing.T) {
+	song := &ffmpeg.Metadata{
+		Title:    "O, Meile",
+		Duration: 180 * time.Second,
+		Silence: &ffmpeg.Silence{
+			SilenceStart: 2 * time.Second,
+			SilenceEnd:   50 * time.Second,
+		},
+	}
+	for _, format := range []atypes.Format{atypes.FormatAAC, atypes.FormatMP3} {
+		s := NewHTTPStream(HTTPConfig{BitrateKbps: 128, Format: format})
+		s.SetListenSong(song)
+		s.SetPreamble(EncodeID3v2(song, 0))
+		s.SetPlayheadMS(1000)
+		s.mu.Lock()
+		intro, _, _ := s.snapshotIntroLocked()
+		s.mu.Unlock()
+		s.Close()
+		if !bytes.Contains(intro, []byte("DURATION_MS")) || !bytes.Contains(intro, []byte("48000")) {
+			t.Fatalf("%s intro missing DURATION_MS=48000", format)
+		}
+	}
+}
+
 // TestHTTPStreamStampsOpusPositionForLateJoiner verifies Opus comment
 // headers for a new client include POSITION_MS from the playhead.
 func TestHTTPStreamStampsOpusPositionForLateJoiner(t *testing.T) {
@@ -73,6 +99,14 @@ func TestHTTPStreamStampsOpusPositionForLateJoiner(t *testing.T) {
 		makeOggPage(0, 0, 9, 1, packet),
 	)
 	s.SetPreamble(headers)
+	s.SetListenSong(&ffmpeg.Metadata{
+		Title:    "Afrikoj",
+		Duration: 180 * time.Second,
+		Silence: &ffmpeg.Silence{
+			SilenceStart: 2 * time.Second,
+			SilenceEnd:   50 * time.Second,
+		},
+	})
 	s.SetPlayheadMS(125000)
 
 	s.mu.Lock()
@@ -80,6 +114,9 @@ func TestHTTPStreamStampsOpusPositionForLateJoiner(t *testing.T) {
 	s.mu.Unlock()
 	if !bytes.Contains(intro, []byte("POSITION_MS=125000")) {
 		t.Fatalf("late-join OpusTags missing POSITION_MS: %q", intro)
+	}
+	if !bytes.Contains(intro, []byte("DURATION_MS=48000")) {
+		t.Fatalf("late-join OpusTags missing DURATION_MS: %q", intro)
 	}
 }
 

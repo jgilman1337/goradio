@@ -155,7 +155,15 @@ func (s *Station) publishEncoded(chunk []byte, opusHeaders *stream.OpusPreamble)
 		}
 		headers, body := opusHeaders.Feed(chunk)
 		if headers != nil {
-			s.Stream.SetPreamble(headers)
+			// Stamp audible length on the song-start OpusTags so Icecast
+			// clients see DURATION_MS after silence trim, not file length.
+			durationMS := int64(0)
+			if song := s.Queue.Current(); song != nil {
+				if length := song.PlayableDuration(); length > 0 {
+					durationMS = length.Milliseconds()
+				}
+			}
+			s.Stream.SetPreamble(stream.StampOpusTags(headers, -1, durationMS))
 		}
 		if len(body) == 0 {
 			// This write was only OpusHead/OpusTags; wait for audio pages.

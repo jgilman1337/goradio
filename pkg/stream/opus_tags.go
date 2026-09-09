@@ -23,6 +23,61 @@ type capturedPage struct {
 	packet []byte
 }
 
+// StampOpusTags copies identification/comment headers and writes
+// POSITION_MS and DURATION_MS. DURATION_MS is the audible length after
+// leading and trailing silence. Negative positionMS leaves POSITION_MS
+// unchanged. Non-positive durationMS leaves DURATION_MS unchanged.
+// The live audio pages are not rewritten.
+func StampOpusTags(headers []byte, positionMS, durationMS int64) []byte {
+	if positionMS < 0 && durationMS <= 0 {
+		return headers
+	}
+	pages, ok := decodeOggPages(headers)
+	if !ok || len(pages) < 2 {
+		return headers
+	}
+	if !bytes.HasPrefix(pages[0].packet, []byte("OpusHead")) {
+		return headers
+	}
+
+	// Comment packets can span continued pages; gather them before rewrite.
+	tags := append([]byte(nil), pages[1].packet...)
+	for i := 2; i < len(pages); i++ {
+		if pages[i].page.Type&ogg.COP == 0 {
+			break
+		}
+		tags = append(tags, pages[i].packet...)
+	}
+
+	// Stamp audible length first so a later POSITION_MS rewrite cannot
+	// drop DURATION_MS.
+	if durationMS > 0 {
+		stamped, ok := setOpusComment(tags, "DURATION_MS", strconv.FormatInt(durationMS, 10))
+		if !ok {
+			return headers
+		}
+		tags = stamped
+	}
+	if positionMS >= 0 {
+		stamped, ok := setOpusComment(tags, "POSITION_MS", strconv.FormatInt(positionMS, 10))
+		if !ok {
+			return headers
+		}
+		tags = stamped
+	}
+
+	serial := pages[0].page.Serial
+	out := encodeOggPacket(ogg.BOS, 0, serial, 0, pages[0].packet)
+	out = append(out, encodeOggPacket(0, 0, serial, 1, tags)...)
+	return out
+}
+
+// stampOpusPosition copies identification/comment headers and sets
+// POSITION_MS so a late /listen joiner can sync a now-playing clock.
+func stampOpusPosition(headers []byte, positionMS int64) []byte {
+	return StampOpusTags(headers, positionMS, -1)
+}
+
 // stripOpusEncoderTags rebuilds identification + comment pages with an empty
 // vendor string and without encoder-written comments. Listener tags stay.
 func stripOpusEncoderTags(headers []byte) []byte {
@@ -50,37 +105,6 @@ func stripOpusEncoderTags(headers []byte) []byte {
 	serial := pages[0].page.Serial
 	out := encodeOggPacket(ogg.BOS, 0, serial, 0, pages[0].packet)
 	out = append(out, encodeOggPacket(0, 0, serial, 1, cleaned)...)
-	return out
-}
-
-// stampOpusPosition copies identification/comment headers and sets
-// POSITION_MS so a late /listen joiner can sync a now-playing clock.
-// The live pipe is not rewritten.
-func stampOpusPosition(headers []byte, positionMS int64) []byte {
-	if positionMS < 0 {
-		return headers
-	}
-	pages, ok := decodeOggPages(headers)
-	if !ok || len(pages) < 2 {
-		return headers
-	}
-	if !bytes.HasPrefix(pages[0].packet, []byte("OpusHead")) {
-		return headers
-	}
-	tags := append([]byte(nil), pages[1].packet...)
-	for i := 2; i < len(pages); i++ {
-		if pages[i].page.Type&ogg.COP == 0 {
-			break
-		}
-		tags = append(tags, pages[i].packet...)
-	}
-	stamped, ok := setOpusComment(tags, "POSITION_MS", strconv.FormatInt(positionMS, 10))
-	if !ok {
-		return headers
-	}
-	serial := pages[0].page.Serial
-	out := encodeOggPacket(ogg.BOS, 0, serial, 0, pages[0].packet)
-	out = append(out, encodeOggPacket(0, 0, serial, 1, stamped)...)
 	return out
 }
 

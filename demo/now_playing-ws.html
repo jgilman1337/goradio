@@ -170,7 +170,14 @@
 				color: var(--muted);
 				white-space: nowrap;
 				overflow: hidden;
-				text-overflow: ellipsis;
+			}
+
+			.tile-title-inner {
+				display: inline-block;
+			}
+
+			.tile-title.is-marquee .tile-title-copy {
+				padding-right: 1.25rem;
 			}
 
 			.slot {
@@ -323,6 +330,56 @@
 				return (track && (track.path || track.title)) || "";
 			}
 
+			function fillTileTitle(label, text) {
+				const inner = document.createElement("span");
+				inner.className = "tile-title-inner";
+				const copy = document.createElement("span");
+				copy.className = "tile-title-copy";
+				copy.textContent = text || "";
+				inner.append(copy);
+				label.replaceChildren(inner);
+			}
+
+			function startOverflowMarquees(root) {
+				requestAnimationFrame(() => {
+					for (const label of root.querySelectorAll(".tile-title")) {
+						const inner = label.querySelector(".tile-title-inner");
+						const copy = label.querySelector(".tile-title-copy");
+						if (!inner || !copy) {
+							continue;
+						}
+						label.classList.remove("is-marquee");
+						inner.replaceChildren(copy);
+						if (copy.scrollWidth - label.clientWidth <= 1) {
+							label.style.removeProperty("--marquee-ms");
+							continue;
+						}
+						inner.append(copy.cloneNode(true));
+						label.classList.add("is-marquee");
+						// Travel exactly one rendered copy so the end pause starts
+						// with the duplicated title aligned to the label edge.
+						const cycle = copy.getBoundingClientRect().width;
+						// Adjust this value to change marquee speed: pixels per second.
+						const marqueePixelsPerSecond = 13.5;
+						// Adjust this value to change how long the title pauses at each end.
+						const pauseForMS = 1500;
+						const moveMS = Math.round((cycle / marqueePixelsPerSecond) * 1000);
+						const durationMS = moveMS + pauseForMS * 2;
+						if (!window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+							inner.animate(
+								[
+									{ transform: "translateX(0)", offset: 0 },
+									{ transform: "translateX(0)", offset: pauseForMS / durationMS },
+									{ transform: `translateX(-${cycle}px)`, offset: (pauseForMS + moveMS) / durationMS },
+									{ transform: `translateX(-${cycle}px)`, offset: 1 },
+								],
+								{ duration: durationMS, easing: "linear", iterations: Infinity }
+							);
+						}
+					}
+				});
+			}
+
 			function renderNext(tracks) {
 				const all = tracks || [];
 				const sig = all.map((track) => trackKey(track) + "\0" + artKey(track)).join("|") + ":" + all.length;
@@ -346,7 +403,7 @@
 					setCover(tile, artSrc(track), track.title || "", artKey(track));
 					const label = document.createElement("div");
 					label.className = "tile-title";
-					label.textContent = track.title || "";
+					fillTileTitle(label, track.title || "");
 					slot.append(tile, label);
 					return slot;
 				});
@@ -363,6 +420,7 @@
 					slots.push(slot);
 				}
 				nextEl.replaceChildren(...slots);
+				startOverflowMarquees(nextEl);
 
 				for (const node of nextEl.children) {
 					const prev = first[node.dataset.key];
@@ -474,6 +532,32 @@
 				fillEl.style.width = (total > 0 ? (position / total) * 100 : 0) + "%";
 			}
 
+			function playingTotalMS() {
+				const duration = snap && snap.current && snap.current.duration;
+				const total = duration && duration.total_ms;
+				return Number.isFinite(total) && total > 0 ? total : 0;
+			}
+
+			function audibleDurationMS(streamMS) {
+				const playing = playingTotalMS();
+				if (playing > 0) {
+					return playing;
+				}
+				if (Number.isFinite(streamMS) && streamMS > 0) {
+					return streamMS;
+				}
+				return 0;
+			}
+
+			function applyAudibleDuration(streamMS) {
+				const total = audibleDurationMS(streamMS);
+				if (total > 0 && total !== streamDurationMS) {
+					streamDurationMS = total;
+					return true;
+				}
+				return false;
+			}
+
 			function applySnapshot(nextSnap) {
 				renderNext(nextSnap && nextSnap.queue ? nextSnap.queue.next : []);
 				if (!hasStreamTags) {
@@ -487,6 +571,7 @@
 				} else {
 					snap = nextSnap;
 				}
+				applyAudibleDuration(streamDurationMS);
 				renderNowPlaying();
 				paintClock();
 			}
@@ -640,26 +725,36 @@
 				if (!parsed) {
 					return 0;
 				}
+				let durationMS = 0;
+				let tlenMS = 0;
+				let durationSecMS = 0;
 				const native = parsed.native || {};
 				for (const frames of Object.values(native)) {
 					for (const frame of frames || []) {
 						const id = String(frame.id || "").toUpperCase();
 						const value = frame.value;
-						if (id === "DURATION_MS" || id === "TLEN") {
-							const ms = Number(String(value).split("/")[0]);
-							if (Number.isFinite(ms) && ms > 0) {
-								return Math.round(ms);
+						const description = String((value && value.description) || frame.description || "").toUpperCase();
+						if (id === "DURATION_MS" || (id === "TXXX" && description === "DURATION_MS")) {
+							const ms = numberMS(value);
+							if (ms != null && ms > 0) {
+								durationMS = ms;
+							}
+						}
+						if (id === "TLEN") {
+							const ms = numberMS(value);
+							if (ms != null && ms > 0) {
+								tlenMS = ms;
 							}
 						}
 						if (id === "DURATION") {
-							const sec = Number(String(value).split("/")[0]);
-							if (Number.isFinite(sec) && sec > 0) {
-								return Math.round(sec * 1000);
+							const sec = numberMS(value);
+							if (sec != null && sec > 0) {
+								durationSecMS = Math.round(sec * 1000);
 							}
 						}
 					}
 				}
-				return 0;
+				return durationMS || tlenMS || durationSecMS;
 			}
 
 			function numberMS(value) {
@@ -800,8 +895,7 @@
 					streamClockSynced = true;
 					changed = true;
 				}
-				if (durationMS > 0 && durationMS !== streamDurationMS) {
-					streamDurationMS = durationMS;
+				if (applyAudibleDuration(durationMS)) {
 					changed = true;
 				}
 				if (cover && cover.data) {

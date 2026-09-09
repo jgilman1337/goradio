@@ -56,7 +56,15 @@ func EncodeID3v2(source *ffmpeg.Metadata, positionMS int64) []byte {
 	}
 	addTextFrame(tag, "TPOS", disc)
 	if length := source.PlayableDuration(); length > 0 {
-		addTextFrame(tag, "TLEN", strconv.FormatInt(length.Milliseconds(), 10))
+		// TLEN and DURATION_MS are the audible length after leading and
+		// trailing silence, not the source file duration.
+		ms := strconv.FormatInt(length.Milliseconds(), 10)
+		addTextFrame(tag, "TLEN", ms)
+		tag.AddUserDefinedTextFrame(id3v2.UserDefinedTextFrame{
+			Encoding:    id3v2.EncodingUTF8,
+			Description: "DURATION_MS",
+			Value:       ms,
+		})
 	}
 	// POSITION_MS is a TXXX frame so a late joiner can sync the now-playing
 	// clock without rewriting already-connected clients' streams.

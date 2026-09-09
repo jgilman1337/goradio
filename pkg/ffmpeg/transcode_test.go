@@ -69,6 +69,55 @@ func TestTranscodeKwArgsUsesSSAndTo(t *testing.T) {
 	if kwargs["fflags"] != "+bitexact" {
 		t.Fatalf("fflags = %v, want +bitexact", kwargs["fflags"])
 	}
+	meta, ok := kwargs["metadata"].([]string)
+	if !ok {
+		t.Fatalf("metadata = %v, want []string", kwargs["metadata"])
+	}
+	var duration, durationMS string
+	for _, item := range meta {
+		if strings.HasPrefix(item, "duration=") {
+			duration = strings.TrimPrefix(item, "duration=")
+		}
+		if strings.HasPrefix(item, "duration_ms=") {
+			durationMS = strings.TrimPrefix(item, "duration_ms=")
+		}
+	}
+	if duration != "169.000000" {
+		t.Fatalf("duration = %q, want 169.000000 (audible length after silence)", duration)
+	}
+	if durationMS != "169000" {
+		t.Fatalf("duration_ms = %q, want 169000", durationMS)
+	}
+}
+
+// TestSongMetadataArgsPlayableDurationForAllFormats writes duration_ms as
+// the audible window for MP3, AAC, and Opus.
+func TestSongMetadataArgsPlayableDurationForAllFormats(t *testing.T) {
+	source := &Metadata{
+		Duration: 180 * time.Second,
+		Silence: &Silence{
+			SilenceStart: 2 * time.Second,
+			SilenceEnd:   50 * time.Second,
+		},
+	}
+	for _, format := range []atypes.Format{atypes.FormatAAC, atypes.FormatMP3, atypes.FormatOPUS} {
+		meta := songMetadataArgs(source, format)
+		var duration, durationMS string
+		for _, item := range meta {
+			if strings.HasPrefix(item, "duration=") {
+				duration = strings.TrimPrefix(item, "duration=")
+			}
+			if strings.HasPrefix(item, "duration_ms=") {
+				durationMS = strings.TrimPrefix(item, "duration_ms=")
+			}
+		}
+		if duration != "48.000000" {
+			t.Fatalf("%s duration = %q, want 48.000000", format, duration)
+		}
+		if durationMS != "48000" {
+			t.Fatalf("%s duration_ms = %q, want 48000", format, durationMS)
+		}
+	}
 }
 
 // TestTranscodeKwArgsWritesSongTags checks that Analyze fields are rewritten

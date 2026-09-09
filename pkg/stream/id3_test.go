@@ -55,9 +55,38 @@ func TestEncodeID3v2RoundTrip(t *testing.T) {
 	if gotLen != "180000" {
 		t.Fatalf("length = %q, want 180000", gotLen)
 	}
+	if gotMS := txxxValue(t, tag, "DURATION_MS"); gotMS != "180000" {
+		t.Fatalf("DURATION_MS = %q, want 180000", gotMS)
+	}
 	pos, ok := tag.GetLastFrame("TXXX").(id3v2.UserDefinedTextFrame)
 	if !ok || pos.Description != "POSITION_MS" || pos.Value != "90000" {
 		t.Fatalf("POSITION_MS = %+v", pos)
+	}
+}
+
+// TestEncodeID3v2UsesPlayableDuration writes TLEN and DURATION_MS as the
+// audible window after leading and trailing silence, not the file length.
+func TestEncodeID3v2UsesPlayableDuration(t *testing.T) {
+	raw := EncodeID3v2(&ffmpeg.Metadata{
+		Title:    "O, Meile",
+		Duration: 180 * time.Second,
+		Silence: &ffmpeg.Silence{
+			SilenceStart: 2 * time.Second,
+			SilenceEnd:   50 * time.Second,
+		},
+	}, -1)
+	if len(raw) == 0 {
+		t.Fatal("expected ID3 tag bytes")
+	}
+	tag, err := id3v2.ParseReader(bytes.NewReader(raw), id3v2.Options{Parse: true})
+	if err != nil {
+		t.Fatalf("ParseReader: %v", err)
+	}
+	if got := textFrame(t, tag, "TLEN"); got != "48000" {
+		t.Fatalf("TLEN = %q, want 48000", got)
+	}
+	if got := txxxValue(t, tag, "DURATION_MS"); got != "48000" {
+		t.Fatalf("DURATION_MS = %q, want 48000", got)
 	}
 }
 
@@ -109,6 +138,19 @@ func TestOpusEndOfStreamUsesOggEncoder(t *testing.T) {
 	if page.Serial != 7 {
 		t.Fatalf("serial = %d, want 7", page.Serial)
 	}
+}
+
+// txxxValue returns the TXXX frame whose description matches name.
+func txxxValue(t *testing.T, tag *id3v2.Tag, name string) string {
+	t.Helper()
+	for _, frame := range tag.GetFrames("TXXX") {
+		user, ok := frame.(id3v2.UserDefinedTextFrame)
+		if ok && user.Description == name {
+			return user.Value
+		}
+	}
+	t.Fatalf("missing TXXX %s", name)
+	return ""
 }
 
 // textFrame returns the UTF-8 text of an ID3 frame or fails the test.
