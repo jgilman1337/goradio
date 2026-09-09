@@ -1,6 +1,5 @@
 research/
 demo/*
 !demo/*.go
-!demo/now_playing.html
-!demo/now_playing-ws.html
-build/*
+!demo/now_playing/
+!demo/now_playing/**/*
