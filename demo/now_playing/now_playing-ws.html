@@ -65,6 +65,7 @@
 				socket.addEventListener("open", () => {
 					if (generation === socketGeneration) {
 						retryMs = 750;
+						runtime.kickWatch();
 					}
 				});
 				socket.addEventListener("message", (event) => {

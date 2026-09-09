@@ -109,14 +109,17 @@ func TestServePlayingUsesTrimmedDurationAndQueues(t *testing.T) {
 	if got.Current == nil || got.Current.Title != "Now" {
 		t.Fatalf("current = %+v", got.Current)
 	}
-	if got.Current.Duration.TotalMS != 99000 {
-		t.Fatalf("duration.total_ms = %d, want 99000 (audible length, not 120s file)", got.Current.Duration.TotalMS)
+	if got.Current.Duration != 120*time.Second {
+		t.Fatalf("duration = %s, want 120s source length", got.Current.Duration)
 	}
-	if got.Current.Duration.PositionMS == nil || *got.Current.Duration.PositionMS != 10000 {
-		t.Fatalf("duration.position_ms = %v, want 10000", got.Current.Duration.PositionMS)
+	if got.Current.Silence == nil || got.Current.Silence.SilenceStart != time.Second || got.Current.Silence.SilenceEnd != 100*time.Second {
+		t.Fatalf("silence = %+v", got.Current.Silence)
 	}
-	if got.Current.Duration.RemainingMS == nil || *got.Current.Duration.RemainingMS != 89000 {
-		t.Fatalf("duration.remaining_ms = %d, want 89000", ptrMS(got.Current.Duration.RemainingMS))
+	if got.PositionMS == nil || *got.PositionMS != 10000 {
+		t.Fatalf("position_ms = %v, want 10000", got.PositionMS)
+	}
+	if got.RemainingMS == nil || *got.RemainingMS != 89000 {
+		t.Fatalf("remaining_ms = %v, want 89000", ptrMS(got.RemainingMS))
 	}
 	if got.Current.Path != "songs/now.mp3" {
 		t.Fatalf("path = %q, want songs/now.mp3", got.Current.Path)
@@ -134,11 +137,8 @@ func TestServePlayingUsesTrimmedDurationAndQueues(t *testing.T) {
 	if got.Queue.Next[0].Path != "later.mp3" {
 		t.Fatalf("next path = %q, want later.mp3 from queue stamp", got.Queue.Next[0].Path)
 	}
-	if got.Queue.Next[0].Duration.TotalMS != 60000 {
-		t.Fatalf("next duration.total_ms = %d, want 60000", got.Queue.Next[0].Duration.TotalMS)
-	}
-	if got.Queue.Next[0].Duration.PositionMS != nil || got.Queue.Next[0].Duration.RemainingMS != nil {
-		t.Fatalf("queued tracks must not include playhead fields: %+v", got.Queue.Next[0].Duration)
+	if got.Queue.Next[0].Duration != time.Minute {
+		t.Fatalf("next duration = %s, want 1m", got.Queue.Next[0].Duration)
 	}
 	if got.Queue.Next[0].Artwork == nil || got.Queue.Next[0].Artwork.MimeType != "image/jpeg" {
 		t.Fatalf("next artwork = %+v, want station fallback", got.Queue.Next[0].Artwork)
@@ -146,10 +146,10 @@ func TestServePlayingUsesTrimmedDurationAndQueues(t *testing.T) {
 	if string(got.Queue.Next[0].Artwork.Data) != "cover" {
 		t.Fatalf("next artwork.data = %q, want cover bytes", got.Queue.Next[0].Artwork.Data)
 	}
-	if len(got.Queue.Previous) != 2 || got.Queue.Previous[0].Title != "Broken" || !got.Queue.Previous[0].Failed {
+	if len(got.Queue.Previous) != 2 || got.Queue.Previous[0].Title != "Broken" || !got.Queue.Previous[0].PlaybackFailed {
 		t.Fatalf("previous[0] = %+v, want failed Broken", got.Queue.Previous)
 	}
-	if got.Queue.Previous[1].Title != "Earlier" || got.Queue.Previous[1].Failed {
+	if got.Queue.Previous[1].Title != "Earlier" || got.Queue.Previous[1].PlaybackFailed {
 		t.Fatalf("previous[1] = %+v, want Earlier", got.Queue.Previous[1])
 	}
 }
@@ -198,8 +198,8 @@ func TestServePlayingDurationAdvancesWithoutListeners(t *testing.T) {
 	if first.Current == nil || first.Current.Path != "songs/now.mp3" {
 		t.Fatalf("path = %+v", first.Current)
 	}
-	if first.Current.Duration.PositionMS == nil || *first.Current.Duration.PositionMS != 0 {
-		t.Fatalf("position_ms = %v, want 0", first.Current.Duration.PositionMS)
+	if first.PositionMS == nil || *first.PositionMS != 0 {
+		t.Fatalf("position_ms = %v, want 0", first.PositionMS)
 	}
 	if first.SongEpoch == 0 {
 		t.Fatal("song_epoch = 0, want Rewind generation")
@@ -212,11 +212,11 @@ func TestServePlayingDurationAdvancesWithoutListeners(t *testing.T) {
 
 	clock.Advance(3 * time.Second)
 	second := getPlaying(t, router, stationID)
-	if second.Current.Duration.PositionMS == nil || *second.Current.Duration.PositionMS != 3000 {
-		t.Fatalf("position_ms = %v, want 3000 after 3s", second.Current.Duration.PositionMS)
+	if second.PositionMS == nil || *second.PositionMS != 3000 {
+		t.Fatalf("position_ms = %v, want 3000 after 3s", second.PositionMS)
 	}
-	if second.Current.Duration.RemainingMS == nil || *second.Current.Duration.RemainingMS != 27000 {
-		t.Fatalf("remaining_ms = %v, want 27000", second.Current.Duration.RemainingMS)
+	if second.RemainingMS == nil || *second.RemainingMS != 27000 {
+		t.Fatalf("remaining_ms = %v, want 27000", ptrMS(second.RemainingMS))
 	}
 	if second.SongEpoch != firstEpoch {
 		t.Fatalf("song_epoch changed mid-track: %d -> %d", firstEpoch, second.SongEpoch)

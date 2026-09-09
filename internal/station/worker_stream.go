@@ -20,12 +20,12 @@ func (s *Station) runStreamWorker() {
 
 	// One chunk buffer is reused so Publish copies bytes before the next Read.
 	buffer := make([]byte, s.Stream.ChunkSize())
-	chunkDuration := time.Second
 
 	var source io.ReadCloser
 	var currentPath string
 	var published bool
 	var opusHeaders *stream.OpusPreamble
+	var clock streamClock
 
 	defer func() {
 		if source != nil {
@@ -64,6 +64,7 @@ func (s *Station) runStreamWorker() {
 			source = nil
 			currentPath = ""
 			published = false
+			clock.reset()
 			continue
 		}
 
@@ -90,6 +91,7 @@ func (s *Station) runStreamWorker() {
 				s.skipUnplayable(nil, opusHeaders, false, err)
 				currentPath = ""
 				published = false
+				clock.reset()
 				continue
 			}
 
@@ -109,21 +111,44 @@ func (s *Station) runStreamWorker() {
 			source = audio
 			currentPath = path
 			published = false
+			clock.reset()
 			s.Stream.SetListenSong(song)
 			s.Stream.SetPlayheadMS(0)
 			s.Stream.SetICY(stream.FormatICYStreamTitle(song.Artist, song.Title))
 		}
 
-		n, err := source.Read(buffer)
-		if n > 0 && s.publishEncoded(buffer[:n], opusHeaders) {
-			published = true
-			if s.Playhead != nil {
-				// Stamp late-join ID3/OpusTags with the encoder clock, not 0.
-				s.Stream.SetPlayheadMS(s.Playhead.Position().Milliseconds())
+		// Fill a bitrate-sized chunk so the HTTP queue still counts ~1s
+		// items. FFmpeg encodes as fast as the CPU allows; pacing happens
+		// after Publish using audible duration, not a fixed sleep.
+		n, err := io.ReadFull(source, buffer)
+		if n > 0 {
+			ok, audio := s.publishEncoded(buffer[:n], opusHeaders, &clock)
+			if ok {
+				published = true
+				if s.Playhead != nil {
+					s.Stream.SetPlayheadMS(s.Playhead.Position().Milliseconds())
+				}
+				if audio <= 0 {
+					audio = byteRateDuration(n, s.Stream.ChunkSize())
+				}
+				clock.add(audio)
+				s.waitUntilPlayhead(clock.emitted)
 			}
-			time.Sleep(chunkDuration)
 		}
-		if err == io.EOF {
+		// The playhead is the song clock. If it has reached TotalLength,
+		// leftover encoder bytes would be published unpaced (Position is
+		// capped, so waitUntilPlayhead would return immediately).
+		if published && s.Playhead != nil {
+			if total := s.Playhead.TotalLength(); total > 0 && s.Playhead.Position() >= total {
+				s.finishCurrentSong(source, opusHeaders)
+				source = nil
+				currentPath = ""
+				published = false
+				clock.reset()
+				continue
+			}
+		}
+		if err == io.EOF || errors.Is(err, io.ErrUnexpectedEOF) {
 			if !published {
 				s.skipUnplayable(source, opusHeaders, false, errors.New("ffmpeg produced no audio"))
 			} else {
@@ -132,6 +157,7 @@ func (s *Station) runStreamWorker() {
 			source = nil
 			currentPath = ""
 			published = false
+			clock.reset()
 			continue
 		}
 		if err != nil {
@@ -139,24 +165,25 @@ func (s *Station) runStreamWorker() {
 			source = nil
 			currentPath = ""
 			published = false
+			clock.reset()
 			continue
 		}
 	}
 }
 
 // publishEncoded sends one encoded chunk to listeners, extracting Opus headers first.
-func (s *Station) publishEncoded(chunk []byte, opusHeaders *stream.OpusPreamble) bool {
+// The duration is the audible length of the published body so the worker can
+// wait on the playhead instead of sleeping a fixed second per Read.
+func (s *Station) publishEncoded(chunk []byte, opusHeaders *stream.OpusPreamble, clock *streamClock) (bool, time.Duration) {
+	format := s.Manifest.AudioStream.Format
 	// Opus needs Icecast-style header replay; FFmpeg already framed the Ogg
 	// pages but only wrote OpusHead/OpusTags at the start of this encode.
-	if s.Manifest.AudioStream.Format == atypes.FormatOPUS {
+	if format == atypes.FormatOPUS {
 		if opusHeaders == nil {
-			// Feed cannot collect headers without a collector for this encode.
-			return false
+			return false, 0
 		}
 		headers, body := opusHeaders.Feed(chunk)
 		if headers != nil {
-			// Stamp audible length on the song-start OpusTags so Icecast
-			// clients see DURATION_MS after silence trim, not file length.
 			durationMS := int64(0)
 			if song := s.Queue.Current(); song != nil {
 				if length := song.PlayableDuration(); length > 0 {
@@ -166,15 +193,18 @@ func (s *Station) publishEncoded(chunk []byte, opusHeaders *stream.OpusPreamble)
 			s.Stream.SetPreamble(stream.StampOpusTags(headers, -1, durationMS))
 		}
 		if len(body) == 0 {
-			// This write was only OpusHead/OpusTags; wait for audio pages.
-			return false
+			return false, 0
 		}
 		s.Stream.Publish(body)
-		return true
+		var granule *uint64
+		if clock != nil {
+			granule = &clock.granule
+		}
+		return true, stream.EncodedAudioDuration(format, body, granule)
 	}
 
 	s.Stream.Publish(chunk)
-	return true
+	return true, stream.EncodedAudioDuration(format, chunk, nil)
 }
 
 // finishCurrentSong closes the encoder and advances the queue after a full song.

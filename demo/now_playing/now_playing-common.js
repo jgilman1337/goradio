@@ -80,6 +80,7 @@ export function fillTileTitle(label, text) {
 	copy.textContent = text || "";
 	inner.append(copy);
 	label.replaceChildren(inner);
+	label.title = text || "";
 }
 
 export function startOverflowMarquees(root) {
