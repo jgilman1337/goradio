@@ -1,5 +1,7 @@
 research/
 demo/*
 !demo/*.go
+!demo/now_playing_old/
+!demo/now_playing_old/**/*
 !demo/now_playing/
 !demo/now_playing/**/*
