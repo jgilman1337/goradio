@@ -409,7 +409,7 @@ func TestLoadNextResolvesDemoSong(t *testing.T) {
 		t.Fatal("could not locate the test file")
 	}
 
-	manifestPath := filepath.Join(filepath.Dir(testFile), "..", "..", "demo", "lithu.yml")
+	manifestPath := filepath.Join(filepath.Dir(testFile), "..", "..", "demo", "lithu.goradio.yml")
 	manifest, err := station.LoadManifestFromYaml(manifestPath)
 	if err != nil {
 		t.Fatalf("load manifest: %v", err)

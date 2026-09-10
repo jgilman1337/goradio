@@ -32,6 +32,12 @@ func (h *Handler) Publish(stationID string, audio []byte) bool {
 
 // ServeListen selects a station by URL ID and streams its audio.
 func (h *Handler) ServeListen(w http.ResponseWriter, r *http.Request) {
+	// CORS preflight requests must never become audio listeners.
+	if r.Method == http.MethodOptions {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+
 	// Get the station ID from the URL.
 	stationID := chi.URLParam(r, "id")
 	if stationID == "" {

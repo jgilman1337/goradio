@@ -36,8 +36,10 @@ package stream
 
 import (
 	"crypto/rand"
-	"encoding/binary"
+	"fmt"
 	"io"
+	"math"
+	"math/big"
 	"net/http"
 	"strconv"
 	"sync"
@@ -113,7 +115,7 @@ type HTTPConfig struct {
 type HTTPStream struct {
 	// clients contains one queue for each active HTTP request. The concurrent
 	// map permits publishing while clients connect and disconnect.
-	clients cmap.ConcurrentMap[uint64, *Queue[[]byte]]
+	clients cmap.ConcurrentMap[string, *Queue[[]byte]]
 	// headers contains the private copy of HTTPConfig.Headers used for each
 	// response. It is not modified after construction, so a concurrent map is
 	// not necessary for this field.
@@ -148,8 +150,6 @@ type HTTPStream struct {
 	peakClients atomic.Int64
 	// onClientCountChange receives listener lifecycle notifications.
 	onClientCountChange func(previous, current int)
-	// nextID is only a fallback if secure client ID generation fails.
-	nextID atomic.Uint64
 }
 
 // NewHTTPStream creates an HTTP audio stream with bounded client queues.
@@ -211,7 +211,7 @@ func NewHTTPStream(config HTTPConfig) *HTTPStream {
 	// The stream is now fully configured: clients will be added by ServeHTTP,
 	// and published audio will be copied into each client's bounded queue.
 	return &HTTPStream{
-		clients:             cmap.NewWithCustomShardingFunction[uint64, *Queue[[]byte]](shardID),
+		clients:             cmap.NewWithCustomShardingFunction[string, *Queue[[]byte]](shardID),
 		headers:             headers,
 		format:              config.Format,
 		chunkSize:           chunkSize,
@@ -377,8 +377,8 @@ func (s *HTTPStream) Close() {
 func (s *HTTPStream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// Each HTTP request gets a unique queue. This prevents one slow browser
 	// from delaying or consuming audio intended for another browser.
-	clientID := s.newClientID()
-	client := NewQueue[[]byte](s.queueSize, Callbacks[[]byte]{
+	clientID := clientSocketID(r)
+	client := NewQueue(s.queueSize, Callbacks[[]byte]{
 		// Publish may receive a reusable producer buffer, so make a copy
 		// before storing the bytes in this client's queue.
 		OnEnqueue: func(audio []byte) []byte {
@@ -389,9 +389,9 @@ func (s *HTTPStream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// Remove the client and close its queue on every exit path: request
 		// cancellation, write failure, queue overflow, or server shutdown.
 		s.mu.Lock()
-		_, present := s.clients.Get(clientID)
+		current, present := s.clients.Get(clientID)
 		previous := s.clients.Count()
-		if present {
+		if present && current == client {
 			s.clients.Remove(clientID)
 		}
 		count := s.clients.Count()
@@ -429,6 +429,11 @@ func (s *HTTPStream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	intro, pending, alignOgg := s.snapshotIntroLocked()
 	previous := s.clients.Count()
+	if existing, ok := s.clients.Get(clientID); ok {
+		// One socket identity represents one listener. This can occur when a
+		// browser retries before its previous request has fully unwound.
+		existing.Close()
+	}
 	s.clients.Set(clientID, client)
 	s.noteClientPeak(s.clients.Count())
 	count := s.clients.Count()
@@ -601,17 +606,6 @@ func playableDurationMS(song *ffmpeg.Metadata) int64 {
 	return length.Milliseconds()
 }
 
-// newClientID returns a random ID for a connected client. The atomic fallback
-// preserves uniqueness within this HTTPStream if the system random source is
-// unavailable.
-func (s *HTTPStream) newClientID() uint64 {
-	var id uint64
-	if err := binary.Read(rand.Reader, binary.LittleEndian, &id); err == nil {
-		return id
-	}
-	return s.nextID.Add(1)
-}
-
 // wantsICY reports whether the client asked for Icecast in-band metadata.
 func wantsICY(r *http.Request) bool {
 	if r == nil {
@@ -624,9 +618,25 @@ func wantsICY(r *http.Request) bool {
 	return v == "1"
 }
 
-// shardID is a simple hash function that distributes keys evenly across
-// a fixed number of shards. The hash function is not cryptographically secure,
-// but it is simple and fast, and it is sufficient for this use case.
-func shardID(key uint64) uint32 {
-	return uint32(key ^ (key >> 32))
+// clientSocketID returns the peer address used as the listener identity.
+func clientSocketID(r *http.Request) string {
+	rint, _ := rand.Int(rand.Reader, big.NewInt(math.MaxInt64))
+	if r != nil && r.RemoteAddr != "" {
+		cid := r.RemoteAddr
+		if rint != nil {
+			cid = fmt.Sprintf("%s+%d", cid, rint.Int64()) // Explicitly add a random number to the end to prevent collisions when multiple listeners connect from the same IP.
+		}
+		return cid
+	}
+	return "unknown" // Shouldn't ever be hit.
+}
+
+// shardID is a simple hash function that distributes string keys evenly
+// across a fixed number of shards.
+func shardID(key string) uint32 {
+	var hash uint32
+	for i := 0; i < len(key); i++ {
+		hash = hash*31 + uint32(key[i])
+	}
+	return hash
 }

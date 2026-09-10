@@ -4,13 +4,14 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/jgilman1337/goradio/internal/logger"
 )
 
-// DiscoverStations builds up a registry of stations from the given root directory, storing them
-// in the process-wide station store. Every YAML file in the tree is treated as
-// a station manifest.
+// DiscoverStations builds up a registry of stations from the given root
+// directory, storing them in the process-wide station store. Only files whose
+// names end in goradio.yml or goradio.yaml are treated as station manifests.
 func DiscoverStations(rootDir string) error {
 	// Get the process-wide station store. A new store is created if one does not exist.
 	store := NewStore()
@@ -27,9 +28,11 @@ func DiscoverStations(rootDir string) error {
 			return nil
 		}
 
-		// If the path is not a YAML file, skip it.
-		extension := filepath.Ext(path)
-		if extension != ".yaml" && extension != ".yml" {
+		// If the path is not a goradio manifest, skip it. The station root may
+		// contain unrelated YAML files, such as vendored project metadata.
+		name := strings.ToLower(filepath.Base(path))
+		if !strings.HasSuffix(name, "goradio.yaml") &&
+			!strings.HasSuffix(name, "goradio.yml") {
 			return nil
 		}
 

@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -324,6 +325,17 @@ func TestHTTPStreamClientCountTracksOpenBodies(t *testing.T) {
 			t.Fatalf("ClientCount = %d, want 0 after close", s.ClientCount())
 		}
 		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// TestClientSocketIDUsesRemoteAddress verifies listener identity follows the
+// peer TCP address rather than a random request ID.
+func TestClientSocketIDUsesRemoteAddress(t *testing.T) {
+	request := httptest.NewRequest(http.MethodGet, "http://example.test/stream", nil)
+	request.RemoteAddr = "127.0.0.1:42001"
+
+	if got := clientSocketID(request); !strings.HasPrefix(got, request.RemoteAddr+"+") {
+		t.Fatalf("client socket ID = %q, want prefix %q", got, request.RemoteAddr+"+")
 	}
 }
 

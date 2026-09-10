@@ -20,7 +20,7 @@ func TestDiscoverStationsLoadsManifests(t *testing.T) {
 		t.Fatalf("create songs directory: %v", err)
 	}
 
-	manifestPath := filepath.Join(stationDir, "rock.yaml")
+	manifestPath := filepath.Join(stationDir, "rock.goradio.yaml")
 	manifest := []byte(`id: discovery-station
 root_data_dir: rock_songs
 artwork: {}
@@ -28,6 +28,9 @@ audio_stream: {}
 `)
 	if err := os.WriteFile(manifestPath, manifest, 0o600); err != nil {
 		t.Fatalf("write manifest: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(stationDir, "project.yml"), []byte("not: a station"), 0o600); err != nil {
+		t.Fatalf("write unrelated YAML: %v", err)
 	}
 
 	if err := station.DiscoverStations(root); err != nil {
@@ -63,7 +66,7 @@ audio_stream: {}
 		if err := os.Mkdir(dir, 0o755); err != nil {
 			t.Fatalf("create station directory: %v", err)
 		}
-		if err := os.WriteFile(filepath.Join(dir, "manifest.yml"), manifest, 0o600); err != nil {
+		if err := os.WriteFile(filepath.Join(dir, "manifest.goradio.yml"), manifest, 0o600); err != nil {
 			t.Fatalf("write manifest: %v", err)
 		}
 	}
