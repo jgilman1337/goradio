@@ -11,7 +11,7 @@ import (
 // ListResponse is the JSON body for GET /stations.
 type ListResponse struct {
 	// Stations is every discovered station manifest, sorted by ID.
-	Stations []station.Manifest `json:"stations"`
+	Stations map[string]station.Manifest `json:"stations"`
 }
 
 // ServeList writes all discovered station manifests as JSON.
@@ -21,14 +21,14 @@ func (h *Handler) ServeList(w http.ResponseWriter, _ *http.Request) {
 	sort.Strings(stationIDs)
 
 	// Get the manifests.
-	manifests := make([]station.Manifest, 0, len(stationIDs))
+	manifests := make(map[string]station.Manifest, len(stationIDs))
 	for _, stationID := range stationIDs {
 		current, ok := h.store.Get(stationID)
-		if !ok || current == nil || current.Manifest == nil {
-			// Skip IDs that raced Stop between StationKeys and Get.
+		// Skip IDs of nil stations, those without a manifest, or those with a manifest but without an ID.
+		if !ok || current == nil || current.Manifest == nil || current.Manifest.ID == "" {
 			continue
 		}
-		manifests = append(manifests, *current.Manifest)
+		manifests[current.Manifest.ID] = *current.Manifest
 	}
 
 	// Write the response.

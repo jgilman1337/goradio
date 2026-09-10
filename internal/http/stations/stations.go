@@ -101,6 +101,7 @@ func (h *Handler) RegisterRoutes(router chi.Router) {
 		r.Get(statusJSONPattern, h.ServeStatusJSON)
 		r.Get(statsPattern, h.ServeSHOUTcastStats)
 		r.Get(nextSongsPattern, h.ServeNextSongs)
+		r.Get(listPattern, h.ServeList)
 	})
 }
 
