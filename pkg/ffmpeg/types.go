@@ -25,7 +25,7 @@ type Metadata struct {
 	// Artwork is the artwork of the media file.
 	Artwork *Artwork `json:"artwork" yaml:"artwork" mapstructure:"artwork"`
 	// Silence is the surrounding silence intervals for the media file.
-	Silence *Silence `json:"silence" yaml:"silence" mapstructure:"silence"`
+	Silence *Silence `json:"silence,omitempty" yaml:"silence" mapstructure:"silence"`
 
 	// Path is the filesystem path of the source file.
 	Path string `json:"path" yaml:"path" mapstructure:"path"`
@@ -56,17 +56,21 @@ type Silence struct {
 	SilenceStart time.Duration `json:"-" yaml:"silence_start" mapstructure:"silence_start"`
 	// SilenceEnd is when trailing silence begins and audible content ends.
 	SilenceEnd time.Duration `json:"-" yaml:"silence_end" mapstructure:"silence_end"`
+	// OriginalDuration is the duration of the media file before silence was removed.
+	OriginalDuration time.Duration `json:"-" yaml:"original_duration" mapstructure:"original_duration"`
 }
 
 // MarshalJSON writes silence timestamps as milliseconds instead of the raw
 // nanosecond representation used internally by time.Duration.
 func (s Silence) MarshalJSON() ([]byte, error) {
 	return json.Marshal(struct {
-		SilenceStartMS int64 `json:"silence_start_ms"`
-		SilenceEndMS   int64 `json:"silence_end_ms"`
+		SilenceStartMS     int64 `json:"silence_start_ms"`
+		SilenceEndMS       int64 `json:"silence_end_ms"`
+		OriginalDurationMS int64 `json:"original_duration_ms"`
 	}{
-		SilenceStartMS: s.SilenceStart.Milliseconds(),
-		SilenceEndMS:   s.SilenceEnd.Milliseconds(),
+		SilenceStartMS:     s.SilenceStart.Milliseconds(),
+		SilenceEndMS:       s.SilenceEnd.Milliseconds(),
+		OriginalDurationMS: s.OriginalDuration.Milliseconds(),
 	})
 }
 
@@ -74,14 +78,16 @@ func (s Silence) MarshalJSON() ([]byte, error) {
 // values used by the analysis and playback code.
 func (s *Silence) UnmarshalJSON(data []byte) error {
 	var encoded struct {
-		SilenceStartMS int64 `json:"silence_start_ms"`
-		SilenceEndMS   int64 `json:"silence_end_ms"`
+		SilenceStartMS     int64 `json:"silence_start_ms"`
+		SilenceEndMS       int64 `json:"silence_end_ms"`
+		OriginalDurationMS int64 `json:"original_duration_ms"`
 	}
 	if err := json.Unmarshal(data, &encoded); err != nil {
 		return err
 	}
 	s.SilenceStart = time.Duration(encoded.SilenceStartMS) * time.Millisecond
 	s.SilenceEnd = time.Duration(encoded.SilenceEndMS) * time.Millisecond
+	s.OriginalDuration = time.Duration(encoded.OriginalDurationMS) * time.Millisecond
 	return nil
 }
 
@@ -89,13 +95,26 @@ func (s *Silence) UnmarshalJSON(data []byte) error {
 // internal time.Duration representation for calculations.
 func (m Metadata) MarshalJSON() ([]byte, error) {
 	type metadataJSON Metadata
+	duration := m.Duration
+	if playable := m.PlayableDuration(); playable > 0 {
+		duration = playable
+	}
+	if m.Silence != nil {
+		if m.Silence.SilenceStart == 0 && m.Silence.SilenceEnd == 0 {
+			m.Silence = nil
+		} else if m.Silence.OriginalDuration <= 0 {
+			silence := *m.Silence
+			silence.OriginalDuration = m.Duration
+			m.Silence = &silence
+		}
+	}
 
 	return json.Marshal(struct {
 		metadataJSON
 		DurationMS int64 `json:"duration_ms"`
 	}{
 		metadataJSON: metadataJSON(m),
-		DurationMS:   m.Duration.Milliseconds(),
+		DurationMS:   duration.Milliseconds(),
 	})
 }
 
@@ -113,6 +132,9 @@ func (m *Metadata) UnmarshalJSON(data []byte) error {
 	}
 	if encoded.DurationMS != nil {
 		m.Duration = time.Duration(*encoded.DurationMS) * time.Millisecond
+	}
+	if m.Silence != nil && m.Silence.OriginalDuration > 0 {
+		m.Duration = m.Silence.OriginalDuration
 	}
 	return nil
 }

@@ -117,8 +117,9 @@ func parseBoundarySilence(output string, duration time.Duration, silenceParams *
 	}
 
 	return &Silence{
-		SilenceStart: leadingEnd,
-		SilenceEnd:   trailingStart,
+		SilenceStart:     leadingEnd,
+		SilenceEnd:       trailingStart,
+		OriginalDuration: duration,
 	}
 }
 
