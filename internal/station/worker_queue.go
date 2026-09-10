@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/jgilman1337/goradio/internal/player"
 	"github.com/jgilman1337/goradio/internal/queue"
 	"github.com/jgilman1337/goradio/pkg/stream"
 )
@@ -24,7 +25,7 @@ func (s *Station) Start() {
 	s.startOnce.Do(func() {
 		// Build queue and HTTP stream once so all workers share them.
 		s.Queue = NewQueueFromManifest(s.Manifest)
-		s.Stream = newHTTPStream(s.Manifest)
+		s.Stream = newHTTPStream(s.Manifest, s.Playhead, s.Logger)
 		s.stop = make(chan struct{})
 
 		s.wg.Add(3)
@@ -148,7 +149,7 @@ func (s *Station) maintainQueue(logger *slog.Logger) {
 }
 
 // newHTTPStream builds the listener-facing stream with Icecast-style headers.
-func newHTTPStream(manifest *Manifest) *stream.HTTPStream {
+func newHTTPStream(manifest *Manifest, playhead *player.Playhead, logger *slog.Logger) *stream.HTTPStream {
 	bitrate := manifest.AudioStream.Bitrate.Bitrate2Int()
 	sampleRate := manifest.AudioStream.SampleRate.SampleRate2Int()
 	headers := map[string]string{
@@ -171,5 +172,17 @@ func newHTTPStream(manifest *Manifest) *stream.HTTPStream {
 		BitrateKbps: bitrate,
 		Format:      manifest.AudioStream.Format,
 		Headers:     headers,
+		OnClientCountChange: func(previous, current int) {
+			// Log every listener count transition at debug level.
+			logger.Debug("listener count changed", "previous", previous, "current", current)
+			// Register only zero-to-one and one-to-zero transitions with the
+			// shared playhead; additional listeners do not alter playback.
+			if previous == 0 && current == 1 {
+				playhead.AddListener()
+			}
+			if previous == 1 && current == 0 {
+				playhead.RemoveListener()
+			}
+		},
 	})
 }

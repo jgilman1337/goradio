@@ -40,17 +40,12 @@ func NewStationBuilder() *StationBuilder {
 }
 
 // NewStationBuilderFromManifest creates a builder for a station loaded from
-// a YAML manifest. PauseAfter is -1 so the playhead stays on air with zero
-// audio listeners: GET /playing and late joiners share one advancing clock.
+// a YAML manifest.
 func NewStationBuilderFromManifest(manifest *Manifest) *StationBuilder {
-	config := player.DefaultConfig()
-	// Radio stations keep the playhead running with no listeners so now-playing
-	// and late joiners share one advancing clock.
-	config.PauseAfter = -1
 	return &StationBuilder{
 		id:             manifest.ID,
 		manifest:       manifest,
-		playheadConfig: config,
+		playheadConfig: player.DefaultConfig(),
 	}
 }
 

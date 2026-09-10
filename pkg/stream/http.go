@@ -98,6 +98,9 @@ type HTTPConfig struct {
 	// value uses DefaultIcyMetaInt (16000). Ogg-only clients do not send
 	// that header and receive an unframed bitstream.
 	IcyMetaInt int
+	// OnClientCountChange is called after an HTTP listener is added or
+	// removed, with the previous and new number of open listener bodies.
+	OnClientCountChange func(previous, current int)
 }
 
 // HTTPStream publishes audio to connected HTTP clients.
@@ -143,6 +146,8 @@ type HTTPStream struct {
 	playheadMS atomic.Int64
 	// peakClients is the high-water mark of simultaneous /listen bodies.
 	peakClients atomic.Int64
+	// onClientCountChange receives listener lifecycle notifications.
+	onClientCountChange func(previous, current int)
 	// nextID is only a fallback if secure client ID generation fails.
 	nextID atomic.Uint64
 }
@@ -206,12 +211,13 @@ func NewHTTPStream(config HTTPConfig) *HTTPStream {
 	// The stream is now fully configured: clients will be added by ServeHTTP,
 	// and published audio will be copied into each client's bounded queue.
 	return &HTTPStream{
-		clients:    cmap.NewWithCustomShardingFunction[uint64, *Queue[[]byte]](shardID),
-		headers:    headers,
-		format:     config.Format,
-		chunkSize:  chunkSize,
-		queueSize:  queueSize,
-		icyMetaInt: icyMetaInt,
+		clients:             cmap.NewWithCustomShardingFunction[uint64, *Queue[[]byte]](shardID),
+		headers:             headers,
+		format:              config.Format,
+		chunkSize:           chunkSize,
+		queueSize:           queueSize,
+		icyMetaInt:          icyMetaInt,
+		onClientCountChange: config.OnClientCountChange,
 	}
 }
 
@@ -291,15 +297,19 @@ func (s *HTTPStream) Publish(audio []byte) {
 	chunk := append([]byte(nil), audio...)
 
 	s.mu.Lock()
-	defer s.mu.Unlock()
-
 	s.rememberBurstLocked(chunk)
 
+	previous := s.clients.Count()
 	for item := range s.clients.IterBuffered() {
 		if !item.Val.Push(chunk) {
 			item.Val.Close()
 			s.clients.Remove(item.Key)
 		}
+	}
+	count := s.clients.Count()
+	s.mu.Unlock()
+	if count != previous {
+		s.notifyClientCount(previous, count)
 	}
 }
 
@@ -337,10 +347,15 @@ func (s *HTTPStream) SetPreamble(p []byte) {
 // headers are pushed with SetPreamble without emitting an EOS marker.
 func (s *HTTPStream) DisconnectListeners() {
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	previous := s.clients.Count()
 	for item := range s.clients.IterBuffered() {
 		item.Val.Close()
 		s.clients.Remove(item.Key)
+	}
+	count := s.clients.Count()
+	s.mu.Unlock()
+	if count != previous {
+		s.notifyClientCount(previous, count)
 	}
 }
 
@@ -374,9 +389,17 @@ func (s *HTTPStream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// Remove the client and close its queue on every exit path: request
 		// cancellation, write failure, queue overflow, or server shutdown.
 		s.mu.Lock()
-		s.clients.Remove(clientID)
+		_, present := s.clients.Get(clientID)
+		previous := s.clients.Count()
+		if present {
+			s.clients.Remove(clientID)
+		}
+		count := s.clients.Count()
 		s.mu.Unlock()
 		client.Close()
+		if count != previous {
+			s.notifyClientCount(previous, count)
+		}
 	}()
 
 	// Headers such as Content-Type and Icecast metadata are configured by
@@ -405,9 +428,12 @@ func (s *HTTPStream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	s.mu.Lock()
 	intro, pending, alignOgg := s.snapshotIntroLocked()
+	previous := s.clients.Count()
 	s.clients.Set(clientID, client)
 	s.noteClientPeak(s.clients.Count())
+	count := s.clients.Count()
 	s.mu.Unlock()
+	s.notifyClientCount(previous, count)
 	w.WriteHeader(http.StatusOK)
 	flusher.Flush()
 
@@ -484,6 +510,13 @@ func (s *HTTPStream) noteClientPeak(n int) {
 			return
 		}
 		// Lost the race; reload and try again.
+	}
+}
+
+// notifyClientCount reports a changed number of open listener bodies.
+func (s *HTTPStream) notifyClientCount(previous, current int) {
+	if s.onClientCountChange != nil {
+		s.onClientCountChange(previous, current)
 	}
 }
 

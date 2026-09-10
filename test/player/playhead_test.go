@@ -164,18 +164,50 @@ func TestPlayheadDelaysPauseAndReconnectCancelsIt(t *testing.T) {
 	clock.Advance(2 * time.Second)
 	p.AddListener()
 
-	time.Sleep(60 * time.Millisecond)
+	time.Sleep(100 * time.Millisecond)
 	if !p.Playing() {
 		t.Fatal("playhead paused even though a listener reconnected")
 	}
 
 	p.RemoveListener()
-	time.Sleep(60 * time.Millisecond)
+	time.Sleep(100 * time.Millisecond)
 	if p.Playing() {
 		t.Fatal("playhead still playing after idle pause")
 	}
-	if got := p.Position(); got != time.Second {
-		t.Fatalf("saved position = %s, want 1s", got)
+	if got := p.Position(); got != 3*time.Second {
+		t.Fatalf("saved position = %s, want 3s", got)
+	}
+}
+
+// TestPlayheadPausesAfterGracePeriod verifies that playback continues during
+// the idle grace period and then resumes from the saved position.
+func TestPlayheadPausesAfterGracePeriod(t *testing.T) {
+	clock := &testClock{now: time.Unix(0, 0)}
+	p := player.NewPlayheadWithConfig(player.Config{
+		PauseAfter: 40 * time.Millisecond,
+		Clock:      clock,
+	})
+
+	p.AddListener()
+	clock.Advance(time.Second)
+	p.RemoveListener()
+	clock.Advance(2 * time.Second)
+
+	time.Sleep(100 * time.Millisecond)
+	if p.Playing() {
+		t.Fatal("playhead still playing after idle grace period")
+	}
+	if got := p.Position(); got != 3*time.Second {
+		t.Fatalf("paused position = %s, want 3s", got)
+	}
+
+	p.AddListener()
+	if !p.Playing() {
+		t.Fatal("playhead did not resume for the first listener")
+	}
+	clock.Advance(time.Second)
+	if got := p.Position(); got != 4*time.Second {
+		t.Fatalf("resumed position = %s, want 4s", got)
 	}
 }
 

@@ -283,9 +283,9 @@ func (p *Playhead) RemoveListener() {
 	p.pauseTimer = time.AfterFunc(p.config.PauseAfter, func() {
 		p.pauseIfIdle(token)
 	})
-	// Freeze the logical position immediately. The timer controls when the
-	// idle pause is announced, not whether time continues to advance.
-	listenerPosition, _ = p.pauseLocked()
+	// Keep advancing during the grace period. The timer pauses the playhead
+	// only after the station has been idle for the configured duration.
+	listenerPosition = p.positionLocked()
 	remaining = p.remainingLocked(listenerPosition)
 }
 
@@ -426,12 +426,11 @@ func (p *Playhead) pauseIfIdle(token uint64) {
 	}
 	p.pauseTimer = nil
 	if p.listeners == 0 {
-		// The position was frozen when the last listener left. This callback
-		// only announces that the configured grace period has elapsed.
-		position = p.position
+		// Commit the elapsed grace period and stop only after the configured
+		// idle duration has elapsed without a reconnect.
+		position, notify = p.pauseLocked()
 		totalLength = p.config.TotalLength
 		remaining = p.remainingLocked(position)
-		notify = true
 	}
 }
 
