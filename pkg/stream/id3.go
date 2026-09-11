@@ -40,6 +40,13 @@ func EncodeID3v2(source *ffmpeg.Metadata, positionMS int64) []byte {
 	if source.TrackNumber > 0 {
 		addTextFrame(tag, "TRCK", strconv.Itoa(source.TrackNumber))
 	}
+	addUserDefinedTextFrame(tag, "FILENAME", source.Filename)
+	addUserDefinedTextFrame(tag, "PATH", source.Path)
+	if source.Artwork != nil {
+		addUserDefinedTextFrame(tag, "ARTWORK_WIDTH", strconv.Itoa(source.Artwork.Width))
+		addUserDefinedTextFrame(tag, "ARTWORK_HEIGHT", strconv.Itoa(source.Artwork.Height))
+		addUserDefinedTextFrame(tag, "ARTWORK_SIZE", strconv.Itoa(len(source.Artwork.Data)))
+	}
 	if length := source.PlayableDuration(); length > 0 {
 		// TLEN and DURATION_MS are the audible length after leading and
 		// trailing silence, not the source file duration.
@@ -102,4 +109,17 @@ func addTextFrame(tag *id3v2.Tag, id, text string) {
 		return
 	}
 	tag.AddTextFrame(id, id3v2.EncodingUTF8, text)
+}
+
+// addUserDefinedTextFrame writes a UTF-8 TXXX frame when both its description
+// and value are present.
+func addUserDefinedTextFrame(tag *id3v2.Tag, description, value string) {
+	if description == "" || value == "" {
+		return
+	}
+	tag.AddUserDefinedTextFrame(id3v2.UserDefinedTextFrame{
+		Encoding:    id3v2.EncodingUTF8,
+		Description: description,
+		Value:       value,
+	})
 }

@@ -114,7 +114,7 @@ func (s *Station) runStreamWorker() {
 			clock.reset()
 			s.Stream.SetListenSong(song)
 			s.Stream.SetPlayheadMS(0)
-			s.Stream.SetICY(stream.FormatICYStreamTitle(song.Artist, song.Title))
+			s.Stream.SetICY(stream.FormatICYMetadata(song, 0))
 		}
 
 		// Fill a bitrate-sized chunk so the HTTP queue still counts ~1s

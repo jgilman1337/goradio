@@ -256,7 +256,7 @@
 
 			const getFormOptions = () => {
 				const metadataTypes = [];
-				playerFormData.icy && metadataTypes.push("icy");
+				(playerFormData.icy || playerFormData.id3) && metadataTypes.push("icy");
 				playerFormData.ogg && metadataTypes.push("ogg");
 
 				return {
@@ -282,6 +282,7 @@
 				document.getElementById("isCodecUpdateEnabled").checked = true;
 				document.playerForm.reset();
 				document.statsForm.reset();
+				document.getElementById("id3").checked = true;
 
 				document.playerForm.addEventListener("change", () => {
 					playerFormData = Object.fromEntries(
@@ -551,6 +552,10 @@
 											<div title="Check to enable Ogg metadata." class="row">
 												<label for="ogg">Ogg</label>
 												<input id="ogg" name="ogg" type="checkbox" />
+											</div>
+											<div title="Check to enable AAC and MP3 metadata." class="row">
+												<label for="id3">AAC/MP3</label>
+												<input id="id3" name="id3" type="checkbox" checked />
 											</div>
 										</fieldset>
 										<fieldset name="preferred-playback-method" class="row" style="flex-grow: 1; justify-content: space-evenly" title="Select the first playback method to try when instantiating IcecastMetadataPlayer. See the below table for playback method compatibility. If the selected playback method does not work, the next working method will be automatically chosen.">
@@ -1000,6 +1005,16 @@
 			currentTime = 0;
 
 		const onMetadata = (metadata) => {
+			if (typeof metadata.StreamTitle === "string") {
+				try {
+					const encodedMetadata = JSON.parse(metadata.StreamTitle);
+					if (encodedMetadata && typeof encodedMetadata === "object") {
+						metadata = encodedMetadata;
+					}
+				} catch {
+					// Keep regular ICY StreamTitle values unchanged.
+				}
+			}
 			metadataEl.innerHTML = `<pre>${formatMetadata(metadata)}</pre>`;
 
 			onMetadataEnqueue();

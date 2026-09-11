@@ -414,6 +414,9 @@ func (s *HTTPStream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		out = newICYWriter(w, s.icyMetaInt, func() string {
 			s.mu.Lock()
 			defer s.mu.Unlock()
+			if s.listenSong != nil {
+				return FormatICYMetadata(s.listenSong, s.playheadMS.Load())
+			}
 			return s.icyPayload
 		})
 	}
