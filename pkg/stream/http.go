@@ -411,11 +411,18 @@ func (s *HTTPStream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	var out io.Writer = w
 	if wantsICY(r) {
 		w.Header().Set("Icy-Metaint", strconv.Itoa(s.icyMetaInt))
+		var metadataSong *ffmpeg.Metadata
+		var metadataPayload string
 		out = newICYWriter(w, s.icyMetaInt, func() string {
 			s.mu.Lock()
 			defer s.mu.Unlock()
 			if s.listenSong != nil {
-				return FormatICYMetadata(s.listenSong, s.playheadMS.Load())
+				if metadataSong != s.listenSong {
+					positionMS := s.playheadMS.Load()
+					metadataSong = s.listenSong
+					metadataPayload = FormatICYMetadata(s.listenSong, positionMS)
+				}
+				return metadataPayload
 			}
 			return s.icyPayload
 		})

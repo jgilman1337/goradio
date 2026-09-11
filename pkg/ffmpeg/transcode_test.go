@@ -82,8 +82,8 @@ func TestTranscodeKwArgsUsesSSAndTo(t *testing.T) {
 			durationMS = strings.TrimPrefix(item, "duration_ms=")
 		}
 	}
-	if duration != "169.000000" {
-		t.Fatalf("duration = %q, want 169.000000 (audible length after silence)", duration)
+	if duration != "169000" {
+		t.Fatalf("duration = %q, want 169000 (audible length after silence)", duration)
 	}
 	if durationMS != "169000" {
 		t.Fatalf("duration_ms = %q, want 169000", durationMS)
@@ -111,8 +111,8 @@ func TestSongMetadataArgsPlayableDurationForAllFormats(t *testing.T) {
 				durationMS = strings.TrimPrefix(item, "duration_ms=")
 			}
 		}
-		if duration != "48.000000" {
-			t.Fatalf("%s duration = %q, want 48.000000", format, duration)
+		if duration != "48000" {
+			t.Fatalf("%s duration = %q, want 48000", format, duration)
 		}
 		if durationMS != "48000" {
 			t.Fatalf("%s duration_ms = %q, want 48000", format, durationMS)
@@ -152,7 +152,7 @@ func TestTranscodeKwArgsWritesSongTags(t *testing.T) {
 		"genre=Folk",
 		"date=2012",
 		"track=8",
-		"duration=60.000000",
+		"duration=60000",
 		"duration_ms=60000",
 	}
 	if len(meta) != len(want) {

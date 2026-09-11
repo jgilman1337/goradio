@@ -40,6 +40,12 @@ func vorbisPicture(art *Artwork) string {
 	return encodeVorbisPicture(compressed, "image/jpeg")
 }
 
+// MetadataBlockPicture encodes artwork as a base64 FLAC picture block for
+// OpusTags and other Vorbis-comment metadata.
+func MetadataBlockPicture(art *Artwork) string {
+	return vorbisPicture(art)
+}
+
 // encodeVorbisPicture builds a METADATA_BLOCK_PICTURE comment value, or
 // empty if the image cannot be wrapped or the base64 payload is too large.
 func encodeVorbisPicture(data []byte, mime string) string {

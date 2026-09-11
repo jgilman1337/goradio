@@ -2,8 +2,37 @@ package ffmpeg
 
 import (
 	"encoding/json"
+	"os/exec"
+	"strings"
+	"sync"
 	"time"
 )
+
+var (
+	// versionOnce ensures FFmpeg version detection runs only once.
+	versionOnce sync.Once
+	// runtimeVersion stores the detected FFmpeg version.
+	runtimeVersion string
+)
+
+// RuntimeVersion returns the installed FFmpeg version, or "unknown" when it
+// cannot be determined.
+func RuntimeVersion() string {
+	versionOnce.Do(func() {
+		output, err := exec.Command("ffmpeg", "-version").Output()
+		if err != nil {
+			runtimeVersion = "unknown"
+			return
+		}
+		fields := strings.Fields(strings.SplitN(string(output), "\n", 2)[0])
+		if len(fields) >= 3 {
+			runtimeVersion = fields[2]
+			return
+		}
+		runtimeVersion = "unknown"
+	})
+	return runtimeVersion
+}
 
 // Metadata represents the metadata for a media file.
 type Metadata struct {

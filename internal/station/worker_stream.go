@@ -184,13 +184,13 @@ func (s *Station) publishEncoded(chunk []byte, opusHeaders *stream.OpusPreamble,
 		}
 		headers, body := opusHeaders.Feed(chunk)
 		if headers != nil {
-			durationMS := int64(0)
-			if song := s.Queue.Current(); song != nil {
-				if length := song.PlayableDuration(); length > 0 {
-					durationMS = length.Milliseconds()
-				}
+			song := s.Queue.Current()
+			if song != nil {
+				metadata := stream.NewListenerMetadata(song, -1)
+				s.Stream.SetPreamble(stream.StampOpusMetadata(headers, metadata, true))
+			} else {
+				s.Stream.SetPreamble(headers)
 			}
-			s.Stream.SetPreamble(stream.StampOpusTags(headers, -1, durationMS))
 		}
 		if len(body) == 0 {
 			return false, 0

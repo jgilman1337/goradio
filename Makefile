@@ -10,6 +10,8 @@ MAIN_DIR := ./cmd
 ## ----
 
 GO := go
+VERSION := $(shell tr -d '\n' < VERSION)
+LDFLAGS := -X github.com/jgilman1337/goradio/pkg/version.Current=$(VERSION)
 
 # Automatically append .exe if on Windows and pick the correct commands
 ifeq ($(OS),Windows_NT)
@@ -26,7 +28,7 @@ endif
 .PHONY: build
 build:
 	@$(MKDIR)
-	$(GO) build -o $(BIN_DIR)/$(NAME)$(EXE) $(MAIN_DIR)
+	$(GO) build -ldflags "$(LDFLAGS)" -o $(BIN_DIR)/$(NAME)$(EXE) $(MAIN_DIR)
 
 # Cleans up build directories
 .PHONY: clean
@@ -41,4 +43,4 @@ enum:
 # Runs the project
 .PHONY: run
 run:
-	$(GO) run $(MAIN_DIR)
+	$(GO) run -ldflags "$(LDFLAGS)" $(MAIN_DIR)

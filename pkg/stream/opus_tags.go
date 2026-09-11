@@ -72,6 +72,41 @@ func StampOpusTags(headers []byte, positionMS, durationMS int64) []byte {
 	return out
 }
 
+// StampOpusMetadata rewrites OpusTags from canonical listener metadata while
+// preserving the supplied OpusHead and Ogg framing.
+func StampOpusMetadata(headers []byte, metadata ListenerMetadata, firstFrame bool) []byte {
+	pages, ok := decodeOggPages(headers)
+	if !ok || len(pages) < 2 || !bytes.HasPrefix(pages[0].packet, []byte("OpusHead")) {
+		return headers
+	}
+
+	tags := append([]byte(nil), pages[1].packet...)
+	for i := 2; i < len(pages); i++ {
+		if pages[i].page.Type&ogg.COP == 0 {
+			break
+		}
+		tags = append(tags, pages[i].packet...)
+	}
+	if !bytes.HasPrefix(tags, opusTagsMagic) {
+		return headers
+	}
+	for _, comment := range metadata.MarshalOpus(firstFrame) {
+		parts := strings.SplitN(comment, "=", 2)
+		if len(parts) != 2 {
+			continue
+		}
+		var replaced bool
+		tags, replaced = setOpusComment(tags, parts[0], parts[1])
+		if !replaced {
+			return headers
+		}
+	}
+
+	serial := pages[0].page.Serial
+	out := encodeOggPacket(ogg.BOS, 0, serial, 0, pages[0].packet)
+	return append(out, encodeOggPacket(0, 0, serial, 1, tags)...)
+}
+
 // stampOpusPosition copies identification/comment headers and sets
 // POSITION_MS so a late /listen joiner can sync a now-playing clock.
 func stampOpusPosition(headers []byte, positionMS int64) []byte {

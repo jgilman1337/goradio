@@ -2,8 +2,8 @@ package stream
 
 import (
 	"bytes"
+	"fmt"
 	"net/http"
-	"strconv"
 	"strings"
 
 	"github.com/bogem/id3v2/v2"
@@ -19,58 +19,15 @@ func EncodeID3v2(source *ffmpeg.Metadata, positionMS int64) []byte {
 	if source == nil || id3Empty(source) {
 		return nil
 	}
+	metadata := NewListenerMetadata(source, positionMS)
 
 	tag := id3v2.NewEmptyTag()
 	tag.SetVersion(4)
-	if source.Title != "" {
-		tag.SetTitle(source.Title)
-	}
-	if source.Artist != "" {
-		tag.SetArtist(source.Artist)
-	}
-	if source.Album != "" {
-		tag.SetAlbum(source.Album)
-	}
-	if source.Genre != "" {
-		tag.SetGenre(source.Genre)
-	}
-	if source.Year > 0 {
-		tag.SetYear(strconv.Itoa(source.Year))
-	}
-	if source.TrackNumber > 0 {
-		addTextFrame(tag, "TRCK", strconv.Itoa(source.TrackNumber))
-	}
-	addUserDefinedTextFrame(tag, "FILENAME", source.Filename)
-	addUserDefinedTextFrame(tag, "PATH", source.Path)
-	if source.Artwork != nil {
-		addUserDefinedTextFrame(tag, "ARTWORK_WIDTH", strconv.Itoa(source.Artwork.Width))
-		addUserDefinedTextFrame(tag, "ARTWORK_HEIGHT", strconv.Itoa(source.Artwork.Height))
-		addUserDefinedTextFrame(tag, "ARTWORK_SIZE", strconv.Itoa(len(source.Artwork.Data)))
-	}
-	if length := source.PlayableDuration(); length > 0 {
-		// TLEN and DURATION_MS are the audible length after leading and
-		// trailing silence, not the source file duration.
-		ms := strconv.FormatInt(length.Milliseconds(), 10)
-		addTextFrame(tag, "TLEN", ms)
-		tag.AddUserDefinedTextFrame(id3v2.UserDefinedTextFrame{
-			Encoding:    id3v2.EncodingUTF8,
-			Description: "DURATION_MS",
-			Value:       ms,
-		})
-	}
-	// POSITION_MS is a TXXX frame so a late joiner can sync the now-playing
-	// clock without rewriting already-connected clients' streams.
-	if positionMS >= 0 {
-		tag.AddUserDefinedTextFrame(id3v2.UserDefinedTextFrame{
-			Encoding:    id3v2.EncodingUTF8,
-			Description: "POSITION_MS",
-			Value:       strconv.FormatInt(positionMS, 10),
-		})
-	}
-	if source.Artwork != nil && len(source.Artwork.Data) > 0 {
-		mime := source.Artwork.MimeType
+	marshalID3Fields(tag, metadata, positionMS >= 0)
+	if metadata.artwork != nil && len(metadata.artwork.Data) > 0 {
+		mime := metadata.artwork.MimeType
 		if mime == "" {
-			mime = http.DetectContentType(source.Artwork.Data)
+			mime = http.DetectContentType(metadata.artwork.Data)
 		}
 		if i := strings.IndexByte(mime, ';'); i >= 0 {
 			mime = mime[:i]
@@ -80,7 +37,7 @@ func EncodeID3v2(source *ffmpeg.Metadata, positionMS int64) []byte {
 			MimeType:    mime,
 			PictureType: id3v2.PTFrontCover,
 			Description: "Front cover",
-			Picture:     source.Artwork.Data,
+			Picture:     metadata.artwork.Data,
 		})
 	}
 
@@ -89,6 +46,37 @@ func EncodeID3v2(source *ffmpeg.Metadata, positionMS int64) []byte {
 		return nil
 	}
 	return buf.Bytes()
+}
+
+// marshalID3Fields maps canonical metadata keys to ID3 frame forms.
+func marshalID3Fields(tag *id3v2.Tag, metadata ListenerMetadata, firstFrame bool) {
+	for key, raw := range metadata.marshalMap(firstFrame) {
+		value := fmt.Sprint(raw)
+		switch key {
+		case "TITLE":
+			tag.SetTitle(value)
+		case "ARTIST":
+			tag.SetArtist(value)
+		case "ALBUM":
+			tag.SetAlbum(value)
+		case "GENRE":
+			tag.SetGenre(value)
+		case "DATE":
+			tag.SetYear(value)
+		case "TRACKNUMBER":
+			addTextFrame(tag, "TRCK", value)
+		case "DURATION":
+			addTextFrame(tag, "TLEN", value)
+			addUserDefinedTextFrame(tag, key, value)
+		case "FILENAME", "PATH", "DURATION_MS":
+			addUserDefinedTextFrame(tag, key, value)
+		}
+	}
+	if firstFrame {
+		if value, ok := metadata.marshalMap(true)["POSITION_MS"]; ok {
+			addUserDefinedTextFrame(tag, "POSITION_MS", fmt.Sprint(value))
+		}
+	}
 }
 
 // id3Empty reports whether Metadata has no listener-facing tag or cover

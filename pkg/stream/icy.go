@@ -122,58 +122,7 @@ func FormatICYMetadata(source *ffmpeg.Metadata, positionMS int64) string {
 	if source == nil {
 		return ""
 	}
-
-	fields := map[string]any{}
-	if title := NowPlayingTitle(source.Artist, source.Title); title != "" {
-		fields["StreamTitle"] = title
-	}
-	if source.Title != "" {
-		fields["TITLE"] = source.Title
-	}
-	if source.Artist != "" {
-		fields["ARTIST"] = source.Artist
-	}
-	if source.Album != "" {
-		fields["ALBUM"] = source.Album
-	}
-	if source.Genre != "" {
-		fields["GENRE"] = source.Genre
-	}
-	if source.Year > 0 {
-		fields["DATE"] = source.Year
-	}
-	if source.TrackNumber > 0 {
-		fields["TRACKNUMBER"] = source.TrackNumber
-	}
-	if source.Filename != "" {
-		fields["FILENAME"] = source.Filename
-	}
-	if source.Path != "" {
-		fields["PATH"] = source.Path
-	}
-	if source.Artwork != nil {
-		fields["ARTWORK_MIME_TYPE"] = source.Artwork.MimeType
-		fields["ARTWORK_WIDTH"] = source.Artwork.Width
-		fields["ARTWORK_HEIGHT"] = source.Artwork.Height
-		fields["ARTWORK_SIZE"] = len(source.Artwork.Data)
-	}
-	if duration := source.PlayableDuration(); duration > 0 {
-		milliseconds := duration.Milliseconds()
-		fields["TLEN"] = milliseconds
-		fields["DURATION_MS"] = milliseconds
-	}
-	if positionMS >= 0 {
-		fields["POSITION_MS"] = positionMS
-	}
-	if len(fields) == 0 {
-		return ""
-	}
-
-	parts := make([]string, 0, len(fields))
-	for key, value := range fields {
-		parts = append(parts, key+"='"+escapeICYValue(value)+"'")
-	}
-	return strings.Join(parts, ";") + ";"
+	return NewListenerMetadata(source, positionMS).MarshalIcy(positionMS >= 0)
 }
 
 // escapeICYValue converts a metadata value to a safe ICY quoted value.
