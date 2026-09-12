@@ -22,12 +22,12 @@
 //
 // Late joiners are handled the way Icecast does, because FFmpeg only writes
 // one sequential encode to a pipe. SetPreamble stores codec headers (Ogg
-// OpusHead/OpusTags, or an ID3v2 tag for MP3/AAC) and sends them to each new
+// OpusHead/OpusTags or an ID3v2 tag for MP3) and sends them to each new
 // client before live audio. Song boundaries do not emit an Ogg EOS page or
 // close the HTTP body: EOS means the entire media stream ended, not that one
-// track ended. MP3/AAC listeners receive a new ID3v2 tag and the next frames
-// without EOF. FFmpeg already framed those bitstreams (`-f opus` / mp3 /
-// adts).
+// track ended. MP3 listeners receive a new ID3v2 tag and the next frames
+// without EOF. AAC listeners receive ADTS frames directly because browsers
+// require an ADTS sync word at the start of the stream.
 //
 // MP3 and AAC do not need stored headers. FFmpeg emits MPEG frames and ADTS,
 // each with its own sync word, so a new client receives the most recent
@@ -141,7 +141,7 @@ type HTTPStream struct {
 	icyMetaInt int
 	// icyPayload is the current Icecast StreamTitle='...'; string.
 	icyPayload string
-	// listenSong is the current track, used to stamp POSITION_MS on MP3/AAC
+	// listenSong is the current track, used to stamp POSITION_MS on MP3
 	// ID3 for a late joiner without pushing a new tag at live listeners.
 	listenSong *ffmpeg.Metadata
 	// playheadMS is the station encoder clock, updated as audio is published.
@@ -552,8 +552,23 @@ func (s *HTTPStream) rememberBurstLocked(chunk []byte) {
 		return
 	}
 	if s.burstOnConnectLocked() {
+		if s.format == atypes.FormatAAC {
+			chunk = alignAACFrame(chunk)
+		}
 		s.burst = chunk
 	}
+}
+
+// alignAACFrame drops leading bytes before the first ADTS sync word. FFmpeg
+// reads from a pipe in arbitrary byte chunks, so a late listener's burst may
+// otherwise begin in the middle of an AAC frame.
+func alignAACFrame(chunk []byte) []byte {
+	for i := 0; i+1 < len(chunk); i++ {
+		if chunk[i] == 0xff && chunk[i+1]&0xf6 == 0xf0 {
+			return chunk[i:]
+		}
+	}
+	return chunk
 }
 
 // snapshotIntroLocked returns bytes a new client should hear immediately,
@@ -580,7 +595,7 @@ func (s *HTTPStream) snapshotIntroLocked() (intro, pending []byte, alignOgg bool
 			}
 			return intro, nil, true
 		}
-		if s.listenSong != nil {
+		if s.format == atypes.FormatMP3 && s.listenSong != nil {
 			if tagged := EncodeID3v2(s.listenSong, positionMS); len(tagged) > 0 {
 				intro = tagged
 			}
@@ -592,9 +607,11 @@ func (s *HTTPStream) snapshotIntroLocked() (intro, pending []byte, alignOgg bool
 	}
 	if s.burstOnConnectLocked() && len(s.burst) > 0 {
 		intro = append([]byte(nil), s.burst...)
-		if s.listenSong != nil {
+		// MP3 late joiners get a restamped ID3 tag. AAC must begin on an
+		// ADTS sync word; browsers and IcecastMetadataPlayer reject a
+		// leading ID3 tag on audio/aac.
+		if s.format == atypes.FormatMP3 && s.listenSong != nil {
 			if tagged := EncodeID3v2(s.listenSong, positionMS); len(tagged) > 0 {
-				// Stamp POSITION_MS on the ID3 preamble for this joiner only.
 				return append(tagged, intro...), nil, false
 			}
 		}

@@ -102,10 +102,15 @@ func (s *Station) runStreamWorker() {
 				} else {
 					opusHeaders.Reset()
 				}
-			} else {
-				// MP3 and AAC have no OpusTags. ID3v2 is the in-band tag
-				// those players understand; inject it at each song start.
+			} else if s.Manifest.AudioStream.Format == atypes.FormatMP3 {
+				// MP3 has no OpusTags. ID3v2 is the in-band tag those
+				// players understand; inject it at each song start.
 				s.Stream.SetPreamble(stream.EncodeID3v2(song, 0))
+			} else {
+				// ADTS AAC consumers expect an ADTS sync word at byte zero
+				// and reject a leading ID3 tag. AAC metadata remains available
+				// through ICY and the now-playing API.
+				s.Stream.SetPreamble(nil)
 			}
 
 			source = audio

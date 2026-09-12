@@ -63,9 +63,9 @@ func TestHTTPStreamStampsID3PositionForLateJoiner(t *testing.T) {
 	}
 }
 
-// TestHTTPStreamStampsID3PlayableDurationForMP3AndAAC verifies late-join
-// ID3 TXXX DURATION_MS is the audible length after silence for both muxers.
-func TestHTTPStreamStampsID3PlayableDurationForMP3AndAAC(t *testing.T) {
+// TestHTTPStreamStampsID3PlayableDurationForMP3 verifies late-join ID3
+// TXXX DURATION_MS is the audible length after silence.
+func TestHTTPStreamStampsID3PlayableDurationForMP3(t *testing.T) {
 	song := &ffmpeg.Metadata{
 		Title:    "O, Meile",
 		Duration: 180 * time.Second,
@@ -74,18 +74,37 @@ func TestHTTPStreamStampsID3PlayableDurationForMP3AndAAC(t *testing.T) {
 			SilenceEnd:   50 * time.Second,
 		},
 	}
-	for _, format := range []atypes.Format{atypes.FormatAAC, atypes.FormatMP3} {
-		s := NewHTTPStream(HTTPConfig{BitrateKbps: 128, Format: format})
-		s.SetListenSong(song)
-		s.SetPreamble(EncodeID3v2(song, 0))
-		s.SetPlayheadMS(1000)
-		s.mu.Lock()
-		intro, _, _ := s.snapshotIntroLocked()
-		s.mu.Unlock()
-		s.Close()
-		if !bytes.Contains(intro, []byte("DURATION_MS")) || !bytes.Contains(intro, []byte("48000")) {
-			t.Fatalf("%s intro missing DURATION_MS=48000", format)
-		}
+	s := NewHTTPStream(HTTPConfig{BitrateKbps: 128, Format: atypes.FormatMP3})
+	s.SetListenSong(song)
+	s.SetPreamble(EncodeID3v2(song, 0))
+	s.SetPlayheadMS(1000)
+	s.mu.Lock()
+	intro, _, _ := s.snapshotIntroLocked()
+	s.mu.Unlock()
+	s.Close()
+	if !bytes.Contains(intro, []byte("DURATION_MS")) || !bytes.Contains(intro, []byte("48000")) {
+		t.Fatal("MP3 intro missing DURATION_MS=48000")
+	}
+}
+
+// TestHTTPStreamAACLateJoinOmitsID3 verifies AAC intros start on ADTS, not
+// an ID3 tag. IcecastMetadataPlayer rejects audio/aac that begins with ID3.
+func TestHTTPStreamAACLateJoinOmitsID3(t *testing.T) {
+	s := NewHTTPStream(HTTPConfig{BitrateKbps: 128, Format: atypes.FormatAAC})
+	defer s.Close()
+	song := &ffmpeg.Metadata{Title: "O, Meile", Duration: time.Minute}
+	s.SetListenSong(song)
+	s.SetPlayheadMS(1000)
+	s.Publish([]byte{0xff, 0xf1, 0x50, 0x80, 0x01, 0xff, 0xfc, 0x00})
+
+	s.mu.Lock()
+	intro, _, _ := s.snapshotIntroLocked()
+	s.mu.Unlock()
+	if bytes.Contains(intro, []byte("ID3")) {
+		t.Fatalf("AAC intro included ID3: %q", intro[:min(32, len(intro))])
+	}
+	if len(intro) < 2 || intro[0] != 0xff || intro[1]&0xf6 != 0xf0 {
+		t.Fatalf("AAC intro missing ADTS sync: %x", intro[:min(8, len(intro))])
 	}
 }
 

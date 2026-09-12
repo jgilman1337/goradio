@@ -167,7 +167,8 @@ func songMetadataArgs(source *Metadata, format atypes.Format) []string {
 	}
 	// Opus cover art lives in Vorbis comments. Mapping a JPEG as a video
 	// stream would put Theora in the radio body; METADATA_BLOCK_PICTURE
-	// stays in OpusTags. MP3/AAC covers go out as ID3 APIC instead.
+	// stays in OpusTags. MP3 covers go out as ID3 APIC instead; ADTS AAC
+	// must begin with an ADTS sync word for browser compatibility.
 	if format == atypes.FormatOPUS {
 		if pic := vorbisPicture(source.Artwork); pic != "" {
 			meta = append(meta, "METADATA_BLOCK_PICTURE="+pic)
