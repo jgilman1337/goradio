@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/jgilman1337/goradio/internal/args"
 	"github.com/jgilman1337/goradio/internal/http"
 	"github.com/jgilman1337/goradio/internal/http/stations"
 	"github.com/jgilman1337/goradio/internal/logger"
@@ -24,7 +25,7 @@ func main() {
 	log := logger.Get()
 
 	// Perform argparsing.
-	opts, err := parseOptions()
+	opts, err := args.Parse()
 	if err != nil {
 		log.Error("unable to parse command-line options", "error", err)
 		os.Exit(2)

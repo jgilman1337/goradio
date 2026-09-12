@@ -1,4 +1,5 @@
-package main
+// Package args parses goradio command-line arguments and environment overrides.
+package args
 
 import (
 	"errors"
@@ -12,8 +13,8 @@ import (
 // stationsRootEnv is the environment variable for the station manifest tree.
 const stationsRootEnv = "GORADIO_STATIONS_ROOT"
 
-// options is the struct that contains the command-line options.
-type options struct {
+// Options contains the command-line options for the goradio server.
+type Options struct {
 	// StationsRoot is the root directory containing station manifests and audio.
 	StationsRoot string `short:"s" long:"stations-root" env:"GORADIO_STATIONS_ROOT" description:"root directory containing station manifests and audio"`
 	// ListenAddr is the address the HTTP server binds to.
@@ -24,40 +25,49 @@ type options struct {
 	LogLevel string `short:"L" long:"log-level" env:"GORADIO_LOG_LEVEL" description:"log level (debug, info, warn, error)" default:"info"`
 }
 
-// defaultOptions returns the default options.
-func defaultOptions() *options {
-	return &options{
-		StationsRoot: "",
-		ListenAddr:   "0.0.0.0",
-		ListenPort:   8080,
-		LogLevel:     "info",
-	}
-}
-
-// parseOptions parses command-line options and applies environment overrides.
-func parseOptions() (*options, error) {
+// Parse parses command-line options and applies environment overrides.
+func Parse() (*Options, error) {
 	// Get the default options.
 	opts := defaultOptions()
 
 	// Parse the options.
 	if _, err := flags.Parse(opts); err != nil {
+		// Return nil when the user requested help.
 		var parseErr *flags.Error
 		if errors.As(err, &parseErr) && parseErr.Type == flags.ErrHelp {
 			return nil, nil
 		}
+
+		// Return any other parsing error to the caller.
 		return nil, err
 	}
 
 	// Apply environment overrides.
 	if root := strings.TrimSpace(os.Getenv(stationsRootEnv)); root != "" {
+		// Prefer the explicitly supported stations root environment variable.
 		opts.StationsRoot = root
 	}
+
+	// Validate that a stations root was provided.
 	if strings.TrimSpace(opts.StationsRoot) == "" {
+		// Tell the user how to provide the required value.
 		return nil, fmt.Errorf(
 			"stations root is required; set %s or use -stations-root",
 			stationsRootEnv,
 		)
 	}
 
+	// Return the parsed options.
 	return opts, nil
+}
+
+// defaultOptions returns the default command-line options.
+func defaultOptions() *Options {
+	// Return the server defaults.
+	return &Options{
+		StationsRoot: "",
+		ListenAddr:   "0.0.0.0",
+		ListenPort:   8080,
+		LogLevel:     "info",
+	}
 }
