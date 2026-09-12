@@ -54,6 +54,14 @@
 				min-height: 500px;
 			}
 
+			.metadata-artwork {
+				display: block;
+				max-height: 256px;
+				max-width: 256px;
+				object-fit: contain;
+				margin: 0 0 10px;
+			}
+
 			.options {
 				display: flex;
 				flex-direction: column;
@@ -67,7 +75,10 @@
 		</style>
 		<script>
 			// helper functions for the demo
-			let icecastMetadataPlayer, metadataEl, metadataQueueEl;
+			let icecastMetadataPlayer, metadataEl, metadataQueueEl, metadataArtworkEl;
+			let metadataArtworkURL;
+			let displayedArtworkKey = "";
+			let playingArtworkEndpoint = "";
 
 			const formatTime = (seconds) =>
 				new Date(seconds * 1000).toISOString().substr(14, 8);
@@ -77,10 +88,104 @@
 					.replace(/\{\n|\n\}/g, "")
 					.replace(/^ "|\n "/g, '\n"');
 
+			const playingURLFromListen = (endpoint) => {
+				try {
+					const url = new URL(endpoint, window.location.href);
+					if (!url.pathname.endsWith("/listen")) return null;
+					url.pathname = url.pathname.replace(/\/listen\/?$/, "/playing");
+					return url.toString();
+				} catch {
+					return null;
+				}
+			};
+
+			const bytesFromArtworkData = (data) => {
+				if (typeof data !== "string" || data === "") return null;
+				const binary = atob(data);
+				return Uint8Array.from(binary, (char) => char.charCodeAt(0));
+			};
+
+			const metadataSongKey = (metadata) =>
+				metadata?.PATH ||
+				metadata?.FILENAME ||
+				metadata?.StreamTitle ||
+				[metadata?.ARTIST, metadata?.TITLE].filter(Boolean).join("\0");
+
+			const playingSongKey = (song) =>
+				song?.path ||
+				song?.filename ||
+				[song?.artist, song?.title].filter(Boolean).join("\0");
+
+			const showArtworkBytes = (data, mimeType, key) => {
+				if (key && key === displayedArtworkKey) return;
+				const bytes = bytesFromArtworkData(data);
+				if (!bytes || bytes.length === 0) return;
+				if (metadataArtworkURL) URL.revokeObjectURL(metadataArtworkURL);
+				metadataArtworkURL = URL.createObjectURL(
+					new Blob([bytes], { type: mimeType || "image/jpeg" }),
+				);
+				metadataArtworkEl.src = metadataArtworkURL;
+				metadataArtworkEl.hidden = false;
+				if (key) displayedArtworkKey = key;
+			};
+
+			const songFromPlayingSnapshot = (snapshot, metadata) => {
+				const songs = [
+					snapshot?.current,
+					...(snapshot?.queue?.previous || []),
+					...(snapshot?.queue?.next || []),
+				].filter(Boolean);
+				const path = metadata?.PATH || metadata?.FILENAME;
+				if (path) {
+					const match = songs.find(
+						(song) =>
+							song.path === path ||
+							song.filename === path ||
+							song.path?.endsWith(path) ||
+							song.filename === metadata?.FILENAME,
+					);
+					if (match) return match;
+				}
+				const title = metadata?.TITLE;
+				if (title) {
+					const match = songs.find((song) => song.title === title);
+					if (match) return match;
+				}
+				return snapshot?.current;
+			};
+
+			const pullPlayingArtwork = async (metadata) => {
+				const playingURL = playingURLFromListen(playingArtworkEndpoint);
+				if (!playingURL) return;
+				try {
+					const response = await fetch(playingURL);
+					if (!response.ok) return;
+					const snapshot = await response.json();
+					const song = songFromPlayingSnapshot(snapshot, metadata);
+					const art = song?.artwork;
+					if (art?.data) {
+						showArtworkBytes(art.data, art.mime_type, playingSongKey(song));
+					}
+				} catch {
+					// Non-goradio endpoints have no /playing snapshot.
+				}
+			};
+
 			const onMetadata = (metadata) => {
-				metadataEl.innerHTML = `<td><pre>${formatMetadata(
-					metadata,
-				)}</pre></td>`;
+				if (typeof metadata.StreamTitle === "string") {
+					try {
+						const encodedMetadata = JSON.parse(metadata.StreamTitle);
+						if (encodedMetadata && typeof encodedMetadata === "object") {
+							metadata = encodedMetadata;
+						}
+					} catch {
+						// Keep regular ICY StreamTitle values unchanged.
+					}
+				}
+				metadataEl.innerHTML = formatMetadata(metadata);
+				if (metadataSongKey(metadata) !== displayedArtworkKey) {
+					pullPlayingArtwork(metadata);
+				}
 				onMetadataEnqueue();
 			};
 
@@ -96,72 +201,7 @@
 		</script>
 	</head>
 
-	<body onload="document.getElementById('endpoint').value = 'https:\/\/dsmrad.io/stream/isics-all';">
-		<header>
-			<h1 style="margin-bottom: 0px">
-				<a href="https://github.com/eshaz/icecast-metadata-js"><b>icecast-metadata-js</b></a>
-			</h1>
-			<p>
-				Javascript library that reads, parses, and queues real-time metadata
-				from an Icecast stream.
-			</p>
-			<div class="header-links">
-				<a class="header-link" href="/icecast-metadata-js">React Demo</a>&nbsp;&nbsp; | &nbsp;&nbsp;<a class="header-link" href="./demo.html">HTML Demo</a>&nbsp;&nbsp; | &nbsp;&nbsp;<a class="header-link" style="font-weight: bold" href="./bare-minimum-demo.html"><i>"Bare Minimum"</i> HTML Demo</a>&nbsp;&nbsp; | &nbsp;&nbsp;<a class="header-link" href="./vintage">Vintage Computers</a>
-			</div>
-		</header>
-		<hr />
-		<strong>Icecast Metadata Player <i>"Bare Minimum"</i> HTML Demo</strong>
-		<a href="https://github.com/eshaz./blob/master/src/demo/public/bare-minimum-demo.html">Source for this demo</a>
-		<p>
-			<b>
-				This module is a part of
-				<a href="https://github.com/eshaz/icecast-metadata-js">icecast-metadata-js</a>. See the links in the header for more information.</b>
-		</p>
-		<p>
-			This page demonstrates the <i>bare-minimum</i> usage of the
-			IcecastMetadataPlayer module. See the other demo links in the header for
-			more detailed examples.
-		</p>
-
-		<details>
-			<summary><b>Usage / Example</b></summary>
-			<ol>
-				<li>
-					Download the
-					<a href="https://github.com/eshaz./tree/master/src/icecast-metadata-player/build">latest build</a>, or install via
-					<a href="https://www.npmjs.com/package/icecast-metadata-player">NPM</a>.
-				</li>
-				<li>Include the file in a <i>&lt;script&gt;</i> tag in your html.</li>
-				<li>
-					<i>IcecastMetadataPlayer</i> is made available as a global variable in
-					your webpage to use wherever.
-				</li>
-				<li>
-					Checkout the
-					<a href="https://github.com/eshaz./tree/master/src/icecast-metadata-player#readme">README</a>
-					for more information.
-				</li>
-			</ol>
-			<b>Example</b>
-			<pre>
-    &lt;script src="./icecast-metadata-player-1.17.13.main.min.js"&gt;&lt;/script&gt;
-    &lt;script&gt;
-      const onMetadata = (metadata) =&gt; {
-        document.getElementById("metadata").innerHTML = metadata.StreamTitle;
-      };
-      const player = 
-        new IcecastMetadataPlayer(
-          "https://dsmrad.io/stream/isics-all", // stream endpoint
-          { onMetadata }                        // options (onMetadata callback)
-        );
-    &lt;/script&gt;
-    &lt;body&gt;
-      &lt;button onclick="player.play();"&gt; Play &lt;/button&gt;
-      &lt;button onclick="player.stop();"&gt; Stop &lt;/button&gt;
-      &lt;p&gt; Now Playing: &lt;span id="metadata"&gt;&lt;/span&gt; &lt;/p&gt;
-    &lt;/body&gt;
-  </pre>
-		</details>
+	<body onload="document.getElementById('endpoint').value = `http:\/\/localhost:9999/stations/lithu/listen`;">
 		<hr />
 		<ul>
 			<li>Press Play on the <code>audio</code> element to play the stream.</li>
@@ -187,8 +227,11 @@
 					</tr>
 				</thead>
 				<tbody>
-					<tr id="metadata">
-						<td></td>
+					<tr>
+						<td>
+							<img id="metadataArtwork" class="metadata-artwork" alt="Album artwork" hidden />
+							<pre id="metadata"></pre>
+						</td>
 					</tr>
 				</tbody>
 			</table>
@@ -200,6 +243,8 @@
 		const audioElement = document.getElementById("audio");
 		metadataEl = document.getElementById("metadata");
 		metadataQueueEl = document.getElementById("metadataQueue");
+		metadataArtworkEl = document.getElementById("metadataArtwork");
+		playingArtworkEndpoint = endpoint.value;
 
 		const getIcecastMetadataPlayer = () => {
 			icecastMetadataPlayer = new IcecastMetadataPlayer(endpoint.value, {
@@ -219,6 +264,13 @@
 
 		endpoint.addEventListener("change", async () => {
 			await icecastMetadataPlayer.detachAudioElement();
+			displayedArtworkKey = "";
+			playingArtworkEndpoint = endpoint.value;
+			metadataArtworkEl.hidden = true;
+			if (metadataArtworkURL) {
+				URL.revokeObjectURL(metadataArtworkURL);
+				metadataArtworkURL = undefined;
+			}
 			getIcecastMetadataPlayer();
 		});
 	</script>

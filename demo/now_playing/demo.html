@@ -177,6 +177,14 @@
 				font-size: 12px;
 			}
 
+			.metadata-artwork {
+				display: block;
+				max-height: 256px;
+				max-width: 256px;
+				object-fit: contain;
+				margin: 0 0 10px;
+			}
+
 			.metadata-header {
 				text-align: left;
 				padding-left: 10px;
@@ -688,6 +696,7 @@
 											<div id="currentTime"></div>
 										</td>
 										<td class="metadata">
+											<img id="metadataArtwork" class="metadata-artwork" alt="Album artwork" hidden />
 											<div id="metadata"></div>
 										</td>
 									</tr>
@@ -994,11 +1003,152 @@
 		const currentEndpointEl = document.getElementById("current-endpoint");
 		const metadataEl = document.getElementById("metadata");
 		const metadataQueueEl = document.getElementById("metadataQueue");
+		const metadataArtworkEl = document.getElementById("metadataArtwork");
 		const currentTimeEl = document.getElementById("currentTime");
 		const audioInfoEl = document.getElementById("audioInfo");
 
 		currentTimeEl.attachShadow({ mode: "open" });
 		audioInfoEl.attachShadow({ mode: "open" });
+
+		let metadataArtworkURL;
+		let playingArtworkEndpoint;
+		let displayedArtworkKey = "";
+
+		const playingURLFromListen = (endpoint) => {
+			try {
+				const url = new URL(endpoint, window.location.href);
+				if (!url.pathname.endsWith("/listen")) return null;
+				url.pathname = url.pathname.replace(/\/listen\/?$/, "/playing");
+				return url.toString();
+			} catch {
+				return null;
+			}
+		};
+
+		const bytesFromArtworkData = (data) => {
+			if (data instanceof Uint8Array) return data;
+			if (data instanceof ArrayBuffer) return new Uint8Array(data);
+			if (Array.isArray(data)) return new Uint8Array(data);
+			if (typeof data === "string") {
+				const binary = atob(data);
+				return Uint8Array.from(binary, (char) => char.charCodeAt(0));
+			}
+			return null;
+		};
+
+		const metadataSongKey = (metadata) =>
+			metadata?.PATH ||
+			metadata?.FILENAME ||
+			metadata?.StreamTitle ||
+			[metadata?.ARTIST, metadata?.TITLE].filter(Boolean).join("\0");
+
+		const playingSongKey = (song) =>
+			song?.path ||
+			song?.filename ||
+			[song?.artist, song?.title].filter(Boolean).join("\0");
+
+		const showArtworkBytes = (data, mimeType, key) => {
+			if (key && key === displayedArtworkKey) return;
+			const bytes = bytesFromArtworkData(data);
+			if (!bytes || bytes.length === 0) return;
+			if (metadataArtworkURL) URL.revokeObjectURL(metadataArtworkURL);
+			metadataArtworkURL = URL.createObjectURL(
+				new Blob([bytes], { type: mimeType || "image/jpeg" }),
+			);
+			metadataArtworkEl.src = metadataArtworkURL;
+			metadataArtworkEl.hidden = false;
+			if (key) displayedArtworkKey = key;
+		};
+
+		const songFromPlayingSnapshot = (snapshot, metadata) => {
+			const songs = [
+				snapshot?.current,
+				...(snapshot?.queue?.previous || []),
+				...(snapshot?.queue?.next || []),
+			].filter(Boolean);
+			const path = metadata?.PATH || metadata?.FILENAME;
+			if (path) {
+				const match = songs.find(
+					(song) =>
+						song.path === path ||
+						song.filename === path ||
+						song.path?.endsWith(path) ||
+						song.filename === metadata?.FILENAME,
+				);
+				if (match) return match;
+			}
+			const title = metadata?.TITLE;
+			if (title) {
+				const match = songs.find((song) => song.title === title);
+				if (match) return match;
+			}
+			return snapshot?.current;
+		};
+
+		const pullPlayingArtwork = async (metadata) => {
+			const playingURL = playingURLFromListen(playingArtworkEndpoint);
+			if (!playingURL) return;
+			try {
+				const response = await fetch(playingURL);
+				if (!response.ok) return;
+				const snapshot = await response.json();
+				const song = songFromPlayingSnapshot(snapshot, metadata);
+				const art = song?.artwork;
+				if (art?.data) showArtworkBytes(art.data, art.mime_type, playingSongKey(song));
+			} catch {
+				// Non-goradio endpoints have no /playing snapshot.
+			}
+		};
+
+		const startPlayingArtwork = (endpoint) => {
+			playingArtworkEndpoint = endpoint;
+			displayedArtworkKey = "";
+			pullPlayingArtwork();
+		};
+
+		const stopPlayingArtwork = () => {
+			playingArtworkEndpoint = undefined;
+			displayedArtworkKey = "";
+		};
+
+		const updateMetadataArtwork = (metadata) => {
+			const picture =
+				metadata?.common?.picture?.[0] ??
+				metadata?.picture?.[0] ??
+				metadata?.APIC?.[0] ??
+				metadata?.APIC;
+			let data = picture?.data ?? picture?.picture;
+			let mimeType = picture?.format ?? picture?.mimeType;
+
+			if (!data && typeof metadata?.METADATA_BLOCK_PICTURE === "string") {
+				try {
+					const encoded = atob(metadata.METADATA_BLOCK_PICTURE);
+					const block = Uint8Array.from(encoded, (char) => char.charCodeAt(0));
+					let offset = 4;
+					const readLength = () => {
+						const length =
+							(block[offset] << 24) |
+							(block[offset + 1] << 16) |
+							(block[offset + 2] << 8) |
+							block[offset + 3];
+						offset += 4;
+						return length >>> 0;
+					};
+					const mimeLength = readLength();
+					mimeType = new TextDecoder().decode(
+						block.slice(offset, offset + mimeLength),
+					);
+					offset += mimeLength;
+					offset += readLength();
+					offset += 16;
+					const imageLength = readLength();
+					data = block.slice(offset, offset + imageLength);
+				} catch {
+					return;
+				}
+			}
+			showArtworkBytes(data, mimeType, metadataSongKey(metadata));
+		};
 
 		let icecastMetadataPlayer,
 			timer,
@@ -1014,6 +1164,10 @@
 				} catch {
 					// Keep regular ICY StreamTitle values unchanged.
 				}
+			}
+			updateMetadataArtwork(metadata);
+			if (!metadata?.METADATA_BLOCK_PICTURE) {
+				pullPlayingArtwork(metadata);
 			}
 			metadataEl.innerHTML = `<pre>${formatMetadata(metadata)}</pre>`;
 
@@ -1123,12 +1277,14 @@
 			currentTimeEl.innerHTML = "00:00.00";
 
 			getIcecastMetadataPlayer();
+			startPlayingArtwork(options.endpoint.split(",")[0]);
 			icecastMetadataPlayer.play();
 			sendCastMessage({ command: "play" });
 		});
 
 		document.getElementById("stop").addEventListener("click", () => {
 			icecastMetadataPlayer.stop();
+			stopPlayingArtwork();
 			sendCastMessage({ command: "stop" });
 		});
 
