@@ -26,11 +26,13 @@ func (s *Station) runStreamWorker() {
 	var published bool
 	var opusHeaders *stream.OpusPreamble
 	var clock streamClock
+	var warm encoderWarmup
 
 	defer func() {
 		if source != nil {
 			source.Close()
 		}
+		warm.clear()
 	}()
 
 	for {
@@ -81,11 +83,7 @@ func (s *Station) runStreamWorker() {
 				continue
 			}
 
-			audio, err := ffmpeg.OpenAudio(song, ffmpeg.TranscodeOptions{
-				Format:     s.Manifest.AudioStream.Format,
-				Bitrate:    s.Manifest.AudioStream.Bitrate,
-				SampleRate: s.Manifest.AudioStream.SampleRate,
-			})
+			audio, err := s.openSongEncoder(&warm, song, path)
 			if err != nil {
 				// Unreadable source; mark failed and try the next queue item.
 				s.skipUnplayable(nil, err)
@@ -180,6 +178,8 @@ func (s *Station) runStreamWorker() {
 			clock.reset()
 			continue
 		}
+
+		s.maybeWarmNextEncoder(&warm, currentPath)
 	}
 }
 

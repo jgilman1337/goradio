@@ -128,6 +128,23 @@ func (q *Queue) SetCurrent(song *Song) {
 	q.setCurrent(song)
 }
 
+// PeekNext returns the next queued song without dequeuing it.
+func (q *Queue) PeekNext() *Song {
+	if q == nil {
+		return nil
+	}
+	q.mu.RLock()
+	defer q.mu.RUnlock()
+	if q.NextSongs == nil || q.NextSongs.IsEmpty() {
+		return nil
+	}
+	var peek [1]*Song
+	if _, err := q.NextSongs.Peek(peek[:1]); err != nil || peek[0] == nil {
+		return nil
+	}
+	return peek[0]
+}
+
 // Snapshot copies queue membership under one lock so HTTP and websocket
 // handlers cannot see a song in both current and next during Play.
 func (q *Queue) Snapshot() Snapshot {

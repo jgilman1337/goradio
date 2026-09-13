@@ -2,6 +2,21 @@ package queue
 
 import "testing"
 
+// TestPeekNextReturnsHeadWithoutDequeuing reads the first upcoming song only.
+func TestPeekNextReturnsHeadWithoutDequeuing(t *testing.T) {
+	q := New(Config{PrevQueueSize: 1, NextQueueSize: 2})
+	q.NextSongs.TryWriteOne(&Song{Path: "first.mp3"})
+	q.NextSongs.TryWriteOne(&Song{Path: "second.mp3"})
+
+	got := q.PeekNext()
+	if got == nil || got.Path != "first.mp3" {
+		t.Fatalf("PeekNext() = %v, want first.mp3", got)
+	}
+	if q.NextSongs.Length() != 2 {
+		t.Fatalf("next queue length = %d, want 2", q.NextSongs.Length())
+	}
+}
+
 // TestIsAcceptedSongExtensionMatchesDiscoveryList accepts the library
 // containers, including ones that are not station output codecs.
 func TestIsAcceptedSongExtensionMatchesDiscoveryList(t *testing.T) {
