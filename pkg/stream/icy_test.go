@@ -2,6 +2,7 @@ package stream
 
 import (
 	"bytes"
+	"sync/atomic"
 	"testing"
 )
 
@@ -32,7 +33,7 @@ func TestEncodeICYBlockEmpty(t *testing.T) {
 func TestICYWriterInsertsMetadataAtInterval(t *testing.T) {
 	var buf bytes.Buffer
 	payload := FormatICYStreamTitle("", "O, Meile")
-	w := newICYWriter(&buf, 8, func() string { return payload })
+	w := newICYWriter(&buf, 8, func() string { return payload }, nil)
 	if _, err := w.Write([]byte("12345678ABCD")); err != nil {
 		t.Fatal(err)
 	}
@@ -55,7 +56,7 @@ func TestICYWriterInsertsMetadataAtInterval(t *testing.T) {
 func TestICYWriterRepeatsEmptyWhenUnchanged(t *testing.T) {
 	var buf bytes.Buffer
 	payload := FormatICYStreamTitle("", "O, Meile")
-	w := newICYWriter(&buf, 4, func() string { return payload })
+	w := newICYWriter(&buf, 4, func() string { return payload }, nil)
 	if _, err := w.Write([]byte("abcdefgh")); err != nil {
 		t.Fatal(err)
 	}
@@ -67,5 +68,28 @@ func TestICYWriterRepeatsEmptyWhenUnchanged(t *testing.T) {
 	secondAt := 4 + len(first) + 4
 	if out[secondAt] != 0 {
 		t.Fatalf("unchanged second metadata byte = %d, want 0", out[secondAt])
+	}
+}
+
+// TestICYWriterFlushesOnGenerationChange verifies a metadata generation bump
+// inserts an in-band block before the next audio bytes.
+func TestICYWriterFlushesOnGenerationChange(t *testing.T) {
+	var generation atomic.Uint64
+	var buf bytes.Buffer
+	w := newICYWriter(&buf, 100, func() string {
+		return FormatICYStreamTitle("", "Next Song")
+	}, generation.Load)
+	if _, err := w.Write(bytes.Repeat([]byte("a"), 10)); err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(buf.Bytes(), []byte("StreamTitle")) {
+		t.Fatal("metadata block written before generation change")
+	}
+	generation.Add(1)
+	if _, err := w.Write([]byte("b")); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(buf.Bytes(), []byte("StreamTitle='Next Song'")) {
+		t.Fatalf("metadata = %q, want StreamTitle after generation bump", buf.Bytes())
 	}
 }

@@ -171,8 +171,11 @@ type HTTPStream struct {
 	queueSize int
 	// icyMetaInt is the ICY metadata interval for clients that request it.
 	icyMetaInt int
-	// icyPayload is the current Icecast StreamTitle='...'; string.
+	// icyPayload is the current Icecast in-band metadata payload.
 	icyPayload string
+	// icyGeneration bumps on each track or ICY payload change so in-band
+	// metadata is sent immediately instead of waiting for the next interval.
+	icyGeneration atomic.Uint64
 	// listenSong is the current track, used to stamp POSITION on MP3
 	// ID3 for a late joiner without pushing a new tag at live listeners.
 	listenSong *ffmpeg.Metadata
@@ -289,6 +292,7 @@ func (s *HTTPStream) SetICY(payload string) {
 	s.mu.Lock()
 	s.icyPayload = payload
 	s.mu.Unlock()
+	s.icyGeneration.Add(1)
 }
 
 // SetListenSong stores the current track so a late joiner can receive ID3
@@ -300,6 +304,7 @@ func (s *HTTPStream) SetListenSong(song *ffmpeg.Metadata) {
 	s.mu.Lock()
 	s.listenSong = song
 	s.mu.Unlock()
+	s.icyGeneration.Add(1)
 }
 
 // SetPlayheadMS records the station encoder clock for the next /listen intro.
@@ -446,23 +451,20 @@ func (s *HTTPStream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var out io.Writer = w
+	// In-band ICY is only inserted when the client sends Icy-MetaData: 1.
+	// HTML5 audio elements open a separate /listen connection without that
+	// header, so Opus bodies stay valid Ogg while IcecastMetadataPlayer reads
+	// metadata from its own ICY-aware fetch.
 	if wantsICY(r) {
 		w.Header().Set("Icy-Metaint", strconv.Itoa(s.icyMetaInt))
-		var metadataSong *ffmpeg.Metadata
-		var metadataPayload string
 		out = newICYWriter(w, s.icyMetaInt, func() string {
 			s.mu.Lock()
 			defer s.mu.Unlock()
 			if s.listenSong != nil {
-				if metadataSong != s.listenSong {
-					positionMS := s.playheadMS.Load()
-					metadataSong = s.listenSong
-					metadataPayload = FormatICYMetadata(s.listenSong, positionMS)
-				}
-				return metadataPayload
+				return FormatICYMetadata(s.listenSong, s.playheadMS.Load())
 			}
 			return s.icyPayload
-		})
+		}, s.icyGeneration.Load)
 	}
 
 	// Flush is required for a live stream. Without it, net/http could wait

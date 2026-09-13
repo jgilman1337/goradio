@@ -86,6 +86,35 @@
 				width: 100%;
 				height: 100%;
 				object-fit: cover;
+				transition: filter 0.2s ease;
+			}
+
+			.cover.is-buffering .metadata-artwork {
+				filter: blur(0.85rem);
+				transform: scale(1.04);
+			}
+
+			.cover-loading {
+				position: absolute;
+				inset: 0;
+				z-index: 1;
+				display: none;
+				align-items: center;
+				justify-content: center;
+				background: rgba(0, 0, 0, 0.45);
+				color: var(--text);
+				font-size: 0.85rem;
+				font-weight: 600;
+				letter-spacing: 0.06em;
+				text-transform: uppercase;
+			}
+
+			.cover.is-buffering .cover-loading {
+				display: flex;
+			}
+
+			.cover.is-buffering .play-btn {
+				display: none;
 			}
 
 			.audio-player {
@@ -216,6 +245,38 @@
 
 			.identity {
 				margin-bottom: 2.25rem;
+			}
+
+			.ribbon-heard {
+				min-height: 3.25rem;
+			}
+
+			.ribbon-loading {
+				display: none;
+				min-height: 3.25rem;
+				flex-direction: column;
+				justify-content: center;
+				gap: 0.35rem;
+			}
+
+			.identity.is-buffering .ribbon-heard {
+				display: none;
+			}
+
+			.identity.is-buffering .ribbon-loading {
+				display: flex;
+			}
+
+			.ribbon-loading-label {
+				font-size: 1.35rem;
+				font-weight: 600;
+				line-height: 1.25;
+			}
+
+			.ribbon-loading-detail {
+				color: var(--muted);
+				font-size: 0.95rem;
+				font-variant-numeric: tabular-nums;
 			}
 
 			#title {
@@ -387,9 +448,8 @@
 			let trackClockStartedAt = 0;
 			let speakersActive = false;
 			let boundaryLagMS = 0;
-			let boundaryPrefillActive = false;
-			let boundaryPrefillFrame = 0;
-			let boundaryPrefillOwnPause = false;
+			let holdSpeakersUntilBuffered = false;
+			let speakerHoldReleaseAt = 0;
 			let currentMetadataSongKey = "";
 			let clientSongEpoch = null;
 			let serverSnapshot = null;
@@ -753,7 +813,7 @@
 				boundaryLagMS = audioBufferAheadMS(audio);
 			};
 
-			const onMetadataEnqueue = () => {
+			const renderStreamMetadataQueue = () => {
 				if (!streamMetadataQueueEl || !icecastMetadataPlayer) {
 					return;
 				}
@@ -769,15 +829,29 @@
 					);
 			};
 
+			const updateStreamNowPlaying = (metadata) => {
+				metadata = parseStreamMetadata(metadata);
+				const songKey = metadataSongKey(metadata);
+				if (!songKey) {
+					return;
+				}
+				currentMetadataSongKey = songKey;
+				renderNowPlaying(metadata);
+				void refreshPlayingQueue().then(() => pullPlayingArtwork(metadata));
+			};
+
+			const onMetadataEnqueue = (metadata) => {
+				updateStreamNowPlaying(metadata);
+				renderStreamMetadataQueue();
+			};
+
 			const onMetadata = (metadata) => {
 				metadata = parseStreamMetadata(metadata);
 				currentMetadataSongKey = metadataSongKey(metadata);
 				applyMetadataPlayback(metadata);
 				recordBoundaryLag();
 				renderNowPlaying(metadata);
-				onMetadataEnqueue();
-				void pullPlayingArtwork(metadata);
-				void refreshPlayingQueue();
+				renderStreamMetadataQueue();
 			};
 
 			const audioBufferAheadMS = (audio) => {
@@ -793,6 +867,7 @@
 	<body>
 		<div class="cover" id="cover" title="Play or pause">
 			<img id="metadataArtwork" class="metadata-artwork" alt="Album artwork" hidden />
+			<div class="cover-loading" id="coverLoading" aria-live="polite">Loading…</div>
 			<button class="play-btn" id="playBtn" type="button" aria-label="Play">
 				<span></span>
 			</button>
@@ -809,9 +884,15 @@
 				<span id="duration">0:00</span>
 			</div>
 		</div>
-		<div class="identity">
-			<div id="title">Connecting…</div>
-			<div id="byline"></div>
+		<div class="identity" id="identity">
+			<div class="ribbon-loading" id="ribbonLoading" aria-live="polite">
+				<div class="ribbon-loading-label">Loading…</div>
+				<div class="ribbon-loading-detail" id="ribbonLoadingDetail"></div>
+			</div>
+			<div class="ribbon-heard" id="ribbonHeard">
+				<div id="title">Connecting…</div>
+				<div id="byline"></div>
+			</div>
 		</div>
 		<div class="metadata-info">
 			<details class="metadata-details">
@@ -1032,6 +1113,8 @@
 		const endpoint = document.getElementById("endpoint");
 		const audioElement = document.getElementById("audio");
 		const coverElement = document.getElementById("cover");
+		const identityElement = document.getElementById("identity");
+		const ribbonLoadingDetailElement = document.getElementById("ribbonLoadingDetail");
 		const playButton = document.getElementById("playBtn");
 		const fillElement = document.getElementById("fill");
 		const elapsedElement = document.getElementById("elapsed");
@@ -1050,38 +1133,94 @@
 
 		const START_BUFFER_SECONDS = 3;
 		const MIN_BOUNDARY_BUFFER_MS = 1000;
+		const TARGET_BUFFER_MS = START_BUFFER_SECONDS * 1000;
+		let streamPlayerOptions = { metadataTypes: ["icy"] };
 
-		const cancelBoundaryPrefill = () => {
-			boundaryPrefillActive = false;
-			if (boundaryPrefillFrame) {
-				cancelAnimationFrame(boundaryPrefillFrame);
-				boundaryPrefillFrame = 0;
+		const resolveStreamPlaybackOptions = async (listenURL) => {
+			const options = { metadataTypes: ["icy"] };
+			const playingURL = playingURLFromListen(listenURL);
+			if (!playingURL) {
+				return options;
 			}
+			try {
+				const response = await fetch(playingURL, { cache: "no-store" });
+				if (!response.ok) {
+					return options;
+				}
+				const snapshot = await response.json();
+				const mimeType = snapshot?.current?.mime_type || "";
+				if (mimeType.includes("ogg")) {
+					// Opus still uses ICY on the player's metadata fetch; html5 keeps
+					// a second clean /listen connection for the audio element.
+					options.playbackMethod = "html5";
+				}
+			} catch {
+				// Fall back to ICY defaults for non-goradio endpoints or probe failures.
+			}
+			return options;
 		};
 
-		const finishBoundaryPrefill = () => {
-			cancelBoundaryPrefill();
-			boundaryPrefillOwnPause = true;
-			audioElement.play().catch(() => { });
-			queueMicrotask(() => {
-				boundaryPrefillOwnPause = false;
+		const startStreamPlayback = () => {
+			if (!icecastMetadataPlayer) {
+				return;
+			}
+			beginSpeakerHold();
+			icecastMetadataPlayer.play().catch(() => {
+				holdSpeakersUntilBuffered = false;
+				speakerHoldReleaseAt = 0;
+				audioElement.muted = false;
+				updateBufferingUI();
 			});
 		};
 
-		const waitForBoundaryBuffer = () => {
-			if (!boundaryPrefillActive) {
-				return;
+		const rebuildIcecastMetadataPlayer = async () => {
+			streamPlayerOptions = await resolveStreamPlaybackOptions(endpoint.value);
+			getIcecastMetadataPlayer();
+			startStreamPlayback();
+		};
+
+		const beginSpeakerHold = () => {
+			holdSpeakersUntilBuffered = true;
+			audioElement.muted = true;
+			speakerHoldReleaseAt = performance.now() + TARGET_BUFFER_MS;
+			pauseHeardClocks();
+			updateBufferingUI();
+		};
+
+		const releaseSpeakerHold = () => {
+			if (!holdSpeakersUntilBuffered) {
+				return false;
 			}
-			if (audioBufferAheadMS(audioElement) >= START_BUFFER_SECONDS * 1000) {
-				finishBoundaryPrefill();
-				return;
+			const bufferMS = audioBufferAheadMS(audioElement);
+			const delayElapsed = performance.now() >= speakerHoldReleaseAt;
+			if (bufferMS < TARGET_BUFFER_MS && !(delayElapsed && bufferMS >= MIN_BOUNDARY_BUFFER_MS)) {
+				return false;
 			}
-			boundaryPrefillFrame = requestAnimationFrame(waitForBoundaryBuffer);
+			holdSpeakersUntilBuffered = false;
+			audioElement.muted = false;
+			updateBufferingUI();
+			if (!audioElement.paused) {
+				resumeHeardClocks();
+			}
+			return true;
+		};
+
+		const updateBufferingUI = () => {
+			const buffering = holdSpeakersUntilBuffered;
+			coverElement.classList.toggle("is-buffering", buffering);
+			identityElement.classList.toggle("is-buffering", buffering);
+			if (buffering) {
+				const bufferS = (audioBufferAheadMS(audioElement) / 1000).toFixed(1);
+				ribbonLoadingDetailElement.textContent =
+					`Buffering ${bufferS}s / ${START_BUFFER_SECONDS}s`;
+			} else {
+				ribbonLoadingDetailElement.textContent = "";
+			}
 		};
 
 		const maybeStartBoundaryPrefill = () => {
 			if (
-				boundaryPrefillActive ||
+				holdSpeakersUntilBuffered ||
 				audioElement.paused ||
 				!speakersActive ||
 				trackDurationMS <= 0
@@ -1096,17 +1235,14 @@
 			if (audioBufferAheadMS(audioElement) >= MIN_BOUNDARY_BUFFER_MS) {
 				return;
 			}
-			boundaryPrefillActive = true;
-			boundaryPrefillOwnPause = true;
-			audioElement.pause();
-			queueMicrotask(() => {
-				boundaryPrefillOwnPause = false;
-			});
-			waitForBoundaryBuffer();
+			beginSpeakerHold();
 		};
 
 		const getIcecastMetadataPlayer = () => {
-			cancelBoundaryPrefill();
+			holdSpeakersUntilBuffered = false;
+			speakerHoldReleaseAt = 0;
+			audioElement.muted = false;
+			updateBufferingUI();
 			trackDurationMS = 0;
 			trackAnchorMS = 0;
 			trackClockStartedAt = 0;
@@ -1122,7 +1258,7 @@
 				onStop: () => {
 					pauseHeardClocks();
 				},
-				metadataTypes: ["icy"],
+				...streamPlayerOptions,
 				bufferLength: START_BUFFER_SECONDS,
 				icyDetectionTimeout: 5000,
 				enableLogging: true,
@@ -1192,19 +1328,22 @@
 				trackDurationMS > 0
 					? `${Math.min(100, (positionMS / trackDurationMS) * 100)}%`
 					: "0";
-			playButton.hidden = !audioElement.paused;
+			playButton.hidden = !audioElement.paused || holdSpeakersUntilBuffered;
 			playButton.setAttribute("aria-label", audioElement.paused ? "Play" : "Pause");
+			updateBufferingUI();
 		};
 
 		const tick = () => {
 			updatePlaybackDisplay();
+			releaseSpeakerHold();
 			maybeStartBoundaryPrefill();
 			requestAnimationFrame(tick);
 		};
 
 		startPlayingArtwork(endpoint.value);
-		getIcecastMetadataPlayer();
-		void refreshPlayingQueue();
+		void rebuildIcecastMetadataPlayer().then(() => {
+			void refreshPlayingQueue();
+		});
 		window.debugStreamLag = () => ({
 			audio: {
 				paused: audioElement.paused,
@@ -1235,20 +1374,22 @@
 		setInterval(() => {
 			void refreshPlayingQueue();
 		}, 15000);
-		audioElement.play().catch(() => {
-			// Browsers may block autoplay until the user interacts with the page.
-		});
 		requestAnimationFrame(tick);
 
 		coverElement.addEventListener("click", () => {
 			if (audioElement.paused) {
-				audioElement.play().catch(() => { });
+				startStreamPlayback();
 				return;
 			}
 			audioElement.pause();
 		});
 
 		audioElement.addEventListener("playing", () => {
+			if (holdSpeakersUntilBuffered) {
+				pauseHeardClocks();
+				releaseSpeakerHold();
+				return;
+			}
 			resumeHeardClocks();
 		});
 
@@ -1258,13 +1399,19 @@
 
 		audioElement.addEventListener("pause", () => {
 			pauseHeardClocks();
-			if (boundaryPrefillActive && !boundaryPrefillOwnPause) {
-				cancelBoundaryPrefill();
+			if (holdSpeakersUntilBuffered) {
+				holdSpeakersUntilBuffered = false;
+				speakerHoldReleaseAt = 0;
+				audioElement.muted = false;
+				updateBufferingUI();
 			}
 		});
 
 		endpoint.addEventListener("change", async () => {
-			cancelBoundaryPrefill();
+			holdSpeakersUntilBuffered = false;
+			speakerHoldReleaseAt = 0;
+			audioElement.muted = false;
+			updateBufferingUI();
 			await icecastMetadataPlayer.detachAudioElement();
 			displayedArtworkKey = "";
 			startPlayingArtwork(endpoint.value);
@@ -1286,7 +1433,7 @@
 				URL.revokeObjectURL(metadataArtworkURL);
 				metadataArtworkURL = undefined;
 			}
-			getIcecastMetadataPlayer();
+			await rebuildIcecastMetadataPlayer();
 		});
 	</script>
 

@@ -390,6 +390,83 @@ func TestHTTPStreamDisconnectListenersEndsBody(t *testing.T) {
 	}
 }
 
+// TestHTTPStreamOpusInBandICYWhenRequested verifies ICY clients receive
+// in-band metadata on Opus /listen bodies while plain audio clients stay on
+// clean Ogg (see TestHTTPStreamOpusSkipsInBandICYWithoutRequest).
+func TestHTTPStreamOpusInBandICYWhenRequested(t *testing.T) {
+	s := NewHTTPStream(HTTPConfig{BitrateKbps: 128, Format: atypes.FormatOPUS})
+	defer s.Close()
+
+	head := makeOggPage(ogg.BOS, 0, 1, 0, []byte("OpusHead............"))
+	audio := makeOggPage(0, 2880, 1, 4, bytes.Repeat([]byte("a"), 20000))
+	s.SetPreamble(head)
+	s.SetICY(FormatICYStreamTitle("Artist", "Title"))
+	s.Publish(audio)
+
+	body := readStreamPrefixWithHeaders(t, s, len(head)+len(audio), map[string]string{
+		"Icy-MetaData": "1",
+	})
+	if !bytes.Contains(body, []byte("StreamTitle")) {
+		t.Fatalf("Opus body missing in-band ICY metadata for Icy-MetaData client")
+	}
+	if !bytes.Contains(body, []byte("OggS")) {
+		t.Fatalf("Opus body missing Ogg capture pattern")
+	}
+}
+
+// TestHTTPStreamOpusSkipsInBandICYWithoutRequest verifies html5 audio
+// connections that omit Icy-MetaData receive valid Ogg without ICY blocks.
+func TestHTTPStreamOpusSkipsInBandICYWithoutRequest(t *testing.T) {
+	s := NewHTTPStream(HTTPConfig{BitrateKbps: 128, Format: atypes.FormatOPUS})
+	defer s.Close()
+
+	head := makeOggPage(ogg.BOS, 0, 1, 0, []byte("OpusHead............"))
+	audio := makeOggPage(0, 2880, 1, 4, bytes.Repeat([]byte("a"), 20000))
+	s.SetPreamble(head)
+	s.SetICY(FormatICYStreamTitle("Artist", "Title"))
+	s.Publish(audio)
+
+	body := readStreamPrefix(t, s, len(head)+len(audio))
+	if bytes.Contains(body, []byte("StreamTitle")) {
+		t.Fatalf("Opus body contained in-band ICY metadata without Icy-MetaData request")
+	}
+	if !bytes.Contains(body, []byte("OggS")) {
+		t.Fatalf("Opus body missing Ogg capture pattern")
+	}
+}
+
+// readStreamPrefixWithHeaders starts a test server, reads n bytes from
+// /listen with optional request headers, then cancels so ServeHTTP can exit.
+func readStreamPrefixWithHeaders(t *testing.T, handler http.Handler, n int, headers map[string]string) []byte {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	srv := httptest.NewServer(handler)
+	defer srv.Close()
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, srv.URL, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for key, value := range headers {
+		req.Header.Set(key, value)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if headers["Icy-MetaData"] == "1" && resp.Header.Get("Icy-Metaint") == "" {
+		t.Fatalf("Icy-Metaint missing for Icy-MetaData client")
+	}
+
+	buf := make([]byte, n)
+	if _, err := io.ReadAtLeast(resp.Body, buf, n); err != nil {
+		t.Fatal(err)
+	}
+	return buf
+}
+
 // readStreamPrefix starts a test server, reads n bytes from /listen, then
 // cancels so ServeHTTP can exit.
 func readStreamPrefix(t *testing.T, handler http.Handler, n int) []byte {

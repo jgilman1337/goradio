@@ -129,7 +129,7 @@
 						document.getElementById("streamEndpoint").value,
 						{
 							audioElement: document.getElementById("liveAudio"),
-							metadataTypes: [isOpus ? "ogg" : "icy"],
+							metadataTypes: ["icy"],
 							// Keep playback in the browser's native audio element. This avoids
 							// the Web Audio fallback, which is not available in every browser.
 							playbackMethod: "html5",

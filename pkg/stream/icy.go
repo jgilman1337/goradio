@@ -34,11 +34,18 @@ type icyWriter struct {
 	// current returns the StreamTitle payload to insert at the next
 	// interval. It is called under the HTTPStream lock by the caller.
 	current func() string
+	// generation returns the stream metadata generation; a change forces an
+	// immediate in-band metadata block before the next audio bytes.
+	generation func() uint64
+	// lastGeneration is the generation seen on the previous Write.
+	lastGeneration uint64
 }
 
 // newICYWriter wraps dst with ICY framing. A non-positive interval uses
 // DefaultIcyMetaInt. A nil current callback is treated as an empty title.
-func newICYWriter(dst io.Writer, interval int, current func() string) *icyWriter {
+// When generation is non-nil, its value changing forces an immediate metadata
+// block so track changes are not delayed until the next metaint boundary.
+func newICYWriter(dst io.Writer, interval int, current func() string, generation func() uint64) *icyWriter {
 	if interval < 1 {
 		interval = DefaultIcyMetaInt
 	}
@@ -46,13 +53,22 @@ func newICYWriter(dst io.Writer, interval int, current func() string) *icyWriter
 		// Missing callback is an empty title, not a panic on first Write.
 		current = func() string { return "" }
 	}
-	return &icyWriter{dst: dst, interval: interval, current: current}
+	return &icyWriter{dst: dst, interval: interval, current: current, generation: generation}
 }
 
 // Write copies audio to dst, inserting a metadata block whenever count
 // reaches interval. Partial writes still update count so the next call
 // stays aligned with Icy-Metaint.
 func (w *icyWriter) Write(p []byte) (int, error) {
+	if w.generation != nil {
+		if gen := w.generation(); gen != w.lastGeneration {
+			w.lastGeneration = gen
+			w.last = ""
+			if err := w.writeMeta(); err != nil {
+				return 0, err
+			}
+		}
+	}
 	written := 0
 	for len(p) > 0 {
 		room := w.interval - w.count

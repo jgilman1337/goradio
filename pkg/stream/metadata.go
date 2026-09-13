@@ -120,6 +120,7 @@ func (m ListenerMetadata) MarshalId3(firstFrame bool) []byte {
 // The Ogg codec framing is applied separately by the stream layer.
 func (m ListenerMetadata) MarshalOpus(firstFrame bool) []string {
 	fields := m.marshalMap(firstFrame)
+	delete(fields, "METADATA_BLOCK_PICTURE")
 	keys := metadataKeys(fields)
 	comments := make([]string, 0, len(keys))
 	for _, key := range keys {
