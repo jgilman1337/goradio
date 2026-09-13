@@ -319,10 +319,10 @@ func TestPlayheadSnapshotIsConsistent(t *testing.T) {
 func TestPublishDrivenPlayheadAdvancesOnlyOnAdvance(t *testing.T) {
 	clock := &testClock{now: time.Unix(0, 0)}
 	p := player.NewPlayheadWithConfig(player.Config{
-		PauseAfter:      -1,
-		TotalLength:     time.Minute,
-		PublishDriven:   true,
-		Clock:           clock,
+		PauseAfter:    -1,
+		TotalLength:   time.Minute,
+		PublishDriven: true,
+		Clock:         clock,
 	})
 	p.AddListener()
 
@@ -339,5 +339,41 @@ func TestPublishDrivenPlayheadAdvancesOnlyOnAdvance(t *testing.T) {
 	clock.Advance(10 * time.Second)
 	if got := p.Position(); got != 1500*time.Millisecond {
 		t.Fatalf("position after idle wall time = %s, want 1.5s", got)
+	}
+}
+
+// TestPublishDrivenPlayheadInterpolatesDuringWirePace checks that
+// AdvancePublished ramps Position between publish boundaries.
+func TestPublishDrivenPlayheadInterpolatesDuringWirePace(t *testing.T) {
+	clock := &testClock{now: time.Unix(0, 0)}
+	p := player.NewPlayheadWithConfig(player.Config{
+		PauseAfter:    -1,
+		TotalLength:   time.Minute,
+		PublishDriven: true,
+		Clock:         clock,
+	})
+	p.AddListener()
+
+	p.AdvancePublished(1000*time.Millisecond, 1000*time.Millisecond)
+	if got := p.CommittedPosition(); got != 1000*time.Millisecond {
+		t.Fatalf("committed position = %s, want 1s", got)
+	}
+	if got := p.Position(); got != 0 {
+		t.Fatalf("position at publish start = %s, want 0s", got)
+	}
+
+	clock.Advance(500 * time.Millisecond)
+	if got := p.Position(); got != 500*time.Millisecond {
+		t.Fatalf("position mid-ramp = %s, want 500ms", got)
+	}
+
+	clock.Advance(500 * time.Millisecond)
+	if got := p.Position(); got != 1000*time.Millisecond {
+		t.Fatalf("position at ramp end = %s, want 1s", got)
+	}
+
+	clock.Advance(5 * time.Second)
+	if got := p.Position(); got != 1000*time.Millisecond {
+		t.Fatalf("position after idle wall time = %s, want 1s", got)
 	}
 }

@@ -124,7 +124,7 @@ func (s *Station) runStreamWorker() {
 			}
 			s.Stream.SetListenSong(song)
 			s.Stream.SetPlayheadMS(0)
-			s.Stream.SetICY(stream.FormatICYMetadata(song, 0))
+			s.Stream.SetICY(stream.FormatICYMetadata(song, 0, true))
 		}
 
 		// Fill a bitrate-sized chunk so the HTTP queue still counts ~1s
@@ -140,8 +140,8 @@ func (s *Station) runStreamWorker() {
 				wirePace = scaleWirePace(wirePace, s.playheadClockRate())
 				if parsed > 0 {
 					if s.Playhead != nil {
-						s.Playhead.Advance(parsed)
-						s.Stream.SetPlayheadMS(s.Playhead.Position().Milliseconds())
+						s.Playhead.AdvancePublished(parsed, wirePace)
+						s.Stream.SetPlayheadMS(s.Playhead.CommittedPosition().Milliseconds())
 					}
 					clock.add(parsed)
 				}

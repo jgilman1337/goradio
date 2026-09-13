@@ -457,11 +457,24 @@ func (s *HTTPStream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// metadata from its own ICY-aware fetch.
 	if wantsICY(r) {
 		w.Header().Set("Icy-Metaint", strconv.Itoa(s.icyMetaInt))
+		var metadataSong *ffmpeg.Metadata
+		var metadataPayload string
+		var metadataGeneration uint64
 		out = newICYWriter(w, s.icyMetaInt, func() string {
 			s.mu.Lock()
 			defer s.mu.Unlock()
 			if s.listenSong != nil {
-				return FormatICYMetadata(s.listenSong, s.playheadMS.Load())
+				gen := s.icyGeneration.Load()
+				if metadataSong != s.listenSong || gen != metadataGeneration {
+					metadataSong = s.listenSong
+					metadataGeneration = gen
+					metadataPayload = FormatICYMetadata(
+						s.listenSong,
+						s.playheadMS.Load(),
+						true,
+					)
+				}
+				return metadataPayload
 			}
 			return s.icyPayload
 		}, s.icyGeneration.Load)

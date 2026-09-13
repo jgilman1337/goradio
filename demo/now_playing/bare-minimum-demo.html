@@ -451,6 +451,7 @@
 			let holdSpeakersUntilBuffered = false;
 			let speakerHoldReleaseAt = 0;
 			let currentMetadataSongKey = "";
+			let heardSongKey = "";
 			let clientSongEpoch = null;
 			let serverSnapshot = null;
 
@@ -795,15 +796,22 @@
 			};
 
 			const applyMetadataPlayback = (metadata) => {
-				const audio = document.getElementById("audio");
+				const songKey = metadataSongKey(metadata);
+				const songChanged = Boolean(songKey) && songKey !== heardSongKey;
 				const durationMS = metadataNumber(metadata.DURATION || metadata.duration);
 				const positionMS = metadataNumber(metadata.POSITION || metadata.position);
 
 				if (durationMS !== null && durationMS > 0) {
 					trackDurationMS = durationMS;
 				}
+				if (!songChanged) {
+					return;
+				}
+				heardSongKey = songKey;
 				if (positionMS !== null && positionMS >= 0) {
 					trackAnchorMS = positionMS;
+				} else {
+					trackAnchorMS = 0;
 				}
 				trackClockStartedAt = speakersActive ? performance.now() : 0;
 			};
@@ -836,6 +844,10 @@
 					return;
 				}
 				currentMetadataSongKey = songKey;
+				const durationMS = metadataNumber(metadata.DURATION || metadata.duration);
+				if (durationMS !== null && durationMS > 0) {
+					trackDurationMS = durationMS;
+				}
 				renderNowPlaying(metadata);
 				void refreshPlayingQueue().then(() => pullPlayingArtwork(metadata));
 			};
@@ -1249,6 +1261,7 @@
 			speakersActive = false;
 			boundaryLagMS = 0;
 			currentMetadataSongKey = "";
+			heardSongKey = "";
 			clientSongEpoch = null;
 			serverSnapshot = null;
 			icecastMetadataPlayer = new IcecastMetadataPlayer(endpoint.value, {
@@ -1424,6 +1437,7 @@
 			metadataEl.innerHTML = "";
 			boundaryLagMS = 0;
 			currentMetadataSongKey = "";
+			heardSongKey = "";
 			clientSongEpoch = null;
 			serverSnapshot = null;
 			streamMetadataQueueEl.innerHTML = "";

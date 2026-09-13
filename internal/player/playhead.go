@@ -42,6 +42,15 @@ type Playhead struct {
 	// While running, Position is now minus startedAt. Pause and seek reanchor
 	// it so the same formula still holds.
 	startedAt time.Time
+	// publishCommitted is true after the first AdvancePublished since Rewind.
+	publishCommitted bool
+	// lastPublished is the audible length committed by the latest publish.
+	lastPublished time.Duration
+	// publishInterval is how long the latest publish plays out in realtime.
+	// Zero disables wire-pace interpolation between publish steps.
+	publishInterval time.Duration
+	// publishStartAt is when the latest publish boundary began ramping.
+	publishStartAt time.Time
 }
 
 // Snapshot is a consistent view of playhead clock state. HTTP and websocket
@@ -204,6 +213,19 @@ func (p *Playhead) Position() time.Duration {
 	return p.positionLocked()
 }
 
+// CommittedPosition returns the publish boundary without wire-pace
+// interpolation. Stream metadata should use this so POSITION is not reset
+// to the prior chunk boundary at each publish step.
+func (p *Playhead) CommittedPosition() time.Duration {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+
+	if p.config.TotalLength > 0 && p.position > p.config.TotalLength {
+		return p.config.TotalLength
+	}
+	return p.position
+}
+
 // Remaining returns the remaining duration of the current song.
 func (p *Playhead) Remaining() time.Duration {
 	p.mu.Lock()
@@ -336,6 +358,7 @@ func (p *Playhead) Rewind(totalLength time.Duration) {
 	p.config.TotalLength = totalLength
 	p.hasSong = true
 	p.songEpoch++
+	p.resetPublishRampLocked()
 	p.reanchorLocked()
 	p.mu.Unlock()
 
@@ -349,9 +372,23 @@ func (p *Playhead) Rewind(totalLength time.Duration) {
 }
 
 // Advance moves the committed position forward by d while running. It
-// clamps at TotalLength when known. Publish-driven playheads call this after
-// each encoded chunk is sent so the station clock matches the live stream.
+// clamps at TotalLength when known. Tests and manual commits use this
+// without wire-pace interpolation.
 func (p *Playhead) Advance(d time.Duration) {
+	p.advancePublished(d, 0)
+}
+
+// AdvancePublished moves the committed position forward by d while running
+// and, when wirePace is positive, ramps Position between the prior publish
+// boundary and the new one over wirePace so /playing snapshots are not
+// quantized to whole publish chunks.
+func (p *Playhead) AdvancePublished(d, wirePace time.Duration) {
+	p.advancePublished(d, wirePace)
+}
+
+// advancePublished commits one publish step and optionally starts a wire-pace
+// ramp. p.mu must not be held by the caller.
+func (p *Playhead) advancePublished(d, wirePace time.Duration) {
 	if d <= 0 {
 		return
 	}
@@ -367,6 +404,10 @@ func (p *Playhead) Advance(d time.Duration) {
 	if p.config.TotalLength > 0 && p.position > p.config.TotalLength {
 		p.position = p.config.TotalLength
 	}
+	p.lastPublished = d
+	p.publishInterval = wirePace
+	p.publishStartAt = p.config.Clock.Now()
+	p.publishCommitted = true
 	p.reanchorLocked()
 }
 
@@ -389,6 +430,7 @@ func (p *Playhead) Seek(position time.Duration) {
 	if p.config.TotalLength > 0 && p.position > p.config.TotalLength {
 		p.position = p.config.TotalLength
 	}
+	p.resetPublishRampLocked()
 	p.reanchorLocked()
 }
 
@@ -474,6 +516,10 @@ func (p *Playhead) pauseLocked() (time.Duration, bool) {
 				p.position = p.config.TotalLength
 			}
 		}
+	} else {
+		// Commit the current wire-pace ramp before freezing publish-driven state.
+		p.position = p.publishDrivenPositionLocked(now)
+		p.resetPublishRampLocked()
 	}
 	p.runningAt = time.Time{}
 	p.running = false
@@ -507,10 +553,7 @@ func (p *Playhead) positionLocked() time.Duration {
 	}
 
 	if p.config.PublishDriven {
-		if p.config.TotalLength > 0 && p.position > p.config.TotalLength {
-			return p.config.TotalLength
-		}
-		return p.position
+		return p.publishDrivenPositionLocked(p.config.Clock.Now())
 	}
 
 	// Do not mutate state for a read; calculate the uncommitted running
@@ -524,6 +567,38 @@ func (p *Playhead) positionLocked() time.Duration {
 		return p.config.TotalLength
 	}
 	return p.position + elapsed
+}
+
+// resetPublishRampLocked clears wire-pace interpolation state. p.mu must be
+// held by the caller.
+func (p *Playhead) resetPublishRampLocked() {
+	p.publishCommitted = false
+	p.lastPublished = 0
+	p.publishInterval = 0
+	p.publishStartAt = time.Time{}
+}
+
+// publishDrivenPositionLocked returns the publish-driven position at now,
+// ramping between publish boundaries during an active wire-pace window.
+// p.mu must be held by the caller.
+func (p *Playhead) publishDrivenPositionLocked(now time.Time) time.Duration {
+	if p.config.TotalLength > 0 && p.position > p.config.TotalLength {
+		return p.config.TotalLength
+	}
+	if !p.publishCommitted {
+		return p.position
+	}
+	if !p.running || p.publishInterval <= 0 {
+		return p.position
+	}
+	elapsed := now.Sub(p.publishStartAt)
+	if elapsed <= 0 {
+		return p.position - p.lastPublished
+	}
+	if elapsed >= p.publishInterval {
+		return p.position
+	}
+	return p.position - p.lastPublished + elapsed
 }
 
 // remainingLocked calculates the duration left in the current song. A zero

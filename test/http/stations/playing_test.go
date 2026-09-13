@@ -236,6 +236,47 @@ func TestServePlayingDurationStaysFlatWithoutPublishedAudio(t *testing.T) {
 	}
 }
 
+// TestServePlayingPositionInterpolatesDuringWirePace ramps /playing position
+// between publish boundaries instead of landing only on whole-second steps.
+func TestServePlayingPositionInterpolatesDuringWirePace(t *testing.T) {
+	store := station.NewStore()
+	const stationID = "playing-ramp-station"
+	t.Cleanup(func() { store.Remove(stationID) })
+
+	clock := &playingClock{now: time.Unix(0, 0)}
+	current := station.NewStationBuilderWithID(stationID).
+		WithPlayheadConfig(player.Config{PauseAfter: -1, Clock: clock}).
+		Build()
+	current.Queue = queue.New(queue.Config{PrevQueueSize: 1, NextQueueSize: 1})
+	current.Queue.SetCurrent(&queue.Song{
+		Title:    "Now",
+		Path:     "songs/now.mp3",
+		Duration: 30 * time.Second,
+	})
+	current.Playhead.Rewind(30 * time.Second)
+	if !store.Add(current) {
+		t.Fatal("store rejected test station")
+	}
+
+	router := chi.NewRouter()
+	stations.New(store, nil).RegisterRoutes(router)
+
+	current.Playhead.AdvancePublished(time.Second, time.Second)
+	mid := getPlaying(t, router, stationID)
+	if mid.Position == nil || *mid.Position != 0 {
+		t.Fatalf("position at publish start = %v, want 0", mid.Position)
+	}
+
+	clock.Advance(500 * time.Millisecond)
+	ramp := getPlaying(t, router, stationID)
+	if ramp.Position == nil || *ramp.Position != 500 {
+		t.Fatalf("position mid-ramp = %v, want 500", ramp.Position)
+	}
+	if ramp.RemainingMS == nil || *ramp.RemainingMS != 29500 {
+		t.Fatalf("remaining_ms = %v, want 29500", ptrMS(ramp.RemainingMS))
+	}
+}
+
 // getPlaying issues GET /playing and decodes the JSON snapshot.
 func getPlaying(t *testing.T, router chi.Router, stationID string) stations.PlayingResponse {
 	t.Helper()

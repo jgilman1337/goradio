@@ -133,12 +133,14 @@ func FormatICYStreamTitle(artist, title string) string {
 
 // FormatICYMetadata builds an ICY payload containing all listener-facing
 // metadata fields so clients using the existing ICY callback can display the
-// same track information as Opus metadata.
-func FormatICYMetadata(source *ffmpeg.Metadata, positionMS int64) string {
+// same track information as Opus metadata. firstFrame controls whether
+// POSITION is included; only song-start blocks should carry POSITION so
+// recurring metaint updates do not reset client playhead clocks.
+func FormatICYMetadata(source *ffmpeg.Metadata, positionMS int64, firstFrame bool) string {
 	if source == nil {
 		return ""
 	}
-	return NewListenerMetadata(source, positionMS).MarshalIcy(positionMS >= 0)
+	return NewListenerMetadata(source, positionMS).MarshalIcy(firstFrame)
 }
 
 // escapeICYValue converts a metadata value to a safe ICY quoted value.

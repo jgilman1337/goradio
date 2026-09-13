@@ -2,9 +2,26 @@ package stream
 
 import (
 	"bytes"
+	"strings"
 	"sync/atomic"
 	"testing"
+
+	"github.com/jgilman1337/goradio/pkg/ffmpeg"
 )
+
+// TestFormatICYMetadataOmitsPositionAfterFirstFrame verifies recurring ICY
+// blocks do not carry POSITION, which would reset client playhead clocks.
+func TestFormatICYMetadataOmitsPositionAfterFirstFrame(t *testing.T) {
+	song := &ffmpeg.Metadata{Title: "Track", Artist: "Artist"}
+	first := FormatICYMetadata(song, 125000, true)
+	if !strings.Contains(first, "POSITION=") {
+		t.Fatalf("first frame metadata = %q, want POSITION", first)
+	}
+	next := FormatICYMetadata(song, 130000, false)
+	if strings.Contains(next, "POSITION=") {
+		t.Fatalf("recurring metadata = %q, want POSITION omitted", next)
+	}
+}
 
 // TestFormatICYStreamTitle verifies StreamTitle quoting and that empty
 // artist/title produce an empty payload (a 0-length metadata block).
