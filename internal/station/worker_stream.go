@@ -129,43 +129,30 @@ func (s *Station) runStreamWorker() {
 
 		// Fill a bitrate-sized chunk so the HTTP queue still counts ~1s
 		// items. FFmpeg encodes as fast as the CPU allows; pacing after
-		// Publish uses the nominal chunk byte rate (kbps / 8) for every
-		// output format so listeners receive about one second of audio per
-		// wall second.
+		// Publish uses parsed frame duration when shorter than the nominal byte
+		// rate, capped at kbps/8, on a fixed publish deadline schedule.
 		n, err := io.ReadFull(source, buffer)
 		if n > 0 {
 			ok, parsed := s.publishEncoded(buffer[:n], opusHeaders, &clock)
 			if ok {
 				published = true
-				pace := publishedChunkPace(n, s.Stream.ChunkSize())
-				if pace <= 0 {
-					pace = parsed
+				wirePace := publishPace(n, s.Stream.ChunkSize(), parsed)
+				if parsed > 0 {
+					if s.Playhead != nil {
+						s.Playhead.Advance(parsed)
+						s.Stream.SetPlayheadMS(s.Playhead.Position().Milliseconds())
+					}
+					clock.add(parsed)
 				}
-				if s.Playhead != nil {
-					s.Playhead.Advance(pace)
-					s.Stream.SetPlayheadMS(s.Playhead.Position().Milliseconds())
-				}
-				clock.add(pace)
-				s.waitPublishedPace(pace)
-			}
-		}
-		// The playhead is the song clock. If it has reached TotalLength,
-		// leftover encoder bytes would be published unpaced (Position is
-		// capped, so waitUntilPlayhead would return immediately).
-		if published && s.Playhead != nil {
-			if total := s.Playhead.TotalLength(); total > 0 && s.Playhead.Position() >= total {
-				s.finishCurrentSong(source)
-				source = nil
-				currentPath = ""
-				published = false
-				clock.reset()
-				continue
+				s.paceAfterPublish(&clock, wirePace)
 			}
 		}
 		if err == io.EOF || errors.Is(err, io.ErrUnexpectedEOF) {
 			if !published {
 				s.skipUnplayable(source, errors.New("ffmpeg produced no audio"))
 			} else {
+				// Finish only after the encoder EOF so trailing frames are not
+				// dropped when the playhead reaches TotalLength first.
 				s.finishCurrentSong(source)
 			}
 			source = nil
@@ -212,14 +199,16 @@ func (s *Station) publishEncoded(chunk []byte, opusHeaders *stream.OpusPreamble,
 			return false, 0
 		}
 		s.Stream.Publish(body)
-		var granule *uint64
 		if clock != nil {
-			granule = &clock.granule
+			return true, clock.publishedDuration(format, body)
 		}
-		return true, stream.EncodedAudioDuration(format, body, granule)
+		return true, stream.EncodedAudioDuration(format, body, nil)
 	}
 
 	s.Stream.Publish(chunk)
+	if clock != nil {
+		return true, clock.publishedDuration(format, chunk)
+	}
 	return true, stream.EncodedAudioDuration(format, chunk, nil)
 }
 

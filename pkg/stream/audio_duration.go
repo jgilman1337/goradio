@@ -40,6 +40,95 @@ var adtsSampleRateHz = [16]int{
 	16000, 12000, 11025, 8000, 7350, 0, 0, 0,
 }
 
+// MP3Carry retains trailing bytes after the last complete MPEG frame so
+// ReadFull chunk boundaries do not under-count audible duration.
+type MP3Carry struct {
+	// tail is encoded bytes after the last complete frame in the prior chunk.
+	tail []byte
+}
+
+// Reset clears carry-over state at song boundaries.
+func (c *MP3Carry) Reset() {
+	if c == nil {
+		return
+	}
+	c.tail = c.tail[:0]
+}
+
+// Duration returns the audible length in encoded plus any carried tail from
+// the previous chunk, then stores a new tail after the last complete frame.
+func (c *MP3Carry) Duration(encoded []byte) time.Duration {
+	if c == nil {
+		return mp3Duration(encoded)
+	}
+	if len(encoded) == 0 && len(c.tail) == 0 {
+		return 0
+	}
+	buf := append(append([]byte(nil), c.tail...), encoded...)
+	i := 0
+	if len(c.tail) == 0 {
+		// ID3 applies only at the start of the encoded stream.
+		i = skipID3v2(buf)
+	}
+	var total time.Duration
+	lastComplete := i
+	for i < len(buf)-4 {
+		hdr := buf[i:]
+		frameLen, dur, ok := mp3Frame(hdr)
+		if !ok {
+			i++
+			continue
+		}
+		total += dur
+		lastComplete = i + frameLen
+		i += frameLen
+	}
+	c.tail = append(c.tail[:0], buf[lastComplete:]...)
+	return total
+}
+
+// ADTSCarry retains trailing bytes after the last complete ADTS frame so
+// ReadFull chunk boundaries do not under-count audible duration.
+type ADTSCarry struct {
+	// tail is encoded bytes after the last complete frame in the prior chunk.
+	tail []byte
+}
+
+// Reset clears carry-over state at song boundaries.
+func (c *ADTSCarry) Reset() {
+	if c == nil {
+		return
+	}
+	c.tail = c.tail[:0]
+}
+
+// Duration returns the audible length in encoded plus any carried tail from
+// the previous chunk, then stores a new tail after the last complete frame.
+func (c *ADTSCarry) Duration(encoded []byte) time.Duration {
+	if c == nil {
+		return adtsDuration(encoded)
+	}
+	if len(encoded) == 0 && len(c.tail) == 0 {
+		return 0
+	}
+	buf := append(append([]byte(nil), c.tail...), encoded...)
+	var total time.Duration
+	lastComplete := 0
+	i := 0
+	for i < len(buf)-7 {
+		frameLen, dur, ok := adtsFrame(buf[i:])
+		if !ok {
+			i++
+			continue
+		}
+		total += dur
+		lastComplete = i + frameLen
+		i += frameLen
+	}
+	c.tail = append(c.tail[:0], buf[lastComplete:]...)
+	return total
+}
+
 // EncodedAudioDuration is the audible length represented by one published
 // encoded chunk. Opus uses Ogg granule deltas at 48 kHz. MP3 and AAC walk
 // MPEG frames. lastGranule is the previous Opus page granule so the next

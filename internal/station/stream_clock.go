@@ -2,6 +2,9 @@ package station
 
 import (
 	"time"
+
+	"github.com/jgilman1337/goradio/pkg/atypes"
+	"github.com/jgilman1337/goradio/pkg/stream"
 )
 
 // playheadWaitSlice is the longest the encoder sleeps before re-checking
@@ -16,12 +19,23 @@ type streamClock struct {
 	emitted time.Duration
 	// granule is the last Opus page granule so the next chunk’s delta is exact.
 	granule uint64
+	// adtsCarry tracks partial AAC frames across ReadFull chunk boundaries.
+	adtsCarry stream.ADTSCarry
+	// mp3Carry tracks partial MPEG frames across ReadFull chunk boundaries.
+	mp3Carry stream.MP3Carry
+	// nextPublishDeadline is the wall time when the next publish slot opens.
+	// It advances by each chunk’s byte-rate pace so FFmpeg read time is not
+	// stacked on top of the sleep.
+	nextPublishDeadline time.Time
 }
 
 // reset starts a new song at audible time zero.
 func (c *streamClock) reset() {
 	c.emitted = 0
 	c.granule = 0
+	c.adtsCarry.Reset()
+	c.mp3Carry.Reset()
+	c.nextPublishDeadline = time.Time{}
 }
 
 // add records one published chunk’s audible duration.
@@ -75,7 +89,26 @@ func (s *Station) waitPublishedPace(chunkDuration time.Duration) {
 	if s == nil || chunkDuration <= 0 {
 		return
 	}
-	deadline := time.Now().Add(chunkDuration)
+	s.waitUntilWallTime(time.Now().Add(chunkDuration))
+}
+
+// paceAfterPublish blocks until the next nominal publish slot for chunkPace.
+// The deadline advances on a fixed byte-rate schedule so time spent in FFmpeg
+// reads before Publish is not added on top of the sleep.
+func (s *Station) paceAfterPublish(clock *streamClock, chunkPace time.Duration) {
+	if s == nil || clock == nil || chunkPace <= 0 {
+		return
+	}
+	now := time.Now()
+	if clock.nextPublishDeadline.IsZero() {
+		clock.nextPublishDeadline = now
+	}
+	clock.nextPublishDeadline = clock.nextPublishDeadline.Add(chunkPace)
+	s.waitUntilWallTime(clock.nextPublishDeadline)
+}
+
+// waitUntilWallTime sleeps until deadline while the playhead is running.
+func (s *Station) waitUntilWallTime(deadline time.Time) {
 	for {
 		select {
 		case <-s.stop:
@@ -160,4 +193,34 @@ func byteRateDuration(n, bytesPerSecond int) time.Duration {
 // bitrate.
 func publishedChunkPace(publishedBytes, chunkSize int) time.Duration {
 	return byteRateDuration(publishedBytes, chunkSize)
+}
+
+// publishedDuration returns the audible length represented by one encoded
+// publish, including format-specific carry-over across ReadFull boundaries.
+func (c *streamClock) publishedDuration(format atypes.Format, encoded []byte) time.Duration {
+	switch format {
+	case atypes.FormatAAC:
+		return c.adtsCarry.Duration(encoded)
+	case atypes.FormatMP3:
+		return c.mp3Carry.Duration(encoded)
+	case atypes.FormatOPUS:
+		return stream.EncodedAudioDuration(format, encoded, &c.granule)
+	default:
+		return stream.EncodedAudioDuration(format, encoded, nil)
+	}
+}
+
+// publishPace chooses how long to wait after a chunk is published. It follows
+// parsed frame duration when that is shorter than the nominal byte rate so
+// playback is not starved on ReadFull boundaries, and caps at the configured
+// kbps byte rate when parsing over-counts (for example AAC encoder priming).
+func publishPace(publishedBytes, chunkSize int, parsed time.Duration) time.Duration {
+	bytePace := publishedChunkPace(publishedBytes, chunkSize)
+	if parsed <= 0 {
+		return bytePace
+	}
+	if parsed < bytePace {
+		return parsed
+	}
+	return bytePace
 }

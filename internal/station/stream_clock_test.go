@@ -100,6 +100,50 @@ func TestByteRateDurationScalesEncodedSizeToOneSecondOfChunkSize(t *testing.T) {
 	}
 }
 
+// TestPaceAfterPublishAccountsForEncoderDelay checks publish slots stay on a
+// fixed byte-rate schedule when FFmpeg read time precedes each Publish.
+func TestPaceAfterPublishAccountsForEncoderDelay(t *testing.T) {
+	ph := player.NewPlayheadWithConfig(player.Config{
+		PauseAfter:      -1,
+		TotalLength:     time.Minute,
+		InitialPosition: 0,
+		PublishDriven:   true,
+	})
+	ph.AddListener()
+	s := &Station{Playhead: ph, stop: make(chan struct{})}
+	var clock streamClock
+
+	start := time.Now()
+	s.paceAfterPublish(&clock, 100*time.Millisecond)
+	time.Sleep(50 * time.Millisecond)
+	s.paceAfterPublish(&clock, time.Second)
+
+	elapsed := time.Since(start)
+	if elapsed < 1050*time.Millisecond || elapsed > 1200*time.Millisecond {
+		t.Fatalf("elapsed = %s, want about 1.1s (not 1.15s with stacked read delay)", elapsed)
+	}
+}
+
+// TestPublishPacePrefersParsedWhenShorter checks sub-second frame totals
+// shorten the wait without exceeding the nominal byte rate cap.
+func TestPublishPacePrefersParsedWhenShorter(t *testing.T) {
+	const chunkSize = 24000
+	got := publishPace(chunkSize, chunkSize, 950*time.Millisecond)
+	if got != 950*time.Millisecond {
+		t.Fatalf("publishPace = %s, want 950ms", got)
+	}
+}
+
+// TestPublishPaceCapsAtByteRateWhenParsedOverCounts checks encoder priming
+// cannot stretch outbound pacing beyond configured kbps.
+func TestPublishPaceCapsAtByteRateWhenParsedOverCounts(t *testing.T) {
+	const chunkSize = 24000
+	got := publishPace(chunkSize, chunkSize, 2800*time.Millisecond)
+	if got != time.Second {
+		t.Fatalf("publishPace = %s, want 1s cap", got)
+	}
+}
+
 // TestPublishedChunkPaceMatchesByteRate checks one second of wall time per
 // nominal chunk byte size at the configured stream bitrate.
 func TestPublishedChunkPaceMatchesByteRate(t *testing.T) {

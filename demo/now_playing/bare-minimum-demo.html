@@ -385,6 +385,7 @@
 			let trackDurationMS = 0;
 			let trackAnchorMS = 0;
 			let trackClockStartedAt = 0;
+			let speakersActive = false;
 			let boundaryLagMS = 0;
 			let currentMetadataSongKey = "";
 			let clientSongEpoch = null;
@@ -417,7 +418,7 @@
 			};
 
 			const streamLagMS = (audio) => {
-				if (!serverSnapshot?.playing || !audio || audio.paused) {
+				if (!serverSnapshot?.playing || !audio || !speakersActive) {
 					return 0;
 				}
 				const clientPositionMS = currentTrackPositionMS(audio);
@@ -715,7 +716,7 @@
 
 			const currentTrackPositionMS = (audio) => {
 				let positionMS = trackAnchorMS;
-				if (!audio.paused && trackClockStartedAt > 0) {
+				if (speakersActive && trackClockStartedAt > 0) {
 					positionMS += performance.now() - trackClockStartedAt;
 				}
 				if (trackDurationMS > 0) {
@@ -741,7 +742,7 @@
 				if (positionMS !== null && positionMS >= 0) {
 					trackAnchorMS = positionMS;
 				}
-				trackClockStartedAt = audio?.paused ? 0 : performance.now();
+				trackClockStartedAt = speakersActive ? performance.now() : 0;
 			};
 
 			const recordBoundaryLag = () => {
@@ -1050,6 +1051,7 @@
 			trackDurationMS = 0;
 			trackAnchorMS = 0;
 			trackClockStartedAt = 0;
+			speakersActive = false;
 			boundaryLagMS = 0;
 			currentMetadataSongKey = "";
 			clientSongEpoch = null;
@@ -1058,20 +1060,8 @@
 				audioElement,
 				onMetadata,
 				onMetadataEnqueue,
-				onPlay: () => {
-					if (!audioElement.paused) {
-						trackClockStartedAt = performance.now();
-					}
-					if (!listeningStartedAt) {
-						listeningStartedAt = performance.now();
-					}
-				},
 				onStop: () => {
-					trackClockStartedAt = 0;
-					if (listeningStartedAt) {
-						totalListeningMS += performance.now() - listeningStartedAt;
-						listeningStartedAt = 0;
-					}
+					pauseHeardClocks();
 				},
 				metadataTypes: ["icy"],
 				bufferLength: START_BUFFER_SECONDS,
@@ -1083,10 +1073,37 @@
 			});
 		};
 
+		const pauseHeardClocks = () => {
+			if (trackClockStartedAt > 0) {
+				let positionMS = trackAnchorMS + (performance.now() - trackClockStartedAt);
+				if (trackDurationMS > 0) {
+					positionMS = Math.min(positionMS, trackDurationMS);
+				}
+				trackAnchorMS = Math.max(0, positionMS);
+				trackClockStartedAt = 0;
+			}
+			if (listeningStartedAt > 0) {
+				totalListeningMS += performance.now() - listeningStartedAt;
+				listeningStartedAt = 0;
+			}
+			speakersActive = false;
+		};
+
+		const resumeHeardClocks = () => {
+			if (speakersActive || audioElement.paused) {
+				return;
+			}
+			speakersActive = true;
+			trackClockStartedAt = performance.now();
+			if (!listeningStartedAt) {
+				listeningStartedAt = performance.now();
+			}
+		};
+
 		const updatePlaybackDisplay = () => {
 			const positionMS = currentTrackPositionMS(audioElement);
 			let listeningMS = totalListeningMS;
-			if (listeningStartedAt > 0 && !audioElement.paused) {
+			if (listeningStartedAt > 0 && speakersActive) {
 				listeningMS += performance.now() - listeningStartedAt;
 			}
 
@@ -1094,7 +1111,7 @@
 			const serverLagMS = streamLagMS(audioElement);
 			let serverPositionMS = 0;
 			let sameSong = false;
-			if (serverSnapshot?.playing && !audioElement.paused) {
+			if (serverSnapshot?.playing && speakersActive) {
 				sameSong = serverSnapshot.songKey === currentMetadataSongKey;
 				serverPositionMS = extrapolateServerPositionMS(serverSnapshot);
 			}
@@ -1171,20 +1188,16 @@
 			audioElement.pause();
 		});
 
-		audioElement.addEventListener("play", () => {
-			trackClockStartedAt = performance.now();
-			if (!listeningStartedAt) {
-				listeningStartedAt = performance.now();
-			}
+		audioElement.addEventListener("playing", () => {
+			resumeHeardClocks();
+		});
+
+		audioElement.addEventListener("waiting", () => {
+			pauseHeardClocks();
 		});
 
 		audioElement.addEventListener("pause", () => {
-			trackAnchorMS = currentTrackPositionMS(audioElement);
-			trackClockStartedAt = 0;
-			if (listeningStartedAt) {
-				totalListeningMS += performance.now() - listeningStartedAt;
-				listeningStartedAt = 0;
-			}
+			pauseHeardClocks();
 		});
 
 		endpoint.addEventListener("change", async () => {
@@ -1193,6 +1206,8 @@
 			startPlayingArtwork(endpoint.value);
 			totalListeningMS = 0;
 			listeningStartedAt = 0;
+			speakersActive = false;
+			trackClockStartedAt = 0;
 			document.getElementById("title").textContent = "Connecting…";
 			document.getElementById("byline").textContent = "";
 			metadataEl.innerHTML = "";
