@@ -427,6 +427,7 @@
 				serverSnapshot = {
 					playing: Boolean(snapshot.playing),
 					positionMS,
+					remainingMS: metadataNumber(snapshot?.remaining_ms),
 					serverUptimeMS,
 					receivedAt: performance.now(),
 					songEpoch,
@@ -457,19 +458,17 @@
 			};
 
 			const connectStreamPlayback = () => {
-				// Sync to the server or latest metadata, then start the UI clock.
-				let positionMS = pendingTrackPositionMS;
-				if (serverSnapshot?.playing) {
-					const serverPos = extrapolateServerPositionMS(serverSnapshot);
-					if (positionMS === null || serverSnapshot.songKey === currentMetadataSongKey) {
-						positionMS = serverPos;
-						if (serverSnapshot.songKey === currentMetadataSongKey) {
-							clientSongEpoch = serverSnapshot.songEpoch;
-						}
-					}
-				}
-				if (positionMS === null) {
-					positionMS = 0;
+				// Sync from ICY position first, then /playing when keys match.
+				let positionMS = resolveTrackPositionMS({
+					icyPositionMS: pendingTrackPositionMS,
+					serverSnapshot:
+						serverSnapshot?.playing &&
+						serverSnapshot.songKey === currentMetadataSongKey
+							? serverSnapshot
+							: null,
+				});
+				if (serverSnapshot?.songKey === currentMetadataSongKey) {
+					clientSongEpoch = serverSnapshot.songEpoch;
 				}
 				trackPositionMS = positionMS;
 				pendingTrackPositionMS = null;
@@ -538,15 +537,21 @@
 				songKey,
 				durationMS,
 				positionMS,
+				previousSongKey,
+				snapshot,
 			}) => {
 				if (songChanged) {
 					currentMetadataSongKey = songKey;
-					trackDurationMS = durationMS !== null && durationMS > 0 ? durationMS : 0;
-					if (positionMS !== null && positionMS >= 0) {
-						resetTrackClockForSong(positionMS);
-					} else {
-						resetTrackClockForSong(0);
-					}
+					trackDurationMS = resolveTrackDurationMS({
+						icyDurationMS: durationMS,
+						snapshot,
+					});
+					const initialPosition = resolveTrackPositionMS({
+						icyPositionMS: positionMS,
+						serverSnapshot: snapshot,
+						atSongSwitch: Boolean(previousSongKey),
+					});
+					resetTrackClockForSong(initialPosition);
 					return;
 				}
 				applyTrackDurationMS(durationMS);
@@ -578,15 +583,23 @@
 				const durationMS = metadataNumber(metadata.DURATION || metadata.duration);
 				const positionMS = metadataNumber(metadata.POSITION || metadata.position);
 				const songKey = metadataSongKey(metadata);
-				let snapshot = null;
+				const previousSongKey = currentMetadataSongKey;
+				let fetchedSnapshot = null;
 				if (songChanged || !displayedArtworkKey) {
-					snapshot = await fetchPlayingSnapshot();
-					if (snapshot) {
-						updateServerSnapshot(snapshot);
+					fetchedSnapshot = await fetchPlayingSnapshot();
+					if (fetchedSnapshot) {
+						updateServerSnapshot(fetchedSnapshot);
 					}
 				}
-				applyHeardTrackClock({ songChanged, songKey, durationMS, positionMS });
-				renderHeardTrackDisplay(metadata, snapshot);
+				applyHeardTrackClock({
+					songChanged,
+					songKey,
+					durationMS,
+					positionMS,
+					previousSongKey,
+					snapshot: songChanged ? serverSnapshot ?? fetchedSnapshot : null,
+				});
+				renderHeardTrackDisplay(metadata, fetchedSnapshot);
 				return songKey;
 			};
 
@@ -633,7 +646,7 @@
 					GENRE: song.genre || "",
 					PATH: song.path || "",
 					FILENAME: song.filename || "",
-					DURATION: playableDurationMS(song, snapshot) || metadataNumber(song.duration),
+					DURATION: metadataNumber(song.duration) || envelopeDurationMS(snapshot) || 0,
 					POSITION: positionMS,
 				};
 				if (song.silence) {
@@ -661,13 +674,11 @@
 					return;
 				}
 				const durationMS = metadataNumber(metadata.DURATION);
-				const positionMS = metadataNumber(metadata.POSITION);
 				if (updateScrubber) {
 					currentMetadataSongKey = songKey;
 					trackDurationMS = durationMS !== null && durationMS > 0 ? durationMS : 0;
-					if (snapshot.playing && positionMS !== null && positionMS >= 0) {
-						resetTrackClockForSong(positionMS);
-					}
+					resetTrackClockForSong(0);
+					metadata.POSITION = 0;
 				}
 				renderHeardTrackDisplay(metadata, snapshot);
 			};
@@ -721,37 +732,28 @@
 
 			const envelopeDurationMS = (snapshot) => {
 				// Playhead position plus remaining matches the audible window on /playing.
-				const positionMS = metadataNumber(snapshot?.position);
-				const remainingMS = metadataNumber(snapshot?.remaining_ms);
+				const positionMS = metadataNumber(snapshot?.position ?? snapshot?.positionMS);
+				const remainingMS = metadataNumber(snapshot?.remaining_ms ?? snapshot?.remainingMS);
 				if (positionMS === null || remainingMS === null || remainingMS < 0) {
 					return null;
 				}
 				return Math.max(0, positionMS + remainingMS);
 			};
 
-			const playableDurationMS = (song, snapshot) => {
-				let total = metadataNumber(song?.duration) || 0;
+			const resolveTrackDurationMS = ({ icyDurationMS, snapshot }) => {
+				// Server stamps audible length in ICY DURATION and /playing duration.
+				if (icyDurationMS !== null && icyDurationMS > 0) {
+					return icyDurationMS;
+				}
+				const songDurationMS = metadataNumber(snapshot?.current?.duration);
+				if (songDurationMS !== null && songDurationMS > 0) {
+					return songDurationMS;
+				}
 				const envelope = envelopeDurationMS(snapshot);
 				if (envelope !== null && envelope > 0) {
-					total = envelope;
+					return envelope;
 				}
-				const sil = song?.silence;
-				if (sil) {
-					const start = metadataNumber(sil.silence_start_ms ?? sil.silence_start);
-					let end = metadataNumber(sil.silence_end_ms ?? sil.silence_end);
-					if (end !== null && total > 0 && end > total) {
-						end = total;
-					}
-					if (
-						start !== null &&
-						end !== null &&
-						start > 0 &&
-						end > start
-					) {
-						total = Math.max(total, end - start);
-					}
-				}
-				return Math.max(0, total);
+				return 0;
 			};
 
 			const heardMatchesServer = () => {
@@ -865,6 +867,30 @@
 				}
 				const elapsed = performance.now() - snapshot.receivedAt;
 				return snapshot.positionMS + elapsed;
+			};
+
+			const resolveTrackPositionMS = ({
+				icyPositionMS = null,
+				serverSnapshot = null,
+				atSongSwitch = false,
+			} = {}) => {
+				// Song switch: start at zero and tick. Otherwise ICY, then /playing.
+				if (atSongSwitch) {
+					return 0;
+				}
+				if (icyPositionMS !== null && icyPositionMS >= 0) {
+					return icyPositionMS;
+				}
+				if (serverSnapshot?.playing) {
+					if (typeof serverSnapshot.receivedAt === "number") {
+						return extrapolateServerPositionMS(serverSnapshot);
+					}
+					const positionMS = metadataNumber(serverSnapshot.position);
+					if (positionMS !== null && positionMS >= 0) {
+						return positionMS;
+					}
+				}
+				return 0;
 			};
 
 			const clientTrackPositionMS = (audio) => {
@@ -1127,6 +1153,13 @@
 							together from ICY stream metadata (art from <code>/playing</code>
 							when the song keys match). <code>/playing</code> alone does not
 							change the visible track until a boundary commit or ICY catches up.
+						</dd>
+						<dt>Track position</dt>
+						<dd>
+							On a song change the scrub clock starts at zero when the client
+							switches tracks. If that moment is unavailable (for example on
+							first connect), position comes from ICY <code>POSITION</code>, then
+							from <code>/playing</code> as a last resort.
 						</dd>
 						<dt>Seeking</dt>
 						<dd>
