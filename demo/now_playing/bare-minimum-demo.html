@@ -7,70 +7,275 @@
 		<meta name="description" content="Icecast Metadata JS - Javascript library that reads, parses, and queues real-time metadata from an Icecast stream." />
 		<script src="./icecast-metadata-player-1.17.13.main.min.js"></script>
 		<style>
-			body {
-				background:
-					linear-gradient(217deg,
-						rgba(255, 0, 0, 0.3),
-						rgba(255, 0, 0, 0) 70.71%) fixed,
-					linear-gradient(127deg,
-						rgba(0, 255, 0, 0.3),
-						rgba(0, 255, 0, 0) 70.71%) fixed,
-					linear-gradient(336deg,
-						rgba(0, 0, 255, 0.3),
-						rgba(0, 0, 255, 0) 70.71%) fixed;
-				text-align: left;
-				font-family: monospace;
-				margin: 0 10%;
+			:root {
+				--bg: #121212;
+				--panel: #1c1c1c;
+				--text: #f3f3f3;
+				--muted: #9a9a9a;
+				--accent: #3d9cfd;
+				--track: #3a3a3a;
 			}
 
-			header {
-				text-align: center;
-			}
-
-			.header-links {
-				font-size: 16px;
-				font-family: sans-serif;
-				text-decoration: none;
-				user-select: none;
-			}
-
-			.header-link {
-				text-decoration: none;
-			}
-
-			strong {
-				font-family: sans-serif;
-			}
-
-			hr {
-				margin: 20px 0;
-			}
-
-			pre {
+			* {
+				box-sizing: border-box;
 				margin: 0;
+				padding: 0;
 			}
 
-			.metadata-info {
-				min-height: 500px;
+			html,
+			body {
+				min-height: 100%;
+				background: var(--bg);
+				color: var(--text);
+				font-family: system-ui, sans-serif;
+			}
+
+			body {
+				max-width: 36rem;
+				margin: 0 auto;
+				padding: 2rem 1.25rem 3rem;
+			}
+
+			.cover {
+				position: relative;
+				width: min(100%, 22rem);
+				aspect-ratio: 1;
+				margin: 0 auto 1.5rem;
+				border-radius: 0.5rem;
+				background: var(--panel);
+				overflow: hidden;
+				cursor: pointer;
+			}
+
+			.play-btn {
+				position: absolute;
+				inset: 0;
+				display: flex;
+				align-items: center;
+				justify-content: center;
+				border: 0;
+				background: rgba(0, 0, 0, 0.35);
+				cursor: pointer;
+			}
+
+			.play-btn span {
+				display: grid;
+				width: 3.5rem;
+				height: 3.5rem;
+				place-items: center;
+				border-radius: 999px;
+				background: var(--accent);
+			}
+
+			.play-btn span::before {
+				content: "";
+				width: 0;
+				height: 0;
+				margin-left: 0.2rem;
+				border-style: solid;
+				border-width: 0.55rem 0 0.55rem 0.9rem;
+				border-color: transparent transparent transparent #111;
+			}
+
+			.play-btn[hidden] {
+				display: none;
 			}
 
 			.metadata-artwork {
 				display: block;
-				max-height: 256px;
-				max-width: 256px;
-				object-fit: contain;
-				margin: 0 0 10px;
+				width: 100%;
+				height: 100%;
+				object-fit: cover;
+			}
+
+			.audio-player {
+				display: none;
+			}
+
+			.progress {
+				margin-bottom: 1.25rem;
+			}
+
+			.bar {
+				height: 0.35rem;
+				border-radius: 999px;
+				background: var(--track);
+				overflow: hidden;
+			}
+
+			.bar-fill {
+				height: 100%;
+				width: 0;
+				background: var(--accent);
+			}
+
+			.times {
+				display: flex;
+				justify-content: space-between;
+				margin-top: 0.4rem;
+				color: var(--muted);
+				font-size: 0.8rem;
+				font-variant-numeric: tabular-nums;
+			}
+
+			.current-time {
+				padding: 0.75rem 0;
+				color: var(--muted);
+				font: 0.8rem/1.4 ui-monospace, SFMono-Regular, Menlo, monospace;
+				text-align: center;
+			}
+
+			.current-time-label {
+				color: var(--text);
+				font-weight: 600;
+			}
+
+			.current-time-value {
+				margin-top: 0.35rem;
+				font-size: 1rem;
+			}
+
+			.metadata-info {
+				min-height: 0;
+			}
+
+			.identity {
+				margin-bottom: 2.25rem;
+			}
+
+			#title {
+				font-size: 1.35rem;
+				font-weight: 600;
+				line-height: 1.25;
+			}
+
+			#byline {
+				margin-top: 0.3rem;
+				color: var(--muted);
+				font-size: 0.95rem;
+			}
+
+			.now-playing-label,
+			.next-label {
+				margin: 2.25rem 0 0.75rem;
+				color: var(--muted);
+				font-size: 0.8rem;
+				letter-spacing: 0.04em;
+				text-transform: uppercase;
+			}
+
+			.now-playing-label {
+				margin-top: 0;
+			}
+
+			.metadata {
+				padding: 1rem;
+				border-radius: 0.35rem;
+				background: var(--panel);
+				overflow-x: auto;
+				color: var(--text);
+				font: 0.85rem/1.45 ui-monospace, SFMono-Regular, Menlo, monospace;
+				white-space: pre-wrap;
+				word-break: break-word;
+			}
+
+			.metadata-details {
+				margin-top: 2rem;
+				color: var(--muted);
+				font-size: 0.8rem;
+			}
+
+			.metadata-details summary {
+				cursor: pointer;
+				letter-spacing: 0.04em;
+				text-transform: uppercase;
+			}
+
+			.metadata-details .metadata {
+				margin-top: 0.75rem;
+			}
+
+			.next {
+				display: flex;
+				gap: 0.75rem;
+				overflow-x: auto;
+			}
+
+			.slot {
+				display: flex;
+				flex-direction: column;
+				flex-shrink: 0;
+			}
+
+			.tile {
+				width: 4.5rem;
+				aspect-ratio: 1;
+				border-radius: 0.35rem;
+				background: var(--panel);
+				overflow: hidden;
+			}
+
+			.tile img {
+				display: block;
+				width: 100%;
+				height: 100%;
+				object-fit: cover;
+			}
+
+			.tile-more {
+				display: flex;
+				align-items: center;
+				justify-content: center;
+				padding: 0.4rem;
+				color: var(--muted);
+				font-size: 0.75rem;
+				line-height: 1.25;
+				text-align: center;
+			}
+
+			.tile-title {
+				width: 4.5rem;
+				margin-top: 0.35rem;
+				overflow: hidden;
+				color: var(--muted);
+				font-size: 0.7rem;
+				white-space: nowrap;
+			}
+
+			.tile-title-inner {
+				display: inline-block;
+			}
+
+			.tile-title-copy {
+				display: inline-block;
+			}
+
+			.tile-title.is-marquee .tile-title-copy {
+				padding-right: 1.25rem;
 			}
 
 			.options {
 				display: flex;
 				flex-direction: column;
-				flex-grow: 1;
-				margin-left: 10px;
+				gap: 0.4rem;
+				margin-top: 2rem;
 			}
 
-			.row {
-				display: flex;
+			.options label {
+				color: var(--muted);
+				font-size: 0.8rem;
+				letter-spacing: 0.04em;
+				text-transform: uppercase;
+			}
+
+			.stream-endpoint {
+				width: 100%;
+				padding: 0.65rem 0.75rem;
+				border: 1px solid var(--track);
+				border-radius: 0.35rem;
+				background: var(--panel);
+				color: var(--text);
+				font: inherit;
 			}
 		</style>
 		<script>
@@ -79,9 +284,26 @@
 			let metadataArtworkURL;
 			let displayedArtworkKey = "";
 			let playingArtworkEndpoint = "";
+			let trackDurationMS = 0;
+			let trackPositionMS = 0;
+			let trackClockStartedAt = 0;
+			let listeningStartedAt = 0;
+			let totalListeningMS = 0;
 
-			const formatTime = (seconds) =>
-				new Date(seconds * 1000).toISOString().substr(14, 8);
+			const formatTime = (seconds) => {
+				const total = Math.max(0, Math.floor(Number(seconds) || 0));
+				const minutes = Math.floor(total / 60);
+				const remaining = String(total % 60).padStart(2, "0");
+				return `${minutes}:${remaining}`;
+			};
+
+			const formatCurrentTime = (milliseconds) => {
+				const total = Math.max(0, Math.floor(Number(milliseconds) || 0));
+				const minutes = String(Math.floor(total / 60000)).padStart(2, "0");
+				const seconds = String(Math.floor(total / 1000) % 60).padStart(2, "0");
+				const tenths = Math.floor(total / 100) % 10;
+				return `${minutes}:${seconds}.${tenths}`;
+			};
 
 			const formatMetadata = (metadata) =>
 				JSON.stringify(metadata, null, 1)
@@ -111,10 +333,104 @@
 				metadata?.StreamTitle ||
 				[metadata?.ARTIST, metadata?.TITLE].filter(Boolean).join("\0");
 
+			const metadataTitle = (metadata) =>
+				metadata?.TITLE ||
+				metadata?.title ||
+				metadata?.StreamTitle ||
+				"Nothing playing";
+
+			const metadataByline = (metadata) =>
+				[metadata?.ARTIST || metadata?.artist, metadata?.ALBUM || metadata?.album]
+					.filter(Boolean)
+					.join(" — ");
+
+			const metadataNumber = (value) => {
+				if (Array.isArray(value)) return metadataNumber(value[0]);
+				const number = Number(value);
+				return Number.isFinite(number) ? number : null;
+			};
+
 			const playingSongKey = (song) =>
 				song?.path ||
 				song?.filename ||
 				[song?.artist, song?.title].filter(Boolean).join("\0");
+
+			const artworkSource = (artwork) => {
+				if (!artwork?.data) return "";
+				return `data:${artwork.mime_type || "image/jpeg"};base64,${artwork.data}`;
+			};
+
+			const renderPlayingQueue = (snapshot) => {
+				const songs = snapshot?.queue?.next || [];
+				const slots = songs.slice(0, 5).map((song) => {
+					const slot = document.createElement("div");
+					slot.className = "slot";
+
+					const tile = document.createElement("div");
+					tile.className = "tile";
+					const source = artworkSource(song.artwork);
+					if (source) {
+						const image = document.createElement("img");
+						image.src = source;
+						image.alt = song.title || "Upcoming track";
+						tile.append(image);
+					}
+
+					const title = document.createElement("div");
+					title.className = "tile-title";
+					const titleInner = document.createElement("span");
+					titleInner.className = "tile-title-inner";
+					const titleCopy = document.createElement("span");
+					titleCopy.className = "tile-title-copy";
+					titleCopy.textContent = song.title || "Untitled";
+					titleInner.append(titleCopy);
+					title.append(titleInner);
+					title.title = titleCopy.textContent;
+					slot.append(tile, title);
+					return slot;
+				});
+				const extra = songs.length - slots.length;
+				if (extra > 0) {
+					const slot = document.createElement("div");
+					slot.className = "slot";
+					const tile = document.createElement("div");
+					tile.className = "tile tile-more";
+					tile.textContent = `+ ${extra} more`;
+					slot.append(tile);
+					slots.push(slot);
+				}
+				metadataQueueEl.replaceChildren(...slots);
+				requestAnimationFrame(() => {
+					for (const title of metadataQueueEl.querySelectorAll(".tile-title")) {
+						const inner = title.querySelector(".tile-title-inner");
+						const copy = title.querySelector(".tile-title-copy");
+						if (!inner || !copy || copy.scrollWidth <= title.clientWidth) {
+							continue;
+						}
+						inner.append(copy.cloneNode(true));
+						title.classList.add("is-marquee");
+						if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+							continue;
+						}
+						const distance = copy.getBoundingClientRect().width;
+						const pauseForMS = 3000;
+						const moveMS = Math.round(distance / 13.5 * 1000);
+						const duration = pauseForMS * 2 + moveMS;
+						inner.animate(
+							[
+								{ transform: "translateX(0)" },
+								{ transform: "translateX(0)", offset: pauseForMS / duration },
+								{
+									transform: `translateX(-${distance}px)`,
+									offset: (pauseForMS + moveMS) / duration,
+								},
+								{ transform: `translateX(-${distance}px)` },
+							],
+							{ duration, easing: "linear", iterations: Infinity },
+						);
+					}
+				});
+			};
 
 			const showArtworkBytes = (data, mimeType, key) => {
 				if (key && key === displayedArtworkKey) return;
@@ -161,6 +477,7 @@
 					const response = await fetch(playingURL);
 					if (!response.ok) return;
 					const snapshot = await response.json();
+					renderPlayingQueue(snapshot);
 					const song = songFromPlayingSnapshot(snapshot, metadata);
 					const art = song?.artwork;
 					if (art?.data) {
@@ -183,6 +500,17 @@
 					}
 				}
 				metadataEl.innerHTML = formatMetadata(metadata);
+				document.getElementById("title").textContent = metadataTitle(metadata);
+				document.getElementById("byline").textContent = metadataByline(metadata);
+				const durationMS = metadataNumber(metadata.DURATION_MS || metadata.duration_ms);
+				const positionMS = metadataNumber(metadata.POSITION_MS || metadata.position_ms);
+				if (durationMS !== null && durationMS > 0) {
+					trackDurationMS = durationMS;
+				}
+				if (positionMS !== null && positionMS >= 0) {
+					trackPositionMS = positionMS;
+					trackClockStartedAt = performance.now();
+				}
 				if (metadataSongKey(metadata) !== displayedArtworkKey) {
 					pullPlayingArtwork(metadata);
 				}
@@ -190,57 +518,60 @@
 			};
 
 			const onMetadataEnqueue = () => {
-				metadataQueueEl.innerHTML = icecastMetadataPlayer.metadataQueue.reduce(
-					(acc, { metadata, timestampOffset }) =>
-						acc +
-						`<tr><td><pre>${formatTime(timestampOffset)}</pre></td>` +
-						`<td><pre>${formatMetadata(metadata)}</pre></td></tr>`,
-					`<th>Up Next</th>`,
-				);
+				// The visual queue is populated from the station's /playing snapshot.
 			};
 		</script>
 	</head>
 
-	<body onload="document.getElementById('endpoint').value = `http:\/\/localhost:9999/stations/lithu/listen`;">
-		<hr />
-		<ul>
-			<li>Press Play on the <code>audio</code> element to play the stream.</li>
-			<li>
-				To update the stream endpoint, type in the stream url, and click play.
-			</li>
-		</ul>
-		<div class="row">
-			<audio id="audio" controls>
-				Your browser does not support HTML5 audio.
-			</audio>
-			<div class="options">
-				<label for="endpoint">Stream Endpoint</label>
-				<input class="stream-endpoint" name="endpoint" id="endpoint" type="url" value="https://dsmrad.io/stream/isics-all" />
+	<body>
+		<div class="cover" id="cover" title="Play or pause">
+			<img id="metadataArtwork" class="metadata-artwork" alt="Album artwork" hidden />
+			<button class="play-btn" id="playBtn" type="button" aria-label="Play">
+				<span></span>
+			</button>
+		</div>
+		<audio id="audio" class="audio-player" controls>
+			Your browser does not support HTML5 audio.
+		</audio>
+		<div class="progress">
+			<div class="bar">
+				<div class="bar-fill" id="fill"></div>
+			</div>
+			<div class="times">
+				<span id="elapsed">0:00</span>
+				<span id="duration">0:00</span>
 			</div>
 		</div>
-		<hr />
+		<div class="identity">
+			<div id="title">Connecting…</div>
+			<div id="byline"></div>
+		</div>
 		<div class="metadata-info">
-			<table>
-				<thead>
-					<tr>
-						<th>Now Playing</th>
-					</tr>
-				</thead>
-				<tbody>
-					<tr>
-						<td>
-							<img id="metadataArtwork" class="metadata-artwork" alt="Album artwork" hidden />
-							<pre id="metadata"></pre>
-						</td>
-					</tr>
-				</tbody>
-			</table>
-			<table id="metadataQueue"></table>
+			<details class="metadata-details" open>
+				<summary>Stream metadata</summary>
+				<div class="current-time">
+					<div class="current-time-label">Current Time</div>
+					<div class="current-time-value" id="playingTime">00:00.0</div>
+				</div>
+				<pre id="metadata" class="metadata"></pre>
+			</details>
+			<div class="next-label">Up next</div>
+			<div class="next" id="metadataQueue"></div>
+		</div>
+		<div class="options">
+			<label for="endpoint">Stream endpoint</label>
+			<input class="stream-endpoint" name="endpoint" id="endpoint" type="url" value="http://localhost:9999/stations/lithu/listen" />
 		</div>
 	</body>
 	<script>
 		const endpoint = document.getElementById("endpoint");
 		const audioElement = document.getElementById("audio");
+		const coverElement = document.getElementById("cover");
+		const playButton = document.getElementById("playBtn");
+		const fillElement = document.getElementById("fill");
+		const elapsedElement = document.getElementById("elapsed");
+		const durationElement = document.getElementById("duration");
+		const playingTimeElement = document.getElementById("playingTime");
 		metadataEl = document.getElementById("metadata");
 		metadataQueueEl = document.getElementById("metadataQueue");
 		metadataArtworkEl = document.getElementById("metadataArtwork");
@@ -261,12 +592,78 @@
 		};
 
 		getIcecastMetadataPlayer();
+		pullPlayingArtwork({});
+		audioElement.play().catch(() => {
+			// Browsers may block autoplay until the user interacts with the page.
+		});
+
+		coverElement.addEventListener("click", () => {
+			if (audioElement.paused) {
+				audioElement.play().catch(() => {});
+				return;
+			}
+			audioElement.pause();
+		});
+
+		const updatePlaybackDisplay = () => {
+			let positionMS = trackPositionMS;
+			if (!audioElement.paused && trackClockStartedAt > 0) {
+				positionMS += performance.now() - trackClockStartedAt;
+			}
+			if (trackDurationMS > 0) {
+				positionMS = Math.min(positionMS, trackDurationMS);
+			}
+			let listeningMS = totalListeningMS;
+			if (listeningStartedAt > 0 && !audioElement.paused) {
+				listeningMS += performance.now() - listeningStartedAt;
+			}
+			elapsedElement.textContent = formatTime(positionMS / 1000);
+			durationElement.textContent = formatTime(trackDurationMS / 1000);
+			playingTimeElement.textContent = formatCurrentTime(listeningMS);
+			fillElement.style.width = trackDurationMS > 0
+				? `${(positionMS / trackDurationMS) * 100}%`
+				: "0";
+			playButton.hidden = !audioElement.paused;
+			playButton.setAttribute("aria-label", audioElement.paused ? "Play" : "Pause");
+		};
+
+		audioElement.addEventListener("play", () => {
+			trackClockStartedAt = performance.now();
+			if (!listeningStartedAt) {
+				listeningStartedAt = performance.now();
+			}
+			updatePlaybackDisplay();
+		});
+		audioElement.addEventListener("pause", () => {
+			trackPositionMS = Math.min(
+				trackDurationMS || Number.MAX_SAFE_INTEGER,
+				trackPositionMS + (trackClockStartedAt ? performance.now() - trackClockStartedAt : 0),
+			);
+			trackClockStartedAt = 0;
+			if (listeningStartedAt) {
+				totalListeningMS += performance.now() - listeningStartedAt;
+				listeningStartedAt = 0;
+			}
+			updatePlaybackDisplay();
+		});
+		const updatePlaybackClock = () => {
+			updatePlaybackDisplay();
+			requestAnimationFrame(updatePlaybackClock);
+		};
+		updatePlaybackDisplay();
+		requestAnimationFrame(updatePlaybackClock);
 
 		endpoint.addEventListener("change", async () => {
 			await icecastMetadataPlayer.detachAudioElement();
 			displayedArtworkKey = "";
 			playingArtworkEndpoint = endpoint.value;
+			trackDurationMS = 0;
+			trackPositionMS = 0;
+			trackClockStartedAt = 0;
+			listeningStartedAt = 0;
+			totalListeningMS = 0;
 			metadataArtworkEl.hidden = true;
+			metadataQueueEl.replaceChildren();
 			if (metadataArtworkURL) {
 				URL.revokeObjectURL(metadataArtworkURL);
 				metadataArtworkURL = undefined;
