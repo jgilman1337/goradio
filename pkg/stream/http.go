@@ -32,6 +32,32 @@
 // MP3 and AAC do not need stored headers. FFmpeg emits MPEG frames and ADTS,
 // each with its own sync word, so a new client receives the most recent
 // encoded chunk and the decoder resyncs on its own.
+//
+// # Client-side buffer (progressive HTTP limitation)
+//
+// HTTPStream caps each listener's server-side queue (default about two
+// seconds of audio). That cap applies only while bytes are still inside
+// goradio waiting to be written to the HTTP response body. It does not
+// bound what a browser retains after decoding.
+//
+// Progressive HTTP delivery (one long-lived GET, Icecast-style) decouples
+// download from playback in the client. Browsers decode into an HTML audio
+// element (or MediaSource) and keep a decoded backlog measured as
+// buffered.end minus currentTime: audio the server already sent but the
+// listener has not yet heard. The station paces Publish near one second of
+// audio per second of wall time, but on a single connection over tens of
+// minutes small surpluses from connect bursts, song-boundary tails, and
+// player rebuffer policy accumulate into minutes of unplayed buffer. That
+// growth is a limitation of this format and client stack, not a sign that
+// the encoder failed to pace. goradio cannot trim or discard decoded audio
+// inside the browser.
+//
+// Listeners who must stay near the live edge need a different delivery
+// contract (for example HLS/DASH with a short sliding window, periodic
+// reconnect, or an explicit client seek-to-live policy). UI that must match
+// what the listener hears on progressive HTTP should follow in-band timing
+// (for goradio, ICY metadata at playback) rather than the station playhead
+// alone. See demo/now_playing/README.md for a full listener-facing write-up.
 package stream
 
 import (
@@ -83,7 +109,10 @@ type HTTPConfig struct {
 	ChunkDuration time.Duration
 	// QueueDuration is the maximum amount of audio retained for each client
 	// while that client is temporarily slower than the publisher. A
-	// non-positive value uses a two-second queue.
+	// non-positive value uses a two-second queue. This cap applies only to
+	// bytes still inside goradio before they are written to the HTTP body;
+	// it does not bound decoded audio the browser keeps after playback
+	// starts (see "Client-side buffer" in the package doc).
 	QueueDuration time.Duration
 	// Headers maps each HTTP header name to the value written in every
 	// client's response. For example, "Content-Type": "audio/mpeg" tells
@@ -112,6 +141,10 @@ type HTTPConfig struct {
 // client receives the same byte sequence in publication order. A client's
 // queue is bounded by QueueDuration; when it fills, that client is removed
 // rather than receiving an incomplete or reordered audio stream.
+//
+// QueueDuration does not limit how much decoded audio a browser may retain on
+// a long-lived progressive HTTP connection; see "Client-side buffer
+// (progressive HTTP limitation)" in the package doc.
 type HTTPStream struct {
 	// clients contains one queue for each active HTTP request. The concurrent
 	// map permits publishing while clients connect and disconnect.

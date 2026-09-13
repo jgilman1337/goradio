@@ -20,6 +20,15 @@ var serverStartedAt = time.Now()
 //
 // Current and Queue are copies of queue.Song (ffmpeg.Metadata). Playhead
 // clock fields live on this envelope, not on a parallel track DTO.
+//
+// Position, SongEpoch, and Current describe the station live edge (what the
+// encoder playhead is doing now). They do not describe what a listener hears
+// on a single long-lived GET /listen connection: progressive HTTP clients
+// decode into a browser buffer that can lag the live edge by minutes while
+// the same TCP body stays open. UI or logic that must match heard audio should
+// use in-band timing (ICY metadata at playback for goradio) rather than this
+// snapshot alone. See demo/now_playing/README.md and pkg/stream "Client-side
+// buffer (progressive HTTP limitation)".
 type PlayingResponse struct {
 	// StationID is the station this snapshot belongs to.
 	StationID string `json:"station_id"`

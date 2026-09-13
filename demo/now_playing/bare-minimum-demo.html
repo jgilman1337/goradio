@@ -141,6 +141,65 @@
 				white-space: pre-wrap;
 			}
 
+			.sync-docs {
+				margin-top: 1rem;
+				color: var(--muted);
+				font-size: 0.85rem;
+				line-height: 1.55;
+			}
+
+			.sync-docs summary {
+				cursor: pointer;
+				color: var(--text);
+				font-weight: 600;
+			}
+
+			.sync-docs h3 {
+				margin-top: 1.25rem;
+				color: var(--text);
+				font-size: 0.9rem;
+				font-weight: 600;
+			}
+
+			.sync-docs h3:first-of-type {
+				margin-top: 0.75rem;
+			}
+
+			.sync-docs p + p,
+			.sync-docs dl,
+			.sync-docs ul {
+				margin-top: 0.75rem;
+			}
+
+			.sync-docs ul {
+				padding-left: 1.25rem;
+			}
+
+			.sync-docs li + li {
+				margin-top: 0.35rem;
+			}
+
+			.sync-docs dt {
+				color: var(--text);
+				font-weight: 600;
+			}
+
+			.sync-docs dd {
+				margin: 0.25rem 0 0.75rem;
+			}
+
+			.sync-docs code {
+				font: 0.8rem/1.4 ui-monospace, SFMono-Regular, Menlo, monospace;
+			}
+
+			.sync-docs .callout {
+				margin-top: 0.75rem;
+				padding: 0.75rem 0.85rem;
+				border-radius: 0.35rem;
+				background: var(--panel);
+				color: var(--text);
+			}
+
 			.current-time-label {
 				color: var(--text);
 				font-weight: 600;
@@ -768,6 +827,190 @@
 					</div>
 				</div>
 				<div class="lag-debug" id="lagDebug"></div>
+				<details class="sync-docs" open>
+					<summary>Progressive HTTP streaming limits (read this)</summary>
+					<p class="callout">
+						<strong>Bottom line:</strong> a single long-lived progressive HTTP
+						stream into a browser <code>&lt;audio&gt;</code> element will
+						accumulate a large <em>unplayed</em> buffer over time. That is a
+						limitation of this delivery format and client stack, not a goradio
+						encoder bug. The server already sent every buffered second; your
+						speakers simply have not reached it yet.
+						See <a href="./README.md">README.md</a> for the full write-up.
+					</p>
+
+					<h3>What this demo uses</h3>
+					<p>
+						goradio publishes one continuous encoded stream over HTTP
+						(<code>/listen</code>), Icecast-style, with in-band ICY metadata.
+						The browser plays it through IcecastMetadataPlayer into a normal
+						HTML audio element. There is <strong>no</strong> segment playlist
+						(HLS/DASH), <strong>no</strong> automatic live-edge trim, and
+						<strong>no</strong> reconnect on song boundaries — one TCP/HTTP
+						body stays open for the whole session.
+					</p>
+
+					<h3>Two different buffers (do not confuse them)</h3>
+					<dl>
+						<dt>Server queue (goradio, ~2 seconds)</dt>
+						<dd>
+							Each HTTP listener has a small bounded queue inside
+							<code>HTTPStream</code>. The station publishes ~1 second chunks
+							and paces outbound audio near real time. If a client stops
+							reading from that queue long enough, goradio disconnects it.
+							This cap does <strong>not</strong> limit what the browser keeps
+							after decoding.
+						</dd>
+						<dt>Browser buffer (what “Buffer” shows)</dt>
+						<dd>
+							After bytes leave the server they are decoded into the audio
+							element’s media buffer. The demo computes
+							<code>buffered.end − currentTime</code>: decoded audio that
+							has arrived but <strong>not yet been played</strong>. It does
+							<strong>not</strong> include audio you already heard (that is
+							behind <code>currentTime</code>, though the browser may still
+							hold it in memory until it evicts it).
+						</dd>
+					</dl>
+
+					<h3>Why the browser buffer grows on a long session</h3>
+					<p>
+						Download and playback are <strong>decoupled</strong>. The server
+						<em>intends</em> to send about one second of audio per second of
+						wall time, but once bytes reach the browser nothing in this
+						protocol requires the client to stay at the live edge. Any surplus
+						— even fractions of a second — <strong>accumulates</strong> for
+						as long as the same connection stays open.
+					</p>
+					<p>Common ways surplus appears:</p>
+					<ul>
+						<li>
+							<strong>Connect / late join:</strong> new listeners receive a
+							short burst of already-encoded audio (codec headers plus recent
+							chunks) before steady-state pacing begins.
+						</li>
+						<li>
+							<strong>Song boundaries:</strong> goradio can flush its own
+							server-side queues at a track change, but bytes already in the
+							browser pipeline (especially the tail of the previous song)
+							stay in the element. Each boundary can leave a little extra
+							decoded audio waiting ahead of the speakers.
+						</li>
+						<li>
+							<strong>Browser policy:</strong> players keep extra decoded
+							audio for rebuffer protection. They do not aggressively discard
+							unplayed live-stream data the way HLS players drop old segments.
+						</li>
+						<li>
+							<strong>Long single connection:</strong> listening for an hour
+							without reloading gives small surpluses time to compound into
+							minutes (for example ~180&nbsp;s after ~60&nbsp;minutes is
+							expected behavior here, not a surprise failure).
+						</li>
+					</ul>
+					<p>
+						So if Buffer reads 180&nbsp;s, the server has already
+						<strong>transmitted</strong> roughly three minutes more audio than
+						your speakers have consumed on this connection. You are hearing
+						the broadcast delayed by about that amount on the wire timeline,
+						even when title/artwork/metadata match what you hear (see below).
+					</p>
+
+					<h3>What the on-screen numbers mean</h3>
+					<dl>
+						<dt>Buffer (live)</dt>
+						<dd>
+							Unplayed decoded audio ahead of the speakers
+							(<code>buffered.end − currentTime</code>). Expect this to
+							climb on long sessions.
+						</dd>
+						<dt>Lag (top stat, snapshot)</dt>
+						<dd>
+							Buffer size recorded at the last ICY song boundary — a snapshot,
+							not a live server comparison. It helps you see how far ahead the
+							download was when the last track started.
+						</dd>
+						<dt>Debug line (server · client · buffer · server lag · epochs)</dt>
+						<dd>
+							<strong>server</strong> / <strong>client</strong> — extrapolated
+							<code>/playing</code> playhead vs ICY-driven scrub position
+							within the current song.<br />
+							<strong>buffer</strong> — same as the Buffer stat.<br />
+							<strong>server lag</strong> — server minus client position when
+							songs match (or cross-song math when the server epoch is one
+							ahead). When Buffer is huge, this is often large too.<br />
+							<strong>epochs</strong> — server <code>song_epoch</code> increments
+							on each playhead rewind (each new track on the station). Client
+							epoch is the last epoch observed while heard ICY metadata matched
+							<code>/playing</code>. Matching epochs with “same song” means
+							you are on the intended track; a server epoch of client+1 means
+							the station has started the next song while you still hear the
+							previous one in the browser backlog.
+						</dd>
+						<dt>Progress bar, title, artwork, metadata ribbon</dt>
+						<dd>
+							Driven by <strong>ICY metadata at playback time</strong> (what
+							you actually hear). They intentionally do <strong>not</strong>
+							follow <code>/playing</code> ahead of the buffer, because
+							<code>/playing</code> reflects the station live edge while your
+							ears may be minutes behind on this HTTP connection.
+						</dd>
+						<dt>Up next tiles</dt>
+						<dd>
+							From <code>/playing</code> queue only (station scheduling).
+							“Buffered ahead” ICY table shows metadata blocks downloaded but
+							not yet reached in playback — a separate queue from Up next.
+						</dd>
+					</dl>
+
+					<h3>What goradio does and does not control</h3>
+					<dl>
+						<dt>Server controls</dt>
+						<dd>
+							Encode format, ICY blocks, playhead, ~1&nbsp;s publish pacing,
+							per-client HTTP queue (~2&nbsp;s), flush at song boundaries on
+							the server side, <code>/playing</code> snapshots.
+						</dd>
+						<dt>Server does not control</dt>
+						<dd>
+							Browser decode buffer depth, whether old decoded audio is
+							discarded, or how far behind the live edge a listener remains
+							after tens of minutes on one URL. No amount of server pacing
+							alone guarantees a bounded client buffer on progressive HTTP.
+						</dd>
+					</dl>
+
+					<h3>What would change the limitation</h3>
+					<p>Staying near the live edge requires a different contract, for example:</p>
+					<ul>
+						<li>
+							<strong>HLS/DASH live</strong> with a short sliding window (player
+							drops old segments).
+						</li>
+						<li>
+							<strong>Periodic reconnect</strong> to <code>/listen</code>
+							(blunt; resets buffer and metadata state).
+						</li>
+						<li>
+							<strong>Client seek-to-live</strong> inside the buffered range
+							(trims backlog; changes what is heard — this demo deliberately
+							does not do that).
+						</li>
+						<li>
+							<strong>Low-latency protocols</strong> (WebRTC, LL-HLS, etc.).
+						</li>
+					</ul>
+					<p>
+						This demo prioritizes <strong>heard UI accuracy</strong> (ICY at
+						playback) and honest diagnostics over fighting the format.
+					</p>
+
+					<h3>Debug console</h3>
+					<p>
+						Run <code>debugStreamLag()</code> in the browser console for raw
+						audio, client, and server snapshots.
+					</p>
+				</details>
 				<pre id="metadata" class="metadata"></pre>
 				<table>
 					<tbody id="streamMetadataQueue"></tbody>
