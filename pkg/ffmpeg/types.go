@@ -140,27 +140,27 @@ func (m Metadata) MarshalJSON() ([]byte, error) {
 
 	return json.Marshal(struct {
 		metadataJSON
-		DurationMS int64 `json:"duration_ms"`
+		Duration int64 `json:"duration"`
 	}{
 		metadataJSON: metadataJSON(m),
-		DurationMS:   duration.Milliseconds(),
+		Duration:     duration.Milliseconds(),
 	})
 }
 
-// UnmarshalJSON reads millisecond media duration into the time.Duration used
+// UnmarshalJSON reads media duration in milliseconds into the time.Duration used
 // by the analysis and playback code.
 func (m *Metadata) UnmarshalJSON(data []byte) error {
 	type metadataJSON Metadata
 	var encoded struct {
 		*metadataJSON
-		DurationMS *int64 `json:"duration_ms"`
+		Duration *int64 `json:"duration"`
 	}
 	encoded.metadataJSON = (*metadataJSON)(m)
 	if err := json.Unmarshal(data, &encoded); err != nil {
 		return err
 	}
-	if encoded.DurationMS != nil {
-		m.Duration = time.Duration(*encoded.DurationMS) * time.Millisecond
+	if encoded.Duration != nil {
+		m.Duration = time.Duration(*encoded.Duration) * time.Millisecond
 	}
 	if m.Silence != nil && m.Silence.OriginalDuration > 0 {
 		m.Duration = m.Silence.OriginalDuration

@@ -59,8 +59,8 @@ func TestServePlayingWSPushesSnapshotAndUpdates(t *testing.T) {
 	if first.StationID != stationID || first.Current == nil || first.Current.Title != "Now" {
 		t.Fatalf("first snapshot = %+v", first)
 	}
-	if first.PositionMS == nil || *first.PositionMS != 10000 {
-		t.Fatalf("position_ms = %v, want 10000", first.PositionMS)
+	if first.Position == nil || *first.Position != 10000 {
+		t.Fatalf("position = %v, want 10000", first.Position)
 	}
 	if first.SongEpoch == 0 {
 		t.Fatal("song_epoch = 0, want Rewind generation")

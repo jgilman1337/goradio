@@ -80,7 +80,7 @@ export function createNowPlayingRuntime({
 			}
 		}
 		const server = Date.parse(item.server_time);
-		const pos = item.position_ms ?? (item.current && item.current.duration && item.current.duration.position_ms);
+		const pos = item.position ?? (item.current && item.current.duration && item.current.duration.position);
 		if (Number.isFinite(server) && pos != null) {
 			return server - pos;
 		}
@@ -99,7 +99,7 @@ export function createNowPlayingRuntime({
 			return null;
 		}
 		const total = playableTotalMS(snap.current);
-		let position = snap.position_ms || 0;
+		let position = snap.position || 0;
 		if (snap.playing) {
 			const origin = snapTime(snap);
 			if (Number.isFinite(origin)) {
@@ -165,10 +165,10 @@ export function createNowPlayingRuntime({
 	}
 
 	function envelopeTotalMS() {
-		if (!snap || snap.position_ms == null || snap.remaining_ms == null) {
+		if (!snap || snap.position == null || snap.remaining_ms == null) {
 			return 0;
 		}
-		const pos = Number(snap.position_ms);
+		const pos = Number(snap.position);
 		const remain = Number(snap.remaining_ms);
 		if (!Number.isFinite(pos) || !Number.isFinite(remain) || remain < 0) {
 			return 0;
@@ -436,12 +436,11 @@ export function createNowPlayingRuntime({
 			return 0;
 		}
 		const firstVal = (value) => Array.isArray(value) ? value[0] : value;
-		const ms = Number(firstVal(meta.DURATION_MS || meta.duration_ms || meta.TLEN || meta.tlen));
+		const ms = Number(firstVal(meta.DURATION || meta.duration || meta.TLEN || meta.tlen));
 		if (Number.isFinite(ms) && ms > 0) {
 			return Math.round(ms);
 		}
-		const sec = Number(firstVal(meta.DURATION || meta.duration));
-		return Number.isFinite(sec) && sec > 0 ? Math.round(sec * 1000) : 0;
+		return 0;
 	}
 
 	function positionMSFromMeta(meta) {
@@ -449,7 +448,7 @@ export function createNowPlayingRuntime({
 			return null;
 		}
 		const firstVal = (value) => Array.isArray(value) ? value[0] : value;
-		const ms = Number(firstVal(meta.POSITION_MS || meta.position_ms));
+		const ms = Number(firstVal(meta.POSITION || meta.position));
 		return Number.isFinite(ms) && ms >= 0 ? Math.round(ms) : null;
 	}
 
@@ -459,25 +458,20 @@ export function createNowPlayingRuntime({
 		}
 		let durationMS = 0;
 		let tlenMS = 0;
-		let durationSecMS = 0;
 		for (const frames of Object.values(parsed.native || {})) {
 			for (const frame of frames || []) {
 				const id = String(frame.id || "").toUpperCase();
 				const value = frame.value;
 				const description = String((value && value.description) || frame.description || "").toUpperCase();
-				if (id === "DURATION_MS" || (id === "TXXX" && description === "DURATION_MS")) {
+				if (id === "DURATION" || (id === "TXXX" && description === "DURATION")) {
 					durationMS = numberMS(value) || durationMS;
 				}
 				if (id === "TLEN") {
 					tlenMS = numberMS(value) || tlenMS;
 				}
-				if (id === "DURATION") {
-					const sec = numberMS(value);
-					durationSecMS = sec ? Math.round(sec * 1000) : durationSecMS;
-				}
 			}
 		}
-		return durationMS || tlenMS || durationSecMS;
+		return durationMS || tlenMS;
 	}
 
 	function positionMSFromParsed(parsed) {
@@ -489,7 +483,7 @@ export function createNowPlayingRuntime({
 				const id = String(frame.id || "").toUpperCase();
 				const value = frame.value;
 				const description = String((value && value.description) || frame.description || "").toUpperCase();
-				if ((id === "TXXX" && description === "POSITION_MS") || id === "POSITION_MS") {
+				if ((id === "TXXX" && description === "POSITION") || id === "POSITION") {
 					const ms = numberMS(value);
 					if (ms != null) {
 						return ms;
@@ -568,7 +562,7 @@ export function createNowPlayingRuntime({
 		}
 		// New headers often arrive before the previous song's last pages
 		// finish playing. Keep the current identity until the heard clock
-		// reaches DURATION_MS, then commit. Skip the hold on catch-up or
+		// reaches DURATION, then commit. Skip the hold on catch-up or
 		// when remaining is missing/implausible.
 		if (songChanged && !catchingUp) {
 			const remain = remainingHeardMS();

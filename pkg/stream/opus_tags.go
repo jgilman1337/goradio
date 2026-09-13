@@ -24,12 +24,12 @@ type capturedPage struct {
 }
 
 // StampOpusTags copies identification/comment headers and writes
-// POSITION_MS and DURATION_MS. DURATION_MS is the audible length after
-// leading and trailing silence. Negative positionMS leaves POSITION_MS
-// unchanged. Non-positive durationMS leaves DURATION_MS unchanged.
+// POSITION and DURATION. DURATION is the audible length after leading and
+// trailing silence. Negative position leaves POSITION unchanged. Non-positive
+// duration leaves DURATION unchanged.
 // The live audio pages are not rewritten.
-func StampOpusTags(headers []byte, positionMS, durationMS int64) []byte {
-	if positionMS < 0 && durationMS <= 0 {
+func StampOpusTags(headers []byte, position, duration int64) []byte {
+	if position < 0 && duration <= 0 {
 		return headers
 	}
 	pages, ok := decodeOggPages(headers)
@@ -49,17 +49,17 @@ func StampOpusTags(headers []byte, positionMS, durationMS int64) []byte {
 		tags = append(tags, pages[i].packet...)
 	}
 
-	// Stamp audible length first so a later POSITION_MS rewrite cannot
-	// drop DURATION_MS.
-	if durationMS > 0 {
-		stamped, ok := setOpusComment(tags, "DURATION_MS", strconv.FormatInt(durationMS, 10))
+	// Stamp audible length first so a later POSITION rewrite cannot drop
+	// DURATION.
+	if duration > 0 {
+		stamped, ok := setOpusComment(tags, "DURATION", strconv.FormatInt(duration, 10))
 		if !ok {
 			return headers
 		}
 		tags = stamped
 	}
-	if positionMS >= 0 {
-		stamped, ok := setOpusComment(tags, "POSITION_MS", strconv.FormatInt(positionMS, 10))
+	if position >= 0 {
+		stamped, ok := setOpusComment(tags, "POSITION", strconv.FormatInt(position, 10))
 		if !ok {
 			return headers
 		}
@@ -108,7 +108,7 @@ func StampOpusMetadata(headers []byte, metadata ListenerMetadata, firstFrame boo
 }
 
 // stampOpusPosition copies identification/comment headers and sets
-// POSITION_MS so a late /listen joiner can sync a now-playing clock.
+// POSITION so a late /listen joiner can sync a now-playing clock.
 func stampOpusPosition(headers []byte, positionMS int64) []byte {
 	return StampOpusTags(headers, positionMS, -1)
 }
@@ -179,7 +179,7 @@ func setOpusComment(packet []byte, key, value string) ([]byte, bool) {
 		}
 		comment := rest[:clen]
 		rest = rest[clen:]
-		// Drop an existing key so POSITION_MS is not duplicated when a
+		// Drop an existing key so POSITION is not duplicated when a
 		// late joiner is stamped more than once from the same headers.
 		if len(comment) >= len(prefix) && bytes.EqualFold(comment[:len(prefix)], prefix) {
 			continue

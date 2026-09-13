@@ -45,10 +45,8 @@ type ListenerMetadata struct {
 	Filename string `mapstructure:"FILENAME"`
 	// Path is the source path.
 	Path string `mapstructure:"PATH"`
-	// DurationMS duplicates Duration for format compatibility.
-	DurationMS int64 `mapstructure:"DURATION_MS"`
-	// PositionMS is the current position in integer milliseconds.
-	PositionMS int64 `mapstructure:"POSITION_MS"`
+	// Position is the current position in integer milliseconds.
+	Position int64 `mapstructure:"POSITION"`
 }
 
 // NewListenerMetadata builds canonical listener metadata from song metadata.
@@ -56,7 +54,7 @@ func NewListenerMetadata(source *ffmpeg.Metadata, positionMS int64) ListenerMeta
 	metadata := ListenerMetadata{
 		VendorString: "goradio/" + version.Current + " ffmpeg/" + ffmpeg.RuntimeVersion(),
 		Encoder:      "ffmpeg",
-		PositionMS:   positionMS,
+		Position:     positionMS,
 	}
 	if source == nil {
 		return metadata
@@ -72,7 +70,6 @@ func NewListenerMetadata(source *ffmpeg.Metadata, positionMS int64) ListenerMeta
 	metadata.Path = source.Path
 	if duration := source.PlayableDuration(); duration > 0 {
 		metadata.Duration = duration.Milliseconds()
-		metadata.DurationMS = metadata.Duration
 	}
 	if source.Artwork != nil {
 		metadata.artwork = source.Artwork
@@ -91,7 +88,7 @@ func (m *ListenerMetadata) UnmarshalSong(song *Song) {
 	if m == nil {
 		return
 	}
-	*m = NewListenerMetadata(song, m.PositionMS)
+	*m = NewListenerMetadata(song, m.Position)
 }
 
 // MarshalIcy serializes the canonical metadata as a complete ICY payload.
@@ -114,7 +111,7 @@ func (m ListenerMetadata) MarshalIcy(firstFrame bool) string {
 func (m ListenerMetadata) MarshalId3(firstFrame bool) []byte {
 	positionMS := int64(-1)
 	if firstFrame {
-		positionMS = m.PositionMS
+		positionMS = m.Position
 	}
 	return EncodeID3v2(m.song(), positionMS)
 }
@@ -148,12 +145,12 @@ func (m ListenerMetadata) marshalMap(firstFrame bool) map[string]any {
 		fields["StreamTitle"] = title
 	}
 	for key, value := range fields {
-		if value == nil || value == "" || (value == 0 && key != "POSITION_MS") {
+		if value == nil || value == "" || (value == 0 && key != "POSITION") {
 			delete(fields, key)
 		}
 	}
 	if !firstFrame {
-		delete(fields, "POSITION_MS")
+		delete(fields, "POSITION")
 	}
 	return fields
 }

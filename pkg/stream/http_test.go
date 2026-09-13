@@ -42,7 +42,7 @@ func TestHTTPStreamSendsOpusPreambleFirst(t *testing.T) {
 }
 
 // TestHTTPStreamStampsID3PositionForLateJoiner verifies a late MP3 client
-// gets POSITION_MS from the playhead plus the current burst frame.
+// gets POSITION from the playhead plus the current burst frame.
 func TestHTTPStreamStampsID3PositionForLateJoiner(t *testing.T) {
 	s := NewHTTPStream(HTTPConfig{BitrateKbps: 128, Format: atypes.FormatMP3})
 	defer s.Close()
@@ -55,8 +55,8 @@ func TestHTTPStreamStampsID3PositionForLateJoiner(t *testing.T) {
 	s.mu.Lock()
 	intro, _, _ := s.snapshotIntroLocked()
 	s.mu.Unlock()
-	if !bytes.Contains(intro, []byte("POSITION_MS")) || !bytes.Contains(intro, []byte("45000")) {
-		t.Fatalf("late-join ID3 missing POSITION_MS: %q", intro)
+	if !bytes.Contains(intro, []byte("POSITION")) || !bytes.Contains(intro, []byte("45000")) {
+		t.Fatalf("late-join ID3 missing POSITION: %q", intro)
 	}
 	if !bytes.Contains(intro, []byte("FRAME")) {
 		t.Fatal("late-join intro omitted current MP3 burst")
@@ -64,7 +64,7 @@ func TestHTTPStreamStampsID3PositionForLateJoiner(t *testing.T) {
 }
 
 // TestHTTPStreamStampsID3PlayableDurationForMP3 verifies late-join ID3
-// TXXX DURATION_MS is the audible length after silence.
+// TXXX DURATION is the audible length after silence.
 func TestHTTPStreamStampsID3PlayableDurationForMP3(t *testing.T) {
 	song := &ffmpeg.Metadata{
 		Title:    "O, Meile",
@@ -82,8 +82,8 @@ func TestHTTPStreamStampsID3PlayableDurationForMP3(t *testing.T) {
 	intro, _, _ := s.snapshotIntroLocked()
 	s.mu.Unlock()
 	s.Close()
-	if !bytes.Contains(intro, []byte("DURATION_MS")) || !bytes.Contains(intro, []byte("48000")) {
-		t.Fatal("MP3 intro missing DURATION_MS=48000")
+	if !bytes.Contains(intro, []byte("DURATION")) || !bytes.Contains(intro, []byte("48000")) {
+		t.Fatal("MP3 intro missing DURATION=48000")
 	}
 }
 
@@ -109,7 +109,7 @@ func TestHTTPStreamAACLateJoinOmitsID3(t *testing.T) {
 }
 
 // TestHTTPStreamStampsOpusPositionForLateJoiner verifies Opus comment
-// headers for a new client include POSITION_MS from the playhead.
+// headers for a new client include POSITION from the playhead.
 func TestHTTPStreamStampsOpusPositionForLateJoiner(t *testing.T) {
 	s := NewHTTPStream(HTTPConfig{BitrateKbps: 128, Format: atypes.FormatOPUS})
 	defer s.Close()
@@ -132,11 +132,11 @@ func TestHTTPStreamStampsOpusPositionForLateJoiner(t *testing.T) {
 	s.mu.Lock()
 	intro, _, _ := s.snapshotIntroLocked()
 	s.mu.Unlock()
-	if !bytes.Contains(intro, []byte("POSITION_MS=125000")) {
-		t.Fatalf("late-join OpusTags missing POSITION_MS: %q", intro)
+	if !bytes.Contains(intro, []byte("POSITION=125000")) {
+		t.Fatalf("late-join OpusTags missing POSITION: %q", intro)
 	}
-	if !bytes.Contains(intro, []byte("DURATION_MS=48000")) {
-		t.Fatalf("late-join OpusTags missing DURATION_MS: %q", intro)
+	if !bytes.Contains(intro, []byte("DURATION=48000")) {
+		t.Fatalf("late-join OpusTags missing DURATION: %q", intro)
 	}
 }
 

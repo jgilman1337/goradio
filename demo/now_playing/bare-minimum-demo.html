@@ -502,8 +502,8 @@
 				metadataEl.innerHTML = formatMetadata(metadata);
 				document.getElementById("title").textContent = metadataTitle(metadata);
 				document.getElementById("byline").textContent = metadataByline(metadata);
-				const durationMS = metadataNumber(metadata.DURATION_MS || metadata.duration_ms);
-				const positionMS = metadataNumber(metadata.POSITION_MS || metadata.position_ms);
+				const durationMS = metadataNumber(metadata.DURATION || metadata.duration);
+				const positionMS = metadataNumber(metadata.POSITION || metadata.position);
 				if (durationMS !== null && durationMS > 0) {
 					trackDurationMS = durationMS;
 				}

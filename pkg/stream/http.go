@@ -141,7 +141,7 @@ type HTTPStream struct {
 	icyMetaInt int
 	// icyPayload is the current Icecast StreamTitle='...'; string.
 	icyPayload string
-	// listenSong is the current track, used to stamp POSITION_MS on MP3
+	// listenSong is the current track, used to stamp POSITION on MP3
 	// ID3 for a late joiner without pushing a new tag at live listeners.
 	listenSong *ffmpeg.Metadata
 	// playheadMS is the station encoder clock, updated as audio is published.
@@ -260,7 +260,7 @@ func (s *HTTPStream) SetICY(payload string) {
 }
 
 // SetListenSong stores the current track so a late joiner can receive ID3
-// with POSITION_MS. It is not pushed to listeners who are already connected.
+// with POSITION. It is not pushed to listeners who are already connected.
 func (s *HTTPStream) SetListenSong(song *ffmpeg.Metadata) {
 	if s == nil {
 		return
@@ -621,7 +621,7 @@ func (s *HTTPStream) snapshotIntroLocked() (intro, pending []byte, alignOgg bool
 }
 
 // playableDurationMS is the audible length in milliseconds after leading
-// and trailing silence. Zero means DURATION_MS should not be written.
+// and trailing silence. Zero means DURATION should not be written.
 func playableDurationMS(song *ffmpeg.Metadata) int64 {
 	if song == nil {
 		return 0

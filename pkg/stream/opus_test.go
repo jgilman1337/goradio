@@ -140,7 +140,7 @@ func TestStripOpusEncoderTagsKeepsListenerFields(t *testing.T) {
 	}
 }
 
-// TestStampOpusPositionKeepsVendorAndTitle verifies POSITION_MS is added
+// TestStampOpusPositionKeepsVendorAndTitle verifies POSITION is added
 // without clearing FFmpeg's vendor string or listener tags.
 func TestStampOpusPositionKeepsVendorAndTitle(t *testing.T) {
 	packet := buildOpusTags("Lavf62.3.100", []string{"TITLE=Afrikoj"})
@@ -160,12 +160,12 @@ func TestStampOpusPositionKeepsVendorAndTitle(t *testing.T) {
 	if !bytes.Contains(tags, []byte("TITLE=Afrikoj")) {
 		t.Fatal("title dropped")
 	}
-	if !bytes.Contains(tags, []byte("POSITION_MS=125000")) {
-		t.Fatal("missing POSITION_MS")
+	if !bytes.Contains(tags, []byte("POSITION=125000")) {
+		t.Fatal("missing POSITION")
 	}
 }
 
-// TestStampOpusTagsWritesPlayableDuration writes DURATION_MS as the audible
+// TestStampOpusTagsWritesPlayableDuration writes DURATION as the audible
 // window after leading and trailing silence, not the file length.
 func TestStampOpusTagsWritesPlayableDuration(t *testing.T) {
 	packet := buildOpusTags("Lavf62.3.100", []string{"TITLE=Afrikoj", "duration=180.000000"})
@@ -179,11 +179,11 @@ func TestStampOpusTagsWritesPlayableDuration(t *testing.T) {
 		t.Fatal("stamped headers")
 	}
 	tags := pages[1].packet
-	if !bytes.Contains(tags, []byte("DURATION_MS=48000")) {
-		t.Fatalf("missing DURATION_MS: %q", tags)
+	if !bytes.Contains(tags, []byte("DURATION=48000")) {
+		t.Fatalf("missing DURATION: %q", tags)
 	}
-	if !bytes.Contains(tags, []byte("POSITION_MS=125000")) {
-		t.Fatal("missing POSITION_MS")
+	if !bytes.Contains(tags, []byte("POSITION=125000")) {
+		t.Fatal("missing POSITION")
 	}
 	if !bytes.Contains(tags, []byte("TITLE=Afrikoj")) {
 		t.Fatal("title dropped")

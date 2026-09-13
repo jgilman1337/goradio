@@ -28,10 +28,10 @@ func TestMetadataJSONUsesMilliseconds(t *testing.T) {
 		t.Fatalf("decode metadata JSON: %v", err)
 	}
 
-	if got["duration_ms"] != float64(207563) {
-		t.Fatalf("duration_ms = %v, want 207563", got["duration_ms"])
+	if got["duration"] != float64(207563) {
+		t.Fatalf("duration = %v, want 207563", got["duration"])
 	}
-	if _, ok := got["duration"]; ok {
+	if _, ok := got["Duration"]; ok {
 		t.Fatal("JSON should not expose raw duration nanoseconds")
 	}
 

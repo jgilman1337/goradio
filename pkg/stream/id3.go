@@ -15,15 +15,15 @@ import (
 // preamble for MP3 and AAC. Empty fields are omitted. Path, silence, and
 // other non-tag Metadata fields are not written. The result is nil when
 // there is nothing to write.
-func EncodeID3v2(source *ffmpeg.Metadata, positionMS int64) []byte {
+func EncodeID3v2(source *ffmpeg.Metadata, position int64) []byte {
 	if source == nil || id3Empty(source) {
 		return nil
 	}
-	metadata := NewListenerMetadata(source, positionMS)
+	metadata := NewListenerMetadata(source, position)
 
 	tag := id3v2.NewEmptyTag()
 	tag.SetVersion(4)
-	marshalID3Fields(tag, metadata, positionMS >= 0)
+	marshalID3Fields(tag, metadata, position >= 0)
 	if metadata.artwork != nil && len(metadata.artwork.Data) > 0 {
 		mime := metadata.artwork.MimeType
 		if mime == "" {
@@ -68,13 +68,13 @@ func marshalID3Fields(tag *id3v2.Tag, metadata ListenerMetadata, firstFrame bool
 		case "DURATION":
 			addTextFrame(tag, "TLEN", value)
 			addUserDefinedTextFrame(tag, key, value)
-		case "FILENAME", "PATH", "DURATION_MS":
+		case "FILENAME", "PATH":
 			addUserDefinedTextFrame(tag, key, value)
 		}
 	}
 	if firstFrame {
-		if value, ok := metadata.marshalMap(true)["POSITION_MS"]; ok {
-			addUserDefinedTextFrame(tag, "POSITION_MS", fmt.Sprint(value))
+		if value, ok := metadata.marshalMap(true)["POSITION"]; ok {
+			addUserDefinedTextFrame(tag, "POSITION", fmt.Sprint(value))
 		}
 	}
 }

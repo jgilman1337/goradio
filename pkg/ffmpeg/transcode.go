@@ -160,10 +160,9 @@ func songMetadataArgs(source *Metadata, format atypes.Format) []string {
 		appendMeta("track", strconv.Itoa(source.TrackNumber))
 	}
 	if length := source.PlayableDuration(); length > 0 {
-		// duration / duration_ms are audible length after boundary silence.
+		// duration is the audible length after boundary silence.
 		durationMS := strconv.FormatInt(length.Milliseconds(), 10)
 		appendMeta("duration", durationMS)
-		appendMeta("duration_ms", durationMS)
 	}
 	// Opus cover art lives in Vorbis comments. Mapping a JPEG as a video
 	// stream would put Theora in the radio body; METADATA_BLOCK_PICTURE

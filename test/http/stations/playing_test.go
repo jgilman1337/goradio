@@ -115,8 +115,8 @@ func TestServePlayingUsesTrimmedDurationAndQueues(t *testing.T) {
 	if got.Current.Silence == nil || got.Current.Silence.SilenceStart != time.Second || got.Current.Silence.SilenceEnd != 100*time.Second {
 		t.Fatalf("silence = %+v", got.Current.Silence)
 	}
-	if got.PositionMS == nil || *got.PositionMS != 10000 {
-		t.Fatalf("position_ms = %v, want 10000", got.PositionMS)
+	if got.Position == nil || *got.Position != 10000 {
+		t.Fatalf("position = %v, want 10000", got.Position)
 	}
 	if got.RemainingMS == nil || *got.RemainingMS != 89000 {
 		t.Fatalf("remaining_ms = %v, want 89000", ptrMS(got.RemainingMS))
@@ -201,8 +201,8 @@ func TestServePlayingDurationAdvancesWithoutListeners(t *testing.T) {
 	if first.Current == nil || first.Current.Path != "songs/now.mp3" {
 		t.Fatalf("path = %+v", first.Current)
 	}
-	if first.PositionMS == nil || *first.PositionMS != 0 {
-		t.Fatalf("position_ms = %v, want 0", first.PositionMS)
+	if first.Position == nil || *first.Position != 0 {
+		t.Fatalf("position = %v, want 0", first.Position)
 	}
 	if first.SongEpoch == 0 {
 		t.Fatal("song_epoch = 0, want Rewind generation")
@@ -215,8 +215,8 @@ func TestServePlayingDurationAdvancesWithoutListeners(t *testing.T) {
 
 	clock.Advance(3 * time.Second)
 	second := getPlaying(t, router, stationID)
-	if second.PositionMS == nil || *second.PositionMS != 3000 {
-		t.Fatalf("position_ms = %v, want 3000 after 3s", second.PositionMS)
+	if second.Position == nil || *second.Position != 3000 {
+		t.Fatalf("position = %v, want 3000 after 3s", second.Position)
 	}
 	if second.RemainingMS == nil || *second.RemainingMS != 27000 {
 		t.Fatalf("remaining_ms = %v, want 27000", ptrMS(second.RemainingMS))

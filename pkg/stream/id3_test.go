@@ -14,7 +14,7 @@ import (
 )
 
 // TestEncodeID3v2RoundTrip verifies listener-facing Metadata fields survive
-// EncodeID3v2 and ParseReader, including POSITION_MS as TXXX.
+// EncodeID3v2 and ParseReader, including POSITION as TXXX.
 func TestEncodeID3v2RoundTrip(t *testing.T) {
 	raw := EncodeID3v2(&ffmpeg.Metadata{
 		Title:    "O, Meile",
@@ -41,16 +41,16 @@ func TestEncodeID3v2RoundTrip(t *testing.T) {
 	if gotLen != "180000" {
 		t.Fatalf("length = %q, want 180000", gotLen)
 	}
-	if gotMS := txxxValue(t, tag, "DURATION_MS"); gotMS != "180000" {
-		t.Fatalf("DURATION_MS = %q, want 180000", gotMS)
+	if gotDuration := txxxValue(t, tag, "DURATION"); gotDuration != "180000" {
+		t.Fatalf("DURATION = %q, want 180000", gotDuration)
 	}
 	pos, ok := tag.GetLastFrame("TXXX").(id3v2.UserDefinedTextFrame)
-	if !ok || pos.Description != "POSITION_MS" || pos.Value != "90000" {
-		t.Fatalf("POSITION_MS = %+v", pos)
+	if !ok || pos.Description != "POSITION" || pos.Value != "90000" {
+		t.Fatalf("POSITION = %+v", pos)
 	}
 }
 
-// TestEncodeID3v2UsesPlayableDuration writes TLEN and DURATION_MS as the
+// TestEncodeID3v2UsesPlayableDuration writes TLEN and DURATION as the
 // audible window after leading and trailing silence, not the file length.
 func TestEncodeID3v2UsesPlayableDuration(t *testing.T) {
 	raw := EncodeID3v2(&ffmpeg.Metadata{
@@ -71,8 +71,8 @@ func TestEncodeID3v2UsesPlayableDuration(t *testing.T) {
 	if got := textFrame(t, tag, "TLEN"); got != "48000" {
 		t.Fatalf("TLEN = %q, want 48000", got)
 	}
-	if got := txxxValue(t, tag, "DURATION_MS"); got != "48000" {
-		t.Fatalf("DURATION_MS = %q, want 48000", got)
+	if got := txxxValue(t, tag, "DURATION"); got != "48000" {
+		t.Fatalf("DURATION = %q, want 48000", got)
 	}
 }
 

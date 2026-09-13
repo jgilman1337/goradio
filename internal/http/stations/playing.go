@@ -30,9 +30,9 @@ type PlayingResponse struct {
 	// StartedAt is when position 0 of the current song occurred on the
 	// playhead clock. Omit when unknown.
 	StartedAt *time.Time `json:"started_at,omitempty"`
-	// PositionMS is how far the playhead has advanced into the current song.
-	PositionMS *int64 `json:"position_ms,omitempty"`
-	// RemainingMS is audible length minus PositionMS. Omit when unknown.
+	// Position is how far the playhead has advanced into the current song.
+	Position *int64 `json:"position,omitempty"`
+	// RemainingMS is audible length minus Position. Omit when unknown.
 	RemainingMS *int64 `json:"remaining_ms,omitempty"`
 	// Current is the song on the playhead. It is nil when nothing is loaded.
 	Current *queue.Song `json:"current"`
@@ -83,7 +83,7 @@ func NewPlayingResponse(current *station.Station) PlayingResponse {
 			if position < 0 {
 				position = 0
 			}
-			resp.PositionMS = &position
+			resp.Position = &position
 			if !player.IsNilRemaining(snap.Remaining) {
 				remaining := snap.Remaining.Milliseconds()
 				if remaining < 0 {

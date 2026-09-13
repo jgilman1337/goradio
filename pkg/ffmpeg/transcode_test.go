@@ -78,19 +78,19 @@ func TestTranscodeKwArgsUsesSSAndTo(t *testing.T) {
 		if strings.HasPrefix(item, "duration=") {
 			duration = strings.TrimPrefix(item, "duration=")
 		}
-		if strings.HasPrefix(item, "duration_ms=") {
-			durationMS = strings.TrimPrefix(item, "duration_ms=")
+		if strings.HasPrefix(item, "duration=") {
+			durationMS = strings.TrimPrefix(item, "duration=")
 		}
 	}
 	if duration != "169000" {
 		t.Fatalf("duration = %q, want 169000 (audible length after silence)", duration)
 	}
 	if durationMS != "169000" {
-		t.Fatalf("duration_ms = %q, want 169000", durationMS)
+		t.Fatalf("duration = %q, want 169000", durationMS)
 	}
 }
 
-// TestSongMetadataArgsPlayableDurationForAllFormats writes duration_ms as
+// TestSongMetadataArgsPlayableDurationForAllFormats writes duration as
 // the audible window for MP3, AAC, and Opus.
 func TestSongMetadataArgsPlayableDurationForAllFormats(t *testing.T) {
 	source := &Metadata{
@@ -107,15 +107,15 @@ func TestSongMetadataArgsPlayableDurationForAllFormats(t *testing.T) {
 			if strings.HasPrefix(item, "duration=") {
 				duration = strings.TrimPrefix(item, "duration=")
 			}
-			if strings.HasPrefix(item, "duration_ms=") {
-				durationMS = strings.TrimPrefix(item, "duration_ms=")
+			if strings.HasPrefix(item, "duration=") {
+				durationMS = strings.TrimPrefix(item, "duration=")
 			}
 		}
 		if duration != "48000" {
 			t.Fatalf("%s duration = %q, want 48000", format, duration)
 		}
 		if durationMS != "48000" {
-			t.Fatalf("%s duration_ms = %q, want 48000", format, durationMS)
+			t.Fatalf("%s duration = %q, want 48000", format, durationMS)
 		}
 	}
 }
@@ -153,7 +153,6 @@ func TestTranscodeKwArgsWritesSongTags(t *testing.T) {
 		"date=2012",
 		"track=8",
 		"duration=60000",
-		"duration_ms=60000",
 	}
 	if len(meta) != len(want) {
 		t.Fatalf("metadata = %v, want %v", meta, want)
