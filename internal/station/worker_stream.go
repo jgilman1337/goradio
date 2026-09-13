@@ -137,6 +137,7 @@ func (s *Station) runStreamWorker() {
 			if ok {
 				published = true
 				wirePace := publishPace(n, s.Stream.ChunkSize(), parsed)
+				wirePace = scaleWirePace(wirePace, s.playheadClockRate())
 				if parsed > 0 {
 					if s.Playhead != nil {
 						s.Playhead.Advance(parsed)

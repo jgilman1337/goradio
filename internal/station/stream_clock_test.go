@@ -124,6 +124,23 @@ func TestPaceAfterPublishAccountsForEncoderDelay(t *testing.T) {
 	}
 }
 
+// TestScaleWirePaceAdjustsPublishSlots checks the playhead clock rate scales
+// wall pacing without changing zero or unit-rate slots.
+func TestScaleWirePaceAdjustsPublishSlots(t *testing.T) {
+	if got := scaleWirePace(time.Second, 1.0); got != time.Second {
+		t.Fatalf("scaleWirePace(1.0) = %s, want 1s", got)
+	}
+	if got := scaleWirePace(time.Second, 0.5); got != 2*time.Second {
+		t.Fatalf("scaleWirePace(0.5) = %s, want 2s", got)
+	}
+	if got := scaleWirePace(time.Second, 2.0); got != 500*time.Millisecond {
+		t.Fatalf("scaleWirePace(2.0) = %s, want 500ms", got)
+	}
+	if got := scaleWirePace(0, 2.0); got != 0 {
+		t.Fatalf("scaleWirePace(0) = %s, want 0", got)
+	}
+}
+
 // TestPublishPacePrefersParsedWhenShorter checks sub-second frame totals
 // shorten the wait without exceeding the nominal byte rate cap.
 func TestPublishPacePrefersParsedWhenShorter(t *testing.T) {

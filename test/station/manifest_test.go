@@ -43,6 +43,9 @@ func TestLoadManifestAppliesDefaults(t *testing.T) {
 		t.Errorf("artwork dimensions = %dx%d, want 512x512",
 			manifest.Artwork.Width, manifest.Artwork.Height)
 	}
+	if manifest.PlayheadClockRate != 1.0 {
+		t.Errorf("playhead_clock_rate = %v, want 1.0", manifest.PlayheadClockRate)
+	}
 }
 
 // TestLoadManifestWithFallbackArtwork converts a YAML fallback image to station artwork.

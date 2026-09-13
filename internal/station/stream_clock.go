@@ -224,3 +224,24 @@ func publishPace(publishedBytes, chunkSize int, parsed time.Duration) time.Durat
 	}
 	return bytePace
 }
+
+// scaleWirePace adjusts a nominal realtime publish slot for the station
+// playhead clock rate. 1.0 leaves pacing unchanged; 0.5 waits twice as long.
+func scaleWirePace(pace time.Duration, clockRate float64) time.Duration {
+	if pace <= 0 {
+		return pace
+	}
+	if clockRate <= 0 || clockRate == defaultPlayheadClockRate {
+		return pace
+	}
+	return time.Duration(float64(pace) / clockRate)
+}
+
+// playheadClockRate returns the station publish pacing scale relative to
+// realtime. It defaults to 1.0 when the manifest omits playhead_clock_rate.
+func (s *Station) playheadClockRate() float64 {
+	if s == nil || s.Manifest == nil || s.Manifest.PlayheadClockRate <= 0 {
+		return defaultPlayheadClockRate
+	}
+	return s.Manifest.PlayheadClockRate
+}

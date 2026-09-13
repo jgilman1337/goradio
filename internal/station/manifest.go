@@ -16,6 +16,10 @@ import (
 // defaultWH is the fallback artwork width and height in pixels.
 const defaultWH = 512
 
+// defaultPlayheadClockRate is the station publish pacing scale when the
+// manifest omits playhead_clock_rate.
+const defaultPlayheadClockRate = 1.0
+
 // MapStructure is a manifest represented as a string-keyed map.
 type MapStructure map[string]any
 
@@ -37,6 +41,11 @@ type Manifest struct {
 	AudioStream *AudioStream `json:"audio_stream" yaml:"audio_stream" mapstructure:"audio_stream" validate:"required"`
 	// Queues is the queue information for the station.
 	Queues *Queues `json:"queues" yaml:"queues" mapstructure:"queues"`
+	// PlayheadClockRate scales outbound publish pacing relative to wall time.
+	// 1.0 delivers at the computed realtime schedule; values below 1 slow the
+	// stream and values above 1 send faster than realtime. Playhead position
+	// still advances by published audio duration, not by this factor.
+	PlayheadClockRate float64 `json:"playhead_clock_rate" yaml:"playhead_clock_rate" mapstructure:"playhead_clock_rate"`
 }
 
 // Artwork is the artwork for the station. This struct also controls the songs' artwork.
@@ -154,6 +163,13 @@ func applyDefaults(manifest *Manifest) error {
 	}
 	if manifest.Queues.NextQueueSize <= 0 {
 		manifest.Queues.NextQueueSize = 10
+	}
+
+	if manifest.PlayheadClockRate < 0 {
+		return fmt.Errorf("station: playhead_clock_rate must be positive")
+	}
+	if manifest.PlayheadClockRate == 0 {
+		manifest.PlayheadClockRate = defaultPlayheadClockRate
 	}
 
 	// Apply the defaults for the audio stream.

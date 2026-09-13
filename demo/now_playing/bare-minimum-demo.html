@@ -387,6 +387,9 @@
 			let trackClockStartedAt = 0;
 			let speakersActive = false;
 			let boundaryLagMS = 0;
+			let boundaryPrefillActive = false;
+			let boundaryPrefillFrame = 0;
+			let boundaryPrefillOwnPause = false;
 			let currentMetadataSongKey = "";
 			let clientSongEpoch = null;
 			let serverSnapshot = null;
@@ -1046,8 +1049,64 @@
 		let totalListeningMS = 0;
 
 		const START_BUFFER_SECONDS = 3;
+		const MIN_BOUNDARY_BUFFER_MS = 1000;
+
+		const cancelBoundaryPrefill = () => {
+			boundaryPrefillActive = false;
+			if (boundaryPrefillFrame) {
+				cancelAnimationFrame(boundaryPrefillFrame);
+				boundaryPrefillFrame = 0;
+			}
+		};
+
+		const finishBoundaryPrefill = () => {
+			cancelBoundaryPrefill();
+			boundaryPrefillOwnPause = true;
+			audioElement.play().catch(() => { });
+			queueMicrotask(() => {
+				boundaryPrefillOwnPause = false;
+			});
+		};
+
+		const waitForBoundaryBuffer = () => {
+			if (!boundaryPrefillActive) {
+				return;
+			}
+			if (audioBufferAheadMS(audioElement) >= START_BUFFER_SECONDS * 1000) {
+				finishBoundaryPrefill();
+				return;
+			}
+			boundaryPrefillFrame = requestAnimationFrame(waitForBoundaryBuffer);
+		};
+
+		const maybeStartBoundaryPrefill = () => {
+			if (
+				boundaryPrefillActive ||
+				audioElement.paused ||
+				!speakersActive ||
+				trackDurationMS <= 0
+			) {
+				return;
+			}
+			const positionMS = currentTrackPositionMS(audioElement);
+			const remainingMS = trackDurationMS - positionMS;
+			if (remainingMS > START_BUFFER_SECONDS * 1000) {
+				return;
+			}
+			if (audioBufferAheadMS(audioElement) >= MIN_BOUNDARY_BUFFER_MS) {
+				return;
+			}
+			boundaryPrefillActive = true;
+			boundaryPrefillOwnPause = true;
+			audioElement.pause();
+			queueMicrotask(() => {
+				boundaryPrefillOwnPause = false;
+			});
+			waitForBoundaryBuffer();
+		};
 
 		const getIcecastMetadataPlayer = () => {
+			cancelBoundaryPrefill();
 			trackDurationMS = 0;
 			trackAnchorMS = 0;
 			trackClockStartedAt = 0;
@@ -1139,6 +1198,7 @@
 
 		const tick = () => {
 			updatePlaybackDisplay();
+			maybeStartBoundaryPrefill();
 			requestAnimationFrame(tick);
 		};
 
@@ -1198,9 +1258,13 @@
 
 		audioElement.addEventListener("pause", () => {
 			pauseHeardClocks();
+			if (boundaryPrefillActive && !boundaryPrefillOwnPause) {
+				cancelBoundaryPrefill();
+			}
 		});
 
 		endpoint.addEventListener("change", async () => {
+			cancelBoundaryPrefill();
 			await icecastMetadataPlayer.detachAudioElement();
 			displayedArtworkKey = "";
 			startPlayingArtwork(endpoint.value);
