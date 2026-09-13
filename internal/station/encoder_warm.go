@@ -49,6 +49,15 @@ func (w *encoderWarmup) resetLocked() {
 	w.opening = false
 }
 
+// releaseLocked clears staging without closing reader. The caller must hold mu
+// and takes ownership of any staged reader.
+func (w *encoderWarmup) releaseLocked() {
+	w.path = ""
+	w.reader = nil
+	w.err = nil
+	w.opening = false
+}
+
 // start launches OpenAudio for path when not already warming that song.
 func (w *encoderWarmup) start(s *Station, song *queue.Song, path string) {
 	if w == nil || s == nil || song == nil || path == "" {
@@ -101,7 +110,7 @@ func (w *encoderWarmup) adopt(path string, stop <-chan struct{}) (io.ReadCloser,
 		if !w.opening {
 			reader := w.reader
 			err := w.err
-			w.resetLocked()
+			w.releaseLocked()
 			w.mu.Unlock()
 			return reader, err, true
 		}
