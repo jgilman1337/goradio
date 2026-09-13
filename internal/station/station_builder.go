@@ -125,6 +125,9 @@ func (b *StationBuilder) Build() *Station {
 		}
 	}
 
+	// The stream worker advances the playhead only as audio is published.
+	config.PublishDriven = true
+
 	current.Playhead = player.NewPlayheadWithConfig(config)
 	return current
 }

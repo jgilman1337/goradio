@@ -67,6 +67,46 @@ func (s *Station) waitForRealTimePace(chunkDuration time.Duration) {
 	}, chunkDuration)
 }
 
+// waitPublishedPace sleeps for chunkDuration while the playhead is running.
+// Publish-driven playheads already moved forward through Advance; this keeps
+// outbound audio at about one second per wall second without coupling sleep
+// to a wall-clock playhead that can run ahead during encoder gaps.
+func (s *Station) waitPublishedPace(chunkDuration time.Duration) {
+	if s == nil || chunkDuration <= 0 {
+		return
+	}
+	deadline := time.Now().Add(chunkDuration)
+	for {
+		select {
+		case <-s.stop:
+			return
+		default:
+			// Still running; compare the deadline on the next iteration.
+		}
+		if s.Playhead == nil || !s.Playhead.Playing() {
+			return
+		}
+		remaining := time.Until(deadline)
+		if remaining <= 0 {
+			return
+		}
+		wait := remaining
+		if wait > playheadWaitSlice {
+			wait = playheadWaitSlice
+		}
+		timer := time.NewTimer(wait)
+		select {
+		case <-s.stop:
+			if !timer.Stop() {
+				<-timer.C
+			}
+			return
+		case <-timer.C:
+			// Re-check pause and stop before the next slice.
+		}
+	}
+}
+
 // waitUntilPosition sleeps until position() is at least target, Playing is
 // false, or stop is closed. It wakes in short slices so Stop is responsive.
 func waitUntilPosition(stop <-chan struct{}, playing func() bool, position func() time.Duration, target time.Duration) {

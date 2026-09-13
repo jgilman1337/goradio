@@ -135,14 +135,15 @@ func (s *Station) runStreamWorker() {
 			ok, audio := s.publishEncoded(buffer[:n], opusHeaders, &clock)
 			if ok {
 				published = true
-				if s.Playhead != nil {
-					s.Stream.SetPlayheadMS(s.Playhead.Position().Milliseconds())
-				}
 				if audio <= 0 {
 					audio = byteRateDuration(n, s.Stream.ChunkSize())
 				}
+				if s.Playhead != nil {
+					s.Playhead.Advance(audio)
+					s.Stream.SetPlayheadMS(s.Playhead.Position().Milliseconds())
+				}
 				clock.add(audio)
-				s.waitForRealTimePace(audio)
+				s.waitPublishedPace(audio)
 			}
 		}
 		// The playhead is the song clock. If it has reached TotalLength,

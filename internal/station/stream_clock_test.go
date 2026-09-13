@@ -57,6 +57,24 @@ func TestWaitUntilPlayheadCapsAtTotalLength(t *testing.T) {
 	}
 }
 
+// TestWaitPublishedPaceSleepsAboutChunkDuration blocks for roughly one chunk
+// of wall time without requiring a wall-clock playhead advance.
+func TestWaitPublishedPaceSleepsAboutChunkDuration(t *testing.T) {
+	ph := player.NewPlayheadWithConfig(player.Config{
+		PauseAfter:      -1,
+		TotalLength:     time.Minute,
+		InitialPosition: 0,
+		PublishDriven:   true,
+	})
+	ph.AddListener()
+	s := &Station{Playhead: ph, stop: make(chan struct{})}
+	start := time.Now()
+	s.waitPublishedPace(time.Second)
+	if elapsed := time.Since(start); elapsed < 900*time.Millisecond {
+		t.Fatalf("waitPublishedPace = %s, want about 1s", elapsed)
+	}
+}
+
 // TestWaitForRealTimePaceWaitsForPlayheadAdvance blocks until the playhead
 // moves forward by chunkDuration even when it started ahead of emitted audio.
 func TestWaitForRealTimePaceWaitsForPlayheadAdvance(t *testing.T) {

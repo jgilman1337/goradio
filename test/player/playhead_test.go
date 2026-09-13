@@ -313,3 +313,31 @@ func TestPlayheadSnapshotIsConsistent(t *testing.T) {
 		t.Fatalf("started_at after Rewind = %s, want reanchor at %s", second.StartedAt, clock.Now())
 	}
 }
+
+// TestPublishDrivenPlayheadAdvancesOnlyOnAdvance checks that wall time does
+// not move the playhead until Advance commits published audio duration.
+func TestPublishDrivenPlayheadAdvancesOnlyOnAdvance(t *testing.T) {
+	clock := &testClock{now: time.Unix(0, 0)}
+	p := player.NewPlayheadWithConfig(player.Config{
+		PauseAfter:      -1,
+		TotalLength:     time.Minute,
+		PublishDriven:   true,
+		Clock:           clock,
+	})
+	p.AddListener()
+
+	clock.Advance(5 * time.Second)
+	if got := p.Position(); got != 0 {
+		t.Fatalf("position before Advance = %s, want 0s", got)
+	}
+
+	p.Advance(1500 * time.Millisecond)
+	if got := p.Position(); got != 1500*time.Millisecond {
+		t.Fatalf("position after Advance = %s, want 1.5s", got)
+	}
+
+	clock.Advance(10 * time.Second)
+	if got := p.Position(); got != 1500*time.Millisecond {
+		t.Fatalf("position after idle wall time = %s, want 1.5s", got)
+	}
+}

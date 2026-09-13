@@ -170,8 +170,9 @@ func TestServePlayingUnknownStation(t *testing.T) {
 	}
 }
 
-// TestServePlayingDurationAdvancesWithoutListeners keeps the playhead moving with PauseAfter -1.
-func TestServePlayingDurationAdvancesWithoutListeners(t *testing.T) {
+// TestServePlayingDurationStaysFlatWithoutPublishedAudio keeps a
+// publish-driven playhead at zero until Advance commits encoded audio.
+func TestServePlayingDurationStaysFlatWithoutPublishedAudio(t *testing.T) {
 	store := station.NewStore()
 	const stationID = "playing-clock-station"
 	t.Cleanup(func() { store.Remove(stationID) })
@@ -215,17 +216,23 @@ func TestServePlayingDurationAdvancesWithoutListeners(t *testing.T) {
 
 	clock.Advance(3 * time.Second)
 	second := getPlaying(t, router, stationID)
-	if second.Position == nil || *second.Position != 3000 {
-		t.Fatalf("position = %v, want 3000 after 3s", second.Position)
+	if second.Position == nil || *second.Position != 0 {
+		t.Fatalf("position = %v, want 0 before any audio is published", second.Position)
 	}
-	if second.RemainingMS == nil || *second.RemainingMS != 27000 {
-		t.Fatalf("remaining_ms = %v, want 27000", ptrMS(second.RemainingMS))
+
+	current.Playhead.Advance(3 * time.Second)
+	third := getPlaying(t, router, stationID)
+	if third.Position == nil || *third.Position != 3000 {
+		t.Fatalf("position = %v, want 3000 after published 3s", third.Position)
 	}
-	if second.SongEpoch != firstEpoch {
-		t.Fatalf("song_epoch changed mid-track: %d -> %d", firstEpoch, second.SongEpoch)
+	if third.RemainingMS == nil || *third.RemainingMS != 27000 {
+		t.Fatalf("remaining_ms = %v, want 27000", ptrMS(third.RemainingMS))
 	}
-	if second.StartedAt == nil || !second.StartedAt.Equal(firstStarted) {
-		t.Fatalf("started_at drifted mid-track: %v -> %v", firstStarted, second.StartedAt)
+	if third.SongEpoch != firstEpoch {
+		t.Fatalf("song_epoch changed mid-track: %d -> %d", firstEpoch, third.SongEpoch)
+	}
+	if third.StartedAt == nil || !third.StartedAt.Equal(firstStarted) {
+		t.Fatalf("started_at drifted mid-track: %v -> %v", firstStarted, third.StartedAt)
 	}
 }
 

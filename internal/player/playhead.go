@@ -348,6 +348,28 @@ func (p *Playhead) Rewind(totalLength time.Duration) {
 	}
 }
 
+// Advance moves the committed position forward by d while running. It
+// clamps at TotalLength when known. Publish-driven playheads call this after
+// each encoded chunk is sent so the station clock matches the live stream.
+func (p *Playhead) Advance(d time.Duration) {
+	if d <= 0 {
+		return
+	}
+
+	p.mu.Lock()
+	defer p.mu.Unlock()
+
+	if !p.running {
+		return
+	}
+
+	p.position += d
+	if p.config.TotalLength > 0 && p.position > p.config.TotalLength {
+		p.position = p.config.TotalLength
+	}
+	p.reanchorLocked()
+}
+
 // Seek changes the logical source position. Seeking while playing preserves
 // the running state, so elapsed time continues from the new position.
 func (p *Playhead) Seek(position time.Duration) {
@@ -442,13 +464,15 @@ func (p *Playhead) pauseLocked() (time.Duration, bool) {
 		return p.position, false
 	}
 
-	// Commit only the elapsed portion of the currently running interval.
 	now := p.config.Clock.Now()
-	elapsed := now.Sub(p.runningAt)
-	if elapsed > 0 {
-		p.position += elapsed
-		if p.config.TotalLength > 0 && p.position > p.config.TotalLength {
-			p.position = p.config.TotalLength
+	if !p.config.PublishDriven {
+		// Commit only the elapsed portion of the currently running interval.
+		elapsed := now.Sub(p.runningAt)
+		if elapsed > 0 {
+			p.position += elapsed
+			if p.config.TotalLength > 0 && p.position > p.config.TotalLength {
+				p.position = p.config.TotalLength
+			}
 		}
 	}
 	p.runningAt = time.Time{}
@@ -476,6 +500,13 @@ func (p *Playhead) positionLocked() time.Duration {
 	// The running state determines whether elapsed time continues from the
 	// current position.
 	if !p.running {
+		if p.config.TotalLength > 0 && p.position > p.config.TotalLength {
+			return p.config.TotalLength
+		}
+		return p.position
+	}
+
+	if p.config.PublishDriven {
 		if p.config.TotalLength > 0 && p.position > p.config.TotalLength {
 			return p.config.TotalLength
 		}

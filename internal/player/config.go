@@ -41,6 +41,12 @@ type Config struct {
 
 	// Clock is optional and primarily useful for deterministic tests.
 	Clock Clock
+
+	// PublishDriven advances Position only through Advance while running,
+	// not wall-clock elapsed time. Broadcast stations use this so /playing
+	// tracks audio published to listeners instead of running ahead during
+	// encoder startup or pacing gaps.
+	PublishDriven bool
 }
 
 // DefaultConfig returns the standard playhead configuration.
