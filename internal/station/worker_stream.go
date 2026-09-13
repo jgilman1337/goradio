@@ -117,6 +117,7 @@ func (s *Station) runStreamWorker() {
 			currentPath = path
 			published = false
 			clock.reset()
+			s.Stream.FlushClientQueues()
 			s.Stream.SetListenSong(song)
 			s.Stream.SetPlayheadMS(0)
 			s.Stream.SetICY(stream.FormatICYMetadata(song, 0))

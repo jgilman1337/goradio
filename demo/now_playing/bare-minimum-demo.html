@@ -121,7 +121,8 @@
 			.current-time {
 				display: flex;
 				justify-content: center;
-				gap: 3rem;
+				flex-wrap: wrap;
+				gap: 2rem 3rem;
 				padding: 0.75rem 0;
 				color: var(--muted);
 				font: 0.8rem/1.4 ui-monospace, SFMono-Regular, Menlo, monospace;
@@ -130,6 +131,44 @@
 
 			.current-time-item {
 				min-width: 6rem;
+			}
+
+			.lag-debug {
+				margin-top: 0.35rem;
+				color: var(--muted);
+				font: 0.75rem/1.45 ui-monospace, SFMono-Regular, Menlo, monospace;
+				text-align: center;
+				white-space: pre-wrap;
+			}
+
+			.sync-docs {
+				margin-top: 1rem;
+				color: var(--muted);
+				font-size: 0.85rem;
+				line-height: 1.5;
+			}
+
+			.sync-docs summary {
+				cursor: pointer;
+				color: var(--text);
+			}
+
+			.sync-docs p + p,
+			.sync-docs dl {
+				margin-top: 0.75rem;
+			}
+
+			.sync-docs dt {
+				color: var(--text);
+				font-weight: 600;
+			}
+
+			.sync-docs dd {
+				margin: 0.25rem 0 0.75rem;
+			}
+
+			.sync-docs code {
+				font: 0.8rem/1.4 ui-monospace, SFMono-Regular, Menlo, monospace;
 			}
 
 			.current-time-label {
@@ -300,6 +339,27 @@
 			let serverClockPollInFlight = false;
 			let listeningStartedAt = 0;
 			let totalListeningMS = 0;
+			let lastAudioTrimAt = 0;
+
+			/*
+			 * Live stream sync keeps the browser within ACCEPTABLE_LAG_MS of
+			 * the station playhead reported by /playing.
+			 *
+			 * Why seek? HTTP streams download faster than they play, so the
+			 * <audio> buffer grows and ICY POSITION falls behind the server
+			 * even though playback sounds continuous. Lag is measured as
+			 * extrapolated server position minus the client metadata clock.
+			 *
+			 * catchUpAudioIfNeeded() seeks forward within the buffered range:
+			 *   - Song change (force): skip stale audio from the prior track
+			 *   - Mid-song: skip only lag above ACCEPTABLE_LAG_MS, at most
+			 *     once per CATCH_UP_COOLDOWN_MS via /playing polls
+			 *
+			 * Debug: window.debugStreamLag() in the console.
+			 */
+			const ACCEPTABLE_LAG_MS = 5000;
+			const TARGET_BUFFER_MS = 2000;
+			const CATCH_UP_COOLDOWN_MS = 15000;
 
 			const formatTime = (seconds) => {
 				const total = Math.max(0, Math.floor(Number(seconds) || 0));
@@ -348,22 +408,55 @@
 				[metadata?.ARTIST, metadata?.TITLE].filter(Boolean).join("\0");
 
 			const updateServerSnapshot = (snapshot) => {
+				// Store the latest /playing clock and resync on song_epoch change.
 				const positionMS = metadataNumber(snapshot?.position);
 				const serverUptimeMS = metadataNumber(snapshot?.server_uptime);
 				if (positionMS === null || serverUptimeMS === null) {
 					return;
 				}
+				const songEpoch = metadataNumber(snapshot?.song_epoch);
+				const songKey = playingSongKey(snapshot.current);
+				const previousEpoch = serverSnapshot?.songEpoch ?? clientSongEpoch;
 				serverSnapshot = {
 					playing: Boolean(snapshot.playing),
 					positionMS,
 					serverUptimeMS,
 					receivedAt: performance.now(),
-					songEpoch: metadataNumber(snapshot?.song_epoch),
-					songKey: playingSongKey(snapshot.current),
+					songEpoch,
+					songKey,
 				};
-				if (serverSnapshot.songKey === currentMetadataSongKey) {
-					clientSongEpoch = serverSnapshot.songEpoch;
+				if (songKey === currentMetadataSongKey) {
+					clientSongEpoch = songEpoch;
+				} else if (previousEpoch !== null && songEpoch !== null && songEpoch !== previousEpoch) {
+					syncClientTrackFromServer(snapshot);
 				}
+			};
+
+			const syncClientTrackFromServer = (snapshot) => {
+				// /playing saw a new song before ICY metadata caught up.
+				const positionMS = metadataNumber(snapshot?.position);
+				const songEpoch = metadataNumber(snapshot?.song_epoch);
+				const songKey = playingSongKey(snapshot.current);
+				if (positionMS === null || songEpoch === null || !songKey) {
+					return;
+				}
+				currentMetadataSongKey = songKey;
+				clientSongEpoch = songEpoch;
+				if (snapshot.playing) {
+					trackPositionMS = positionMS;
+					trackClockStartedAt = performance.now();
+				}
+				const durationMS = metadataNumber(snapshot.current?.duration);
+				if (durationMS !== null && durationMS > 0) {
+					trackDurationMS = durationMS;
+				}
+				catchUpAudioIfNeeded(audioElement, { force: true });
+			};
+
+			const applyClientTrackPosition = (positionMS) => {
+				// Advance the on-screen track clock from ICY POSITION metadata.
+				trackPositionMS = positionMS;
+				trackClockStartedAt = performance.now();
 			};
 
 			const metadataTitle = (metadata) =>
@@ -381,6 +474,91 @@
 				if (Array.isArray(value)) return metadataNumber(value[0]);
 				const number = Number(value);
 				return Number.isFinite(number) ? number : null;
+			};
+
+			const audioBufferAheadMS = (audio) => {
+				// Downloaded audio waiting in the element buffer.
+				if (!audio || audio.buffered.length === 0) {
+					return 0;
+				}
+				const end = audio.buffered.end(audio.buffered.length - 1);
+				return Math.max(0, (end - audio.currentTime) * 1000);
+			};
+
+			const streamLagMS = (audio) => {
+				// Compare extrapolated /playing position to the client metadata clock.
+				if (!serverSnapshot?.playing || !audio || audio.paused) {
+					return 0;
+				}
+				const clientPositionMS = clientTrackPositionMS(audio);
+				if (serverSnapshot.songKey === currentMetadataSongKey) {
+					return Math.max(
+						0,
+						extrapolateServerPositionMS(serverSnapshot) - clientPositionMS,
+					);
+				}
+				if (
+					clientSongEpoch !== null &&
+					serverSnapshot.songEpoch === clientSongEpoch + 1 &&
+					trackDurationMS > 0
+				) {
+					return Math.max(
+						0,
+						trackDurationMS - clientPositionMS +
+						extrapolateServerPositionMS(serverSnapshot),
+					);
+				}
+				return 0;
+			};
+
+			const catchUpAudioIfNeeded = (audio, { force = false } = {}) => {
+				// Seek forward within buffered audio; see ACCEPTABLE_LAG_MS above.
+				if (!audio || audio.paused || audio.buffered.length === 0) {
+					return false;
+				}
+				if (!force && performance.now() - lastAudioTrimAt < CATCH_UP_COOLDOWN_MS) {
+					return false;
+				}
+				const lagMS = streamLagMS(audio);
+				if (!force && lagMS <= ACCEPTABLE_LAG_MS) {
+					return false;
+				}
+				const bufferEnd = audio.buffered.end(audio.buffered.length - 1);
+				const bufferAheadS = bufferEnd - audio.currentTime;
+				const minBufferS = TARGET_BUFFER_MS / 1000;
+				const maxSkipS = bufferAheadS - minBufferS;
+				if (maxSkipS <= 0.05) {
+					return false;
+				}
+				const skipS = force
+					? maxSkipS
+					: Math.min(maxSkipS, (lagMS - ACCEPTABLE_LAG_MS) / 1000);
+				if (skipS <= 0.05) {
+					return false;
+				}
+				audio.currentTime = audio.currentTime + skipS;
+				lastAudioTrimAt = performance.now();
+				return true;
+			};
+
+			const extrapolateServerPositionMS = (snapshot) => {
+				// Advance the last /playing position by time since the response.
+				if (!snapshot) {
+					return 0;
+				}
+				const elapsed = performance.now() - snapshot.receivedAt;
+				return snapshot.positionMS + elapsed;
+			};
+
+			const clientTrackPositionMS = (audio) => {
+				let positionMS = trackPositionMS;
+				if (!audio.paused && trackClockStartedAt > 0) {
+					positionMS += performance.now() - trackClockStartedAt;
+				}
+				if (trackDurationMS > 0) {
+					positionMS = Math.min(positionMS, trackDurationMS);
+				}
+				return positionMS;
 			};
 
 			const playingSongKey = (song) =>
@@ -523,6 +701,7 @@
 			};
 
 			const pollServerClock = async () => {
+				// Lightweight clock refresh; also triggers mid-song catch-up.
 				if (serverClockPollInFlight) return;
 				serverClockPollInFlight = true;
 				const playingURL = playingURLFromListen(endpoint.value);
@@ -534,6 +713,7 @@
 					const response = await fetch(playingURL, { cache: "no-store" });
 					if (response.ok) {
 						updateServerSnapshot(await response.json());
+						catchUpAudioIfNeeded(audioElement);
 					}
 				} catch {
 					// Keep showing the last known lag while the API is unavailable.
@@ -558,14 +738,20 @@
 				document.getElementById("byline").textContent = metadataByline(metadata);
 				const durationMS = metadataNumber(metadata.DURATION || metadata.duration);
 				const positionMS = metadataNumber(metadata.POSITION || metadata.position);
-				currentMetadataSongKey = metadataSongKey(metadata);
-				clientSongEpoch = null;
+				const songKey = metadataSongKey(metadata);
+				const songChanged = songKey !== currentMetadataSongKey;
+				currentMetadataSongKey = songKey;
+				if (songChanged) {
+					clientSongEpoch = null;
+				}
 				if (durationMS !== null && durationMS > 0) {
 					trackDurationMS = durationMS;
 				}
 				if (positionMS !== null && positionMS >= 0) {
-					trackPositionMS = positionMS;
-					trackClockStartedAt = performance.now();
+					applyClientTrackPosition(positionMS);
+				}
+				if (songChanged) {
+					catchUpAudioIfNeeded(audioElement, { force: true });
 				}
 				pollServerClock();
 				if (metadataSongKey(metadata) !== displayedArtworkKey) {
@@ -615,7 +801,46 @@
 						<div class="current-time-label">Client Lag</div>
 						<div class="current-time-value" id="lagTime">0.0s</div>
 					</div>
+					<div class="current-time-item">
+						<div class="current-time-label">Buffer</div>
+						<div class="current-time-value" id="bufferTime">0.0s</div>
+					</div>
 				</div>
+				<div class="lag-debug" id="lagDebug"></div>
+				<details class="sync-docs">
+					<summary>How stream sync works</summary>
+					<p>
+						The station playhead is real time. Browsers buffer several seconds
+						of encoded audio, so playback can lag the server even when it
+						sounds smooth. This demo compares the client metadata clock to
+						<code>/playing</code> and seeks the audio element when needed.
+					</p>
+					<dl>
+						<dt>Client Lag</dt>
+						<dd>
+							Server track position minus the ICY-synchronized client position.
+							Values under 5 seconds are acceptable and playback is left alone.
+						</dd>
+						<dt>Buffer</dt>
+						<dd>
+							Audio already downloaded but not yet played
+							(<code>buffered.end − currentTime</code>). A large buffer is
+							the usual cause of growing lag.
+						</dd>
+						<dt>Seeking</dt>
+						<dd>
+							On song change, stale buffered audio is skipped toward the live
+							edge. Mid-song, a partial seek runs only when lag exceeds 5
+							seconds, at most once every 15 seconds during
+							<code>/playing</code> polls.
+						</dd>
+						<dt>Debug</dt>
+						<dd>
+							Open the console and run <code>debugStreamLag()</code> for raw
+							audio, client, and server snapshots.
+						</dd>
+					</dl>
+				</details>
 				<pre id="metadata" class="metadata"></pre>
 			</details>
 			<div class="next-label">Up next</div>
@@ -636,6 +861,8 @@
 		const durationElement = document.getElementById("duration");
 		const playingTimeElement = document.getElementById("playingTime");
 		const lagTimeElement = document.getElementById("lagTime");
+		const bufferTimeElement = document.getElementById("bufferTime");
+		const lagDebugElement = document.getElementById("lagDebug");
 		metadataEl = document.getElementById("metadata");
 		metadataQueueEl = document.getElementById("metadataQueue");
 		metadataArtworkEl = document.getElementById("metadataArtwork");
@@ -647,6 +874,7 @@
 				onMetadata, //                    called when metadata is synced with the audio
 				onMetadataEnqueue, //             called when metadata is discovered in the stream
 				metadataTypes: ["icy"], //        detect ICY metadata
+				bufferLength: 1, //               one second of player-side buffering
 				icyDetectionTimeout: 5000, //     attempt to detect ICY metadata for 5 seconds
 				enableLogging: true, //           enable error logs to the console
 				onError: (message) => {
@@ -656,6 +884,33 @@
 		};
 
 		getIcecastMetadataPlayer();
+		window.debugStreamLag = () => ({
+			// Console helper documented in the "How stream sync works" section.
+			audio: {
+				paused: audioElement.paused,
+				readyState: audioElement.readyState,
+				currentTime: audioElement.currentTime,
+				bufferAheadMS: audioBufferAheadMS(audioElement),
+				buffered: [...Array(audioElement.buffered.length)].map((_, i) => [
+					audioElement.buffered.start(i),
+					audioElement.buffered.end(i),
+				]),
+			},
+			client: {
+				positionMS: clientTrackPositionMS(audioElement),
+				durationMS: trackDurationMS,
+				songKey: currentMetadataSongKey,
+				songEpoch: clientSongEpoch,
+			},
+			server: serverSnapshot && {
+				positionMS: extrapolateServerPositionMS(serverSnapshot),
+				snapshotPositionMS: serverSnapshot.positionMS,
+				songKey: serverSnapshot.songKey,
+				songEpoch: serverSnapshot.songEpoch,
+				playing: serverSnapshot.playing,
+			},
+			player: icecastMetadataPlayer,
+		});
 		pullPlayingArtwork({});
 		pollServerClock();
 		setInterval(pollServerClock, 15000);
@@ -672,38 +927,34 @@
 		});
 
 		const updatePlaybackDisplay = () => {
-			let positionMS = trackPositionMS;
-			if (!audioElement.paused && trackClockStartedAt > 0) {
-				positionMS += performance.now() - trackClockStartedAt;
-			}
-			if (trackDurationMS > 0) {
-				positionMS = Math.min(positionMS, trackDurationMS);
-			}
+			const positionMS = clientTrackPositionMS(audioElement);
 			let listeningMS = totalListeningMS;
 			if (listeningStartedAt > 0 && !audioElement.paused) {
 				listeningMS += performance.now() - listeningStartedAt;
 			}
-			let lagMS = 0;
+			const bufferMS = audioBufferAheadMS(audioElement);
+			const lagMS = streamLagMS(audioElement);
+			let serverPositionMS = 0;
+			let sameSong = false;
 			if (serverSnapshot && serverSnapshot.playing && !audioElement.paused) {
-				const sameSong = serverSnapshot.songKey === currentMetadataSongKey;
-				const serverNowUptimeMS = serverSnapshot.serverUptimeMS +
-					(performance.now() - serverSnapshot.receivedAt);
-				const serverPositionMS = serverSnapshot.positionMS +
-					Math.max(0, serverNowUptimeMS - serverSnapshot.serverUptimeMS);
-				if (sameSong) {
-					lagMS = Math.max(0, serverPositionMS - positionMS);
-				} else if (
-					clientSongEpoch !== null &&
-					serverSnapshot.songEpoch === clientSongEpoch + 1 &&
-					trackDurationMS > 0
-				) {
-					lagMS = Math.max(0, trackDurationMS - positionMS + serverPositionMS);
-				}
+				sameSong = serverSnapshot.songKey === currentMetadataSongKey;
+				serverPositionMS = extrapolateServerPositionMS(serverSnapshot);
 			}
 			elapsedElement.textContent = formatTime(positionMS / 1000);
 			durationElement.textContent = formatTime(trackDurationMS / 1000);
 			playingTimeElement.textContent = formatCurrentTime(listeningMS);
 			lagTimeElement.textContent = `${(lagMS / 1000).toFixed(1)}s`;
+			bufferTimeElement.textContent = `${(bufferMS / 1000).toFixed(1)}s`;
+			lagDebugElement.textContent = [
+				`server ${(serverPositionMS / 1000).toFixed(1)}s`,
+				`client ${(positionMS / 1000).toFixed(1)}s`,
+				`buffer ${(bufferMS / 1000).toFixed(1)}s`,
+				lagMS <= ACCEPTABLE_LAG_MS
+					? `within ${ACCEPTABLE_LAG_MS / 1000}s`
+					: "behind",
+				sameSong ? "same song" : "song mismatch",
+				`epochs client=${clientSongEpoch ?? "?"} server=${serverSnapshot?.songEpoch ?? "?"}`,
+			].join(" · ");
 			fillElement.style.width = trackDurationMS > 0
 				? `${(positionMS / trackDurationMS) * 100}%`
 				: "0";

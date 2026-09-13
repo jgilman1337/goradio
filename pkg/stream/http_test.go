@@ -247,9 +247,9 @@ func TestHTTPStreamWithoutFormatDoesNotReplay(t *testing.T) {
 	}
 }
 
-// TestHTTPStreamInjectsPreambleIntoExistingClients verifies SetPreamble
-// pushes new headers onto a listener that is already connected.
-func TestHTTPStreamInjectsPreambleIntoExistingClients(t *testing.T) {
+// TestHTTPStreamSetPreambleDoesNotPushToExistingClients verifies SetPreamble
+// only updates late-join headers and does not inject them into live bodies.
+func TestHTTPStreamSetPreambleDoesNotPushToExistingClients(t *testing.T) {
 	s := NewHTTPStream(HTTPConfig{BitrateKbps: 128, Format: atypes.FormatOPUS})
 	defer s.Close()
 
@@ -270,7 +270,7 @@ func TestHTTPStreamInjectsPreambleIntoExistingClients(t *testing.T) {
 		}
 		defer resp.Body.Close()
 		buf := make([]byte, 16)
-		n, _ := io.ReadAtLeast(resp.Body, buf, 8)
+		n, _ := io.ReadAtLeast(resp.Body, buf, 4)
 		got <- append([]byte(nil), buf[:n]...)
 	}()
 
@@ -280,11 +280,8 @@ func TestHTTPStreamInjectsPreambleIntoExistingClients(t *testing.T) {
 
 	select {
 	case body := <-got:
-		if string(body[:8]) != "LIVEHEAD" && string(body[:8]) != "HEADERS!" {
-			// LIVE then injected HEADERS!
-			if !containsPrefix(body, "LIVE") || !containsPrefix(body[4:], "HEAD") {
-				t.Fatalf("got %q, want LIVE then HEADERS!", body)
-			}
+		if string(body) != "LIVE" {
+			t.Fatalf("got %q, want LIVE only", body)
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("timed out")

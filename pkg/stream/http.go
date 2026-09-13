@@ -58,7 +58,7 @@ const (
 	defaultChunkDuration = time.Second
 	// defaultQueueDuration is how much audio a slow client may buffer
 	// before it is disconnected rather than blocking the publisher.
-	defaultQueueDuration = 5 * time.Second
+	defaultQueueDuration = 2 * time.Second
 	// opusBurstChunks is how many recent Opus audio publishes a late joiner
 	// gets after codec headers. One live chunk is not enough for browsers
 	// to start an Ogg decoder; three seconds is.
@@ -83,7 +83,7 @@ type HTTPConfig struct {
 	ChunkDuration time.Duration
 	// QueueDuration is the maximum amount of audio retained for each client
 	// while that client is temporarily slower than the publisher. A
-	// non-positive value uses a five-second queue.
+	// non-positive value uses a two-second queue.
 	QueueDuration time.Duration
 	// Headers maps each HTTP header name to the value written in every
 	// client's response. For example, "Content-Type": "audio/mpeg" tells
@@ -155,7 +155,7 @@ type HTTPStream struct {
 // NewHTTPStream creates an HTTP audio stream with bounded client queues.
 //
 // BitrateKbps must be positive. NewHTTPStream panics for an invalid bitrate.
-// ChunkDuration and QueueDuration default to one second and five seconds,
+// ChunkDuration and QueueDuration default to one second and two seconds,
 // respectively, when they are non-positive. Queue capacity is rounded up to
 // contain at least one complete chunk.
 //
@@ -315,10 +315,9 @@ func (s *HTTPStream) Publish(audio []byte) {
 
 // SetPreamble stores codec headers that a late joiner needs before live
 // audio, such as Ogg Opus identification and comment pages. The bytes are
-// copied. Replacing a non-empty preamble also pushes it to listeners who are
-// already connected so they can follow updated stream metadata at a song
-// boundary. It does not emit an end-of-stream marker. An empty preamble
-// clears the stored headers.
+// copied for future /listen intros only; already-connected clients keep
+// receiving live audio without an extra header burst that would increase
+// listener lag. An empty preamble clears the stored headers.
 func (s *HTTPStream) SetPreamble(p []byte) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -333,18 +332,24 @@ func (s *HTTPStream) SetPreamble(p []byte) {
 	s.preamble = append([]byte(nil), p...)
 	s.burst = nil
 	s.recent = nil
+}
+
+// FlushClientQueues drops pending audio from every connected listener so a
+// song boundary can move clients closer to the live edge. Chunks already
+// written to the HTTP response body are not recalled.
+func (s *HTTPStream) FlushClientQueues() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 
 	for item := range s.clients.IterBuffered() {
-		if !item.Val.Push(s.preamble) {
-			item.Val.Close()
-			s.clients.Remove(item.Key)
-		}
+		item.Val.DropPending()
 	}
 }
 
 // DisconnectListeners closes every current HTTP body. Close uses this when
 // the station stops. Song boundaries stay on the same HTTP body: next-song
 // headers are pushed with SetPreamble without emitting an EOS marker.
+// FlushClientQueues drops pending listener audio at song boundaries.
 func (s *HTTPStream) DisconnectListeners() {
 	s.mu.Lock()
 	previous := s.clients.Count()

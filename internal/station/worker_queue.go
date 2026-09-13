@@ -169,9 +169,10 @@ func newHTTPStream(manifest *Manifest, playhead *player.Playhead, logger *slog.L
 		headers["icy-description"] = manifest.Description
 	}
 	return stream.NewHTTPStream(stream.HTTPConfig{
-		BitrateKbps: bitrate,
-		Format:      manifest.AudioStream.Format,
-		Headers:     headers,
+		BitrateKbps:   bitrate,
+		Format:        manifest.AudioStream.Format,
+		QueueDuration: 2 * time.Second,
+		Headers:       headers,
 		OnClientCountChange: func(previous, current int) {
 			// Log every listener count transition at debug level.
 			logger.Debug("listener count changed", "previous", previous, "current", current)

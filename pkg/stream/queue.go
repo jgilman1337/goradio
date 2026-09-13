@@ -88,6 +88,22 @@ func (q *Queue[T]) Push(item T) bool {
 	}
 }
 
+// DropPending removes queued items that have not been received yet. Close
+// does not run and the queue remains usable for future Push calls.
+func (q *Queue[T]) DropPending() int {
+	dropped := 0
+	for {
+		select {
+		case <-q.done:
+			return dropped
+		case <-q.items:
+			dropped++
+		default:
+			return dropped
+		}
+	}
+}
+
 // Receive waits for and returns the oldest queued item. After Close it still
 // returns items that were already queued, then ok=false. ctx must not be nil.
 func (q *Queue[T]) Receive(ctx context.Context) (item T, ok bool) {
