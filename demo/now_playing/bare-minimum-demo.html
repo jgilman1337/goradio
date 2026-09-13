@@ -1044,6 +1044,8 @@
 		let listeningStartedAt = 0;
 		let totalListeningMS = 0;
 
+		const START_BUFFER_SECONDS = 3;
+
 		const getIcecastMetadataPlayer = () => {
 			trackDurationMS = 0;
 			trackAnchorMS = 0;
@@ -1072,7 +1074,7 @@
 					}
 				},
 				metadataTypes: ["icy"],
-				bufferLength: 1,
+				bufferLength: START_BUFFER_SECONDS,
 				icyDetectionTimeout: 5000,
 				enableLogging: true,
 				onError: (message) => {

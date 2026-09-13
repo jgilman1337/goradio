@@ -149,3 +149,15 @@ func byteRateDuration(n, bytesPerSecond int) time.Duration {
 	}
 	return time.Duration(n) * time.Second / time.Duration(bytesPerSecond)
 }
+
+// publishedChunkPace is the wall-clock time represented by publishedBytes at
+// the stream nominal byte rate. HTTPStream.ChunkSize is one second of encoded
+// audio at the configured kbps, so a station publishing at X kbps delivers about
+// X kilobits per second of wall time (X/8 kilobytes per second). Pacing uses
+// this byte rate for every output format (AAC, MP3, Opus); parsed frame or
+// granule totals can disagree when FFmpeg output is split on ReadFull
+// boundaries and must not run the outbound stream faster than the configured
+// bitrate.
+func publishedChunkPace(publishedBytes, chunkSize int) time.Duration {
+	return byteRateDuration(publishedBytes, chunkSize)
+}

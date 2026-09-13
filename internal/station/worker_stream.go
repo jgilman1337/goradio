@@ -128,22 +128,25 @@ func (s *Station) runStreamWorker() {
 		}
 
 		// Fill a bitrate-sized chunk so the HTTP queue still counts ~1s
-		// items. FFmpeg encodes as fast as the CPU allows; pacing happens
-		// after Publish using audible duration, not a fixed sleep.
+		// items. FFmpeg encodes as fast as the CPU allows; pacing after
+		// Publish uses the nominal chunk byte rate (kbps / 8) for every
+		// output format so listeners receive about one second of audio per
+		// wall second.
 		n, err := io.ReadFull(source, buffer)
 		if n > 0 {
-			ok, audio := s.publishEncoded(buffer[:n], opusHeaders, &clock)
+			ok, parsed := s.publishEncoded(buffer[:n], opusHeaders, &clock)
 			if ok {
 				published = true
-				if audio <= 0 {
-					audio = byteRateDuration(n, s.Stream.ChunkSize())
+				pace := publishedChunkPace(n, s.Stream.ChunkSize())
+				if pace <= 0 {
+					pace = parsed
 				}
 				if s.Playhead != nil {
-					s.Playhead.Advance(audio)
+					s.Playhead.Advance(pace)
 					s.Stream.SetPlayheadMS(s.Playhead.Position().Milliseconds())
 				}
-				clock.add(audio)
-				s.waitPublishedPace(audio)
+				clock.add(pace)
+				s.waitPublishedPace(pace)
 			}
 		}
 		// The playhead is the song clock. If it has reached TotalLength,

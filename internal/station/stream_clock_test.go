@@ -99,3 +99,23 @@ func TestByteRateDurationScalesEncodedSizeToOneSecondOfChunkSize(t *testing.T) {
 		t.Fatalf("byteRateDuration = %s, want 500ms", got)
 	}
 }
+
+// TestPublishedChunkPaceMatchesByteRate checks one second of wall time per
+// nominal chunk byte size at the configured stream bitrate.
+func TestPublishedChunkPaceMatchesByteRate(t *testing.T) {
+	const chunkSize = 24000
+	got := publishedChunkPace(chunkSize, chunkSize)
+	if got != time.Second {
+		t.Fatalf("publishedChunkPace = %s, want 1s", got)
+	}
+}
+
+// TestPublishedChunkPaceScalesPartialChunks checks non-full ReadFull sizes at
+// the same bytes-per-second rate.
+func TestPublishedChunkPaceScalesPartialChunks(t *testing.T) {
+	const chunkSize = 24000
+	got := publishedChunkPace(12000, chunkSize)
+	if got != 500*time.Millisecond {
+		t.Fatalf("publishedChunkPace = %s, want 500ms", got)
+	}
+}

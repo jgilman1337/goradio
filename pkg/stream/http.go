@@ -44,13 +44,12 @@
 // download from playback in the client. Browsers decode into an HTML audio
 // element (or MediaSource) and keep a decoded backlog measured as
 // buffered.end minus currentTime: audio the server already sent but the
-// listener has not yet heard. The station paces Publish near one second of
-// audio per second of wall time, but on a single connection over tens of
-// minutes small surpluses from connect bursts, song-boundary tails, and
-// player rebuffer policy accumulate into minutes of unplayed buffer. That
-// growth is a limitation of this format and client stack, not a sign that
-// the encoder failed to pace. goradio cannot trim or discard decoded audio
-// inside the browser.
+// listener has not yet heard. The station paces Publish at the configured
+// nominal byte rate (X kbps is about X/8 kilobytes per wall second). Connect
+// bursts, song-boundary tails, and player rebuffer policy can still leave a
+// large decoded backlog, but steady buffer growth during normal playback
+// means the server is over-sending relative to that rate. goradio cannot
+// trim or discard decoded audio inside the browser.
 //
 // Listeners who must stay near the live edge need a different delivery
 // contract (for example HLS/DASH with a short sliding window, periodic

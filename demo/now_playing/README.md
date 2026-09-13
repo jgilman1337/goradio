@@ -40,15 +40,20 @@ Related API (derived from the listen URL):
 
 ## Progressive HTTP streaming limits (read this)
 
-This section documents a **format limitation**, not a goradio encoder bug. If you
-skip it, a large “Buffer” value after an hour of listening will look like
-something broke. It did not.
+This section separates **wall-rate streaming** (what goradio guarantees) from
+**progressive HTTP client behavior** (what the browser may still retain). If you
+skip it, buffer stats are easy to misread.
 
 ### Bottom line
 
-A single long-lived progressive HTTP stream into a browser `<audio>` element will
-**accumulate a large unplayed buffer over time**. The server already sent every
-buffered second; the speakers simply have not reached it yet.
+goradio publishes at the **nominal byte rate**: at X kbps the stream delivers
+about **X/8 kilobytes per wall second** (192 kbps → ~24 KB/s). During normal
+playback the “Buffer” stat should **not climb steadily**; if it does, the server
+is outpacing wall time.
+
+A single long-lived progressive HTTP stream into a browser `<audio>` element can
+still hold a **large one-time backlog** (connect burst, rebuffer, no segment
+trim). That is separate from steady growth while you are listening.
 
 goradio publishes one continuous encoded stream over HTTP (`/listen`),
 Icecast-style, with in-band ICY metadata. The browser plays it through
@@ -179,7 +184,7 @@ Wall clock time spent listening (not song position).
 - Encode format and bitrate
 - ICY metadata blocks and MP3/Ogg in-band tags
 - Station playhead and `song_epoch`
-- ~1 s publish pacing (`waitForRealTimePace` in the stream worker)
+- Wall-rate publish pacing at the configured kbps (`publishedChunkPace` in the stream worker)
 - Per-client HTTP queue (~2 s) before bytes hit the wire
 - Server-side queue flush at song boundaries
 - `/playing` and WebSocket snapshots
@@ -191,8 +196,8 @@ Wall clock time spent listening (not song position).
 - How far behind the live edge a listener remains after tens of minutes on one
   URL
 
-**No amount of server pacing alone guarantees a bounded client buffer on
-progressive HTTP.**
+**Wall-rate pacing prevents steady backlog growth during playback, but progressive
+HTTP alone does not guarantee a bounded client buffer** (no sliding window like HLS).
 
 ### What would change the limitation
 
@@ -224,8 +229,8 @@ Returns raw audio element, client, and server snapshot objects for inspection.
 
 These are intentional; do not “fix” them without changing the delivery model:
 
-- **No client seeking, buffer trim, or clock nudging** — Surplus stays visible
-  so the format limitation is obvious.
+- **`IcecastMetadataPlayer` `bufferLength: 3`** — Waits for ~3 s of decoded
+  audio before starting playback so the client keeps up at wall-rate delivery.
 - **Artwork and title from ICY only** — Not from the 15 s `/playing` poll, so
   UI does not jump ahead of what you hear.
 - **Up next from `/playing`** — Station queue scheduling, separate from the ICY
