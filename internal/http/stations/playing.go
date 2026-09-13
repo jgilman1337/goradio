@@ -11,6 +11,10 @@ import (
 	"github.com/jgilman1337/goradio/internal/station"
 )
 
+// serverStartedAt is the process monotonic-clock origin used for uptime
+// snapshots. time.Since uses a monotonic component when available.
+var serverStartedAt = time.Now()
+
 // PlayingResponse is the now-playing snapshot for GET /stations/{id}/playing
 // and websocket messages on GET /stations/{id}/ws.
 //
@@ -21,6 +25,8 @@ type PlayingResponse struct {
 	StationID string `json:"station_id"`
 	// ServerTime is when this snapshot was taken on the station clock, in UTC.
 	ServerTime time.Time `json:"server_time"`
+	// ServerUptime is the server process uptime at snapshot time, in milliseconds.
+	ServerUptime int64 `json:"server_uptime"`
 	// Playing is true when the shared playhead is advancing.
 	Playing bool `json:"playing"`
 	// Listeners is how many HTTP /listen bodies are open.
@@ -51,7 +57,8 @@ type PlayingQueue struct {
 // NewPlayingResponse builds a now-playing snapshot from station state.
 func NewPlayingResponse(current *station.Station) PlayingResponse {
 	resp := PlayingResponse{
-		ServerTime: time.Now().UTC(),
+		ServerTime:   time.Now().UTC(),
+		ServerUptime: time.Since(serverStartedAt).Milliseconds(),
 		Queue: PlayingQueue{
 			Next:     []*queue.Song{},
 			Previous: []*queue.Song{},

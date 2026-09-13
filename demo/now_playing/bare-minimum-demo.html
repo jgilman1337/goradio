@@ -119,10 +119,17 @@
 			}
 
 			.current-time {
+				display: flex;
+				justify-content: center;
+				gap: 3rem;
 				padding: 0.75rem 0;
 				color: var(--muted);
 				font: 0.8rem/1.4 ui-monospace, SFMono-Regular, Menlo, monospace;
 				text-align: center;
+			}
+
+			.current-time-item {
+				min-width: 6rem;
 			}
 
 			.current-time-label {
@@ -287,6 +294,10 @@
 			let trackDurationMS = 0;
 			let trackPositionMS = 0;
 			let trackClockStartedAt = 0;
+			let currentMetadataSongKey = "";
+			let clientSongEpoch = null;
+			let serverSnapshot = null;
+			let serverClockPollInFlight = false;
 			let listeningStartedAt = 0;
 			let totalListeningMS = 0;
 
@@ -299,10 +310,13 @@
 
 			const formatCurrentTime = (milliseconds) => {
 				const total = Math.max(0, Math.floor(Number(milliseconds) || 0));
-				const minutes = String(Math.floor(total / 60000)).padStart(2, "0");
+				const hours = Math.floor(total / 3600000);
+				const minutes = String(Math.floor(total / 60000) % 60).padStart(2, "0");
 				const seconds = String(Math.floor(total / 1000) % 60).padStart(2, "0");
 				const tenths = Math.floor(total / 100) % 10;
-				return `${minutes}:${seconds}.${tenths}`;
+				return hours > 0
+					? `${String(hours).padStart(2, "0")}:${minutes}:${seconds}.${tenths}`
+					: `${minutes}:${seconds}.${tenths}`;
 			};
 
 			const formatMetadata = (metadata) =>
@@ -332,6 +346,25 @@
 				metadata?.FILENAME ||
 				metadata?.StreamTitle ||
 				[metadata?.ARTIST, metadata?.TITLE].filter(Boolean).join("\0");
+
+			const updateServerSnapshot = (snapshot) => {
+				const positionMS = metadataNumber(snapshot?.position);
+				const serverUptimeMS = metadataNumber(snapshot?.server_uptime);
+				if (positionMS === null || serverUptimeMS === null) {
+					return;
+				}
+				serverSnapshot = {
+					playing: Boolean(snapshot.playing),
+					positionMS,
+					serverUptimeMS,
+					receivedAt: performance.now(),
+					songEpoch: metadataNumber(snapshot?.song_epoch),
+					songKey: playingSongKey(snapshot.current),
+				};
+				if (serverSnapshot.songKey === currentMetadataSongKey) {
+					clientSongEpoch = serverSnapshot.songEpoch;
+				}
+			};
 
 			const metadataTitle = (metadata) =>
 				metadata?.TITLE ||
@@ -477,6 +510,7 @@
 					const response = await fetch(playingURL);
 					if (!response.ok) return;
 					const snapshot = await response.json();
+					updateServerSnapshot(snapshot);
 					renderPlayingQueue(snapshot);
 					const song = songFromPlayingSnapshot(snapshot, metadata);
 					const art = song?.artwork;
@@ -485,6 +519,26 @@
 					}
 				} catch {
 					// Non-goradio endpoints have no /playing snapshot.
+				}
+			};
+
+			const pollServerClock = async () => {
+				if (serverClockPollInFlight) return;
+				serverClockPollInFlight = true;
+				const playingURL = playingURLFromListen(endpoint.value);
+				if (!playingURL) {
+					serverClockPollInFlight = false;
+					return;
+				}
+				try {
+					const response = await fetch(playingURL, { cache: "no-store" });
+					if (response.ok) {
+						updateServerSnapshot(await response.json());
+					}
+				} catch {
+					// Keep showing the last known lag while the API is unavailable.
+				} finally {
+					serverClockPollInFlight = false;
 				}
 			};
 
@@ -504,6 +558,8 @@
 				document.getElementById("byline").textContent = metadataByline(metadata);
 				const durationMS = metadataNumber(metadata.DURATION || metadata.duration);
 				const positionMS = metadataNumber(metadata.POSITION || metadata.position);
+				currentMetadataSongKey = metadataSongKey(metadata);
+				clientSongEpoch = null;
 				if (durationMS !== null && durationMS > 0) {
 					trackDurationMS = durationMS;
 				}
@@ -511,6 +567,7 @@
 					trackPositionMS = positionMS;
 					trackClockStartedAt = performance.now();
 				}
+				pollServerClock();
 				if (metadataSongKey(metadata) !== displayedArtworkKey) {
 					pullPlayingArtwork(metadata);
 				}
@@ -550,8 +607,14 @@
 			<details class="metadata-details" open>
 				<summary>Stream metadata</summary>
 				<div class="current-time">
-					<div class="current-time-label">Current Time</div>
-					<div class="current-time-value" id="playingTime">00:00.0</div>
+					<div class="current-time-item">
+						<div class="current-time-label">Current Time</div>
+						<div class="current-time-value" id="playingTime">00:00.0</div>
+					</div>
+					<div class="current-time-item">
+						<div class="current-time-label">Client Lag</div>
+						<div class="current-time-value" id="lagTime">0.0s</div>
+					</div>
 				</div>
 				<pre id="metadata" class="metadata"></pre>
 			</details>
@@ -572,6 +635,7 @@
 		const elapsedElement = document.getElementById("elapsed");
 		const durationElement = document.getElementById("duration");
 		const playingTimeElement = document.getElementById("playingTime");
+		const lagTimeElement = document.getElementById("lagTime");
 		metadataEl = document.getElementById("metadata");
 		metadataQueueEl = document.getElementById("metadataQueue");
 		metadataArtworkEl = document.getElementById("metadataArtwork");
@@ -593,13 +657,15 @@
 
 		getIcecastMetadataPlayer();
 		pullPlayingArtwork({});
+		pollServerClock();
+		setInterval(pollServerClock, 15000);
 		audioElement.play().catch(() => {
 			// Browsers may block autoplay until the user interacts with the page.
 		});
 
 		coverElement.addEventListener("click", () => {
 			if (audioElement.paused) {
-				audioElement.play().catch(() => {});
+				audioElement.play().catch(() => { });
 				return;
 			}
 			audioElement.pause();
@@ -617,9 +683,27 @@
 			if (listeningStartedAt > 0 && !audioElement.paused) {
 				listeningMS += performance.now() - listeningStartedAt;
 			}
+			let lagMS = 0;
+			if (serverSnapshot && serverSnapshot.playing && !audioElement.paused) {
+				const sameSong = serverSnapshot.songKey === currentMetadataSongKey;
+				const serverNowUptimeMS = serverSnapshot.serverUptimeMS +
+					(performance.now() - serverSnapshot.receivedAt);
+				const serverPositionMS = serverSnapshot.positionMS +
+					Math.max(0, serverNowUptimeMS - serverSnapshot.serverUptimeMS);
+				if (sameSong) {
+					lagMS = Math.max(0, serverPositionMS - positionMS);
+				} else if (
+					clientSongEpoch !== null &&
+					serverSnapshot.songEpoch === clientSongEpoch + 1 &&
+					trackDurationMS > 0
+				) {
+					lagMS = Math.max(0, trackDurationMS - positionMS + serverPositionMS);
+				}
+			}
 			elapsedElement.textContent = formatTime(positionMS / 1000);
 			durationElement.textContent = formatTime(trackDurationMS / 1000);
 			playingTimeElement.textContent = formatCurrentTime(listeningMS);
+			lagTimeElement.textContent = `${(lagMS / 1000).toFixed(1)}s`;
 			fillElement.style.width = trackDurationMS > 0
 				? `${(positionMS / trackDurationMS) * 100}%`
 				: "0";
@@ -660,6 +744,9 @@
 			trackDurationMS = 0;
 			trackPositionMS = 0;
 			trackClockStartedAt = 0;
+			currentMetadataSongKey = "";
+			clientSongEpoch = null;
+			serverSnapshot = null;
 			listeningStartedAt = 0;
 			totalListeningMS = 0;
 			metadataArtworkEl.hidden = true;
