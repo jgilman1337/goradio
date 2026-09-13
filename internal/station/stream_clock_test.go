@@ -57,6 +57,22 @@ func TestWaitUntilPlayheadCapsAtTotalLength(t *testing.T) {
 	}
 }
 
+// TestWaitForRealTimePaceWaitsForPlayheadAdvance blocks until the playhead
+// moves forward by chunkDuration even when it started ahead of emitted audio.
+func TestWaitForRealTimePaceWaitsForPlayheadAdvance(t *testing.T) {
+	ph := player.NewPlayheadWithConfig(player.Config{
+		PauseAfter:      -1,
+		TotalLength:     time.Minute,
+		InitialPosition: 10 * time.Second,
+	})
+	s := &Station{Playhead: ph, stop: make(chan struct{})}
+	start := time.Now()
+	s.waitForRealTimePace(time.Second)
+	if elapsed := time.Since(start); elapsed < 900*time.Millisecond {
+		t.Fatalf("waitForRealTimePace = %s, want about 1s", elapsed)
+	}
+}
+
 // TestByteRateDurationScalesEncodedSizeToOneSecondOfChunkSize checks the
 // fallback used when granule or frame parsing finds no timestamps.
 func TestByteRateDurationScalesEncodedSizeToOneSecondOfChunkSize(t *testing.T) {

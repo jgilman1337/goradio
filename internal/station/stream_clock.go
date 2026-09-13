@@ -9,8 +9,8 @@ import (
 const playheadWaitSlice = 25 * time.Millisecond
 
 // streamClock is how much audible time this song has already been published.
-// The playhead is the station clock; the encoder waits until that clock has
-// reached emitted so /listen cannot run faster than 1×.
+// The playhead is the station clock. waitForRealTimePace keeps outbound audio
+// at 1× even when the encoder is behind and would otherwise burst to catch up.
 type streamClock struct {
 	// emitted is the sum of published audio durations for this song.
 	emitted time.Duration
@@ -32,10 +32,8 @@ func (c *streamClock) add(d time.Duration) {
 }
 
 // waitUntilPlayhead blocks until the shared playhead has reached emitted
-// audio. If the encoder is behind the playhead, it returns immediately so
-// FFmpeg can catch up. If the playhead is paused, the outer stream worker
-// already stops consuming FFmpeg. The wait is capped at TotalLength so a
-// slightly long granule or frame sum cannot stall the worker at song end.
+// audio. The wait is capped at TotalLength so a slightly long granule or
+// frame sum cannot stall the worker at song end.
 func (s *Station) waitUntilPlayhead(emitted time.Duration) {
 	if s == nil || s.Playhead == nil || emitted <= 0 {
 		return
@@ -45,6 +43,28 @@ func (s *Station) waitUntilPlayhead(emitted time.Duration) {
 		target = total
 	}
 	waitUntilPosition(s.stop, s.Playhead.Playing, s.Playhead.Position, target)
+}
+
+// waitForRealTimePace blocks until the playhead has advanced by chunkDuration
+// since this call started. The stream worker uses this after each Publish so
+// listeners receive about one second of audio per second of wall time even
+// when FFmpeg is behind the playhead and would otherwise burst several seconds
+// of audio into browser buffers within a few milliseconds.
+func (s *Station) waitForRealTimePace(chunkDuration time.Duration) {
+	if s == nil || s.Playhead == nil || chunkDuration <= 0 {
+		return
+	}
+	start := s.Playhead.Position()
+	waitUntilPosition(s.stop, s.Playhead.Playing, func() time.Duration {
+		if s.Playhead == nil {
+			return chunkDuration
+		}
+		advanced := s.Playhead.Position() - start
+		if advanced < 0 {
+			return 0
+		}
+		return advanced
+	}, chunkDuration)
 }
 
 // waitUntilPosition sleeps until position() is at least target, Playing is

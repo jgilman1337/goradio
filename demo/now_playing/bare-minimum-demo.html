@@ -153,7 +153,7 @@
 				color: var(--text);
 			}
 
-			.sync-docs p + p,
+			.sync-docs p+p,
 			.sync-docs dl {
 				margin-top: 0.75rem;
 			}
@@ -340,24 +340,22 @@
 			let listeningStartedAt = 0;
 			let totalListeningMS = 0;
 			let lastAudioTrimAt = 0;
+			let lastEpochPollAt = 0;
 
 			/*
 			 * Live stream sync keeps the browser within ACCEPTABLE_LAG_MS of
 			 * the station playhead reported by /playing.
 			 *
-			 * Why seek? HTTP streams download faster than they play, so the
-			 * <audio> buffer grows and ICY POSITION falls behind the server
-			 * even though playback sounds continuous. Lag is measured as
-			 * extrapolated server position minus the client metadata clock.
-			 *
-			 * catchUpAudioIfNeeded() seeks forward within the buffered range:
-			 *   - Song change (force): skip stale audio from the prior track
-			 *   - Mid-song: skip only lag above ACCEPTABLE_LAG_MS, at most
-			 *     once per CATCH_UP_COOLDOWN_MS via /playing polls
+			 * Why does lag climb? The displayed value is server position minus
+			 * the ICY metadata clock. It grows ~1:1 with browser buffer when the
+			 * server sends audio faster than playback, or at song boundaries when
+			 * the element buffer still contains the previous track while /playing
+			 * has already advanced to the next one.
+			 * catchUpAudioIfNeeded() seeks within the buffered range to recover.
 			 *
 			 * Debug: window.debugStreamLag() in the console.
 			 */
-			const ACCEPTABLE_LAG_MS = 5000;
+			const ACCEPTABLE_LAG_MS = 7500;
 			const TARGET_BUFFER_MS = 2000;
 			const CATCH_UP_COOLDOWN_MS = 15000;
 
@@ -722,17 +720,22 @@
 				}
 			};
 
-			const onMetadata = (metadata) => {
-				if (typeof metadata.StreamTitle === "string") {
+			const parseStreamMetadata = (metadata) => {
+				if (typeof metadata?.StreamTitle === "string") {
 					try {
 						const encodedMetadata = JSON.parse(metadata.StreamTitle);
 						if (encodedMetadata && typeof encodedMetadata === "object") {
-							metadata = encodedMetadata;
+							return encodedMetadata;
 						}
 					} catch {
 						// Keep regular ICY StreamTitle values unchanged.
 					}
 				}
+				return metadata;
+			};
+
+			const onMetadata = (metadata) => {
+				metadata = parseStreamMetadata(metadata);
 				metadataEl.innerHTML = formatMetadata(metadata);
 				document.getElementById("title").textContent = metadataTitle(metadata);
 				document.getElementById("byline").textContent = metadataByline(metadata);
@@ -741,9 +744,6 @@
 				const songKey = metadataSongKey(metadata);
 				const songChanged = songKey !== currentMetadataSongKey;
 				currentMetadataSongKey = songKey;
-				if (songChanged) {
-					clientSongEpoch = null;
-				}
 				if (durationMS !== null && durationMS > 0) {
 					trackDurationMS = durationMS;
 				}
@@ -751,9 +751,11 @@
 					applyClientTrackPosition(positionMS);
 				}
 				if (songChanged) {
+					pollServerClock();
 					catchUpAudioIfNeeded(audioElement, { force: true });
+				} else {
+					pollServerClock();
 				}
-				pollServerClock();
 				if (metadataSongKey(metadata) !== displayedArtworkKey) {
 					pullPlayingArtwork(metadata);
 				}
@@ -761,7 +763,19 @@
 			};
 
 			const onMetadataEnqueue = () => {
-				// The visual queue is populated from the station's /playing snapshot.
+				// New ICY metadata can arrive in the download buffer before playback
+				// reaches it; use that to resync at song boundaries early.
+				const queue = icecastMetadataPlayer?.metadataQueue;
+				if (!queue?.length) {
+					return;
+				}
+				const songKey = metadataSongKey(
+					parseStreamMetadata(queue[queue.length - 1].metadata),
+				);
+				if (!songKey || songKey === currentMetadataSongKey) {
+					return;
+				}
+				pollServerClock();
 			};
 		</script>
 	</head>
@@ -814,6 +828,14 @@
 						of encoded audio, so playback can lag the server even when it
 						sounds smooth. This demo compares the client metadata clock to
 						<code>/playing</code> and seeks the audio element when needed.
+					</p>
+					<p>
+						If lag climbs quickly (often about one second per second), check
+						the Buffer readout: it usually grows at the same rate. Spikes at
+						<strong>song changes</strong> are common: the HTTP stream never
+						reconnects, so the browser may still be playing buffered audio
+						from the previous track while the station playhead has already
+						started the next song.
 					</p>
 					<dl>
 						<dt>Client Lag</dt>
@@ -934,11 +956,22 @@
 			}
 			const bufferMS = audioBufferAheadMS(audioElement);
 			const lagMS = streamLagMS(audioElement);
+			const now = performance.now();
 			let serverPositionMS = 0;
 			let sameSong = false;
 			if (serverSnapshot && serverSnapshot.playing && !audioElement.paused) {
 				sameSong = serverSnapshot.songKey === currentMetadataSongKey;
 				serverPositionMS = extrapolateServerPositionMS(serverSnapshot);
+			}
+			if (
+				serverSnapshot &&
+				clientSongEpoch !== null &&
+				serverSnapshot.songEpoch !== clientSongEpoch &&
+				!serverClockPollInFlight &&
+				now - lastEpochPollAt > 1000
+			) {
+				lastEpochPollAt = now;
+				pollServerClock();
 			}
 			elapsedElement.textContent = formatTime(positionMS / 1000);
 			durationElement.textContent = formatTime(trackDurationMS / 1000);

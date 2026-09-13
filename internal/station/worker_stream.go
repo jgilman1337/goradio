@@ -118,6 +118,12 @@ func (s *Station) runStreamWorker() {
 			published = false
 			clock.reset()
 			s.Stream.FlushClientQueues()
+			// Queue.Play rewinds before FFmpeg opens the next encode; the playhead
+			// keeps advancing during OpenAudio, so /playing would lead the first
+			// published frame until we re-anchor at zero here.
+			if s.Playhead != nil {
+				s.Playhead.Seek(0)
+			}
 			s.Stream.SetListenSong(song)
 			s.Stream.SetPlayheadMS(0)
 			s.Stream.SetICY(stream.FormatICYMetadata(song, 0))
@@ -138,7 +144,7 @@ func (s *Station) runStreamWorker() {
 					audio = byteRateDuration(n, s.Stream.ChunkSize())
 				}
 				clock.add(audio)
-				s.waitUntilPlayhead(clock.emitted)
+				s.waitForRealTimePace(audio)
 			}
 		}
 		// The playhead is the song clock. If it has reached TotalLength,
