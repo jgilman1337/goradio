@@ -355,11 +355,9 @@
 			 * the element buffer still contains the previous track while /playing
 			 * has already advanced to the next one.
 			 * catchUpAudioIfNeeded() seeks within buffered audio only when lag
-			 * exceeds ACCEPTABLE_LAG_MS. At server song boundaries the client
-			 * finishes the heard track first, then commits the pending /playing
-			 * snapshot and catches up on the new track if still behind.
-			 * Title, artwork, duration, metadata ribbon, and scrub bar always
-			 * update together from ICY (or one /playing snapshot at boundary).
+			 * exceeds ACCEPTABLE_LAG_MS. Title, artwork ribbon, and metadata
+			 * JSON update only from ICY when playback reaches each block.
+			 * /playing is for queue, lag diagnostics, and optional audio catch-up.
 			 *
 			 * Debug: window.debugStreamLag() in the console.
 			 */
@@ -498,20 +496,12 @@
 			};
 
 			const commitBoundarySync = () => {
+				// Heard track finished on the client clock while /playing is ahead.
+				// Keep the metadata ribbon on ICY; only try to catch up audio.
 				if (!streamConnected || !pendingBoundarySnapshot?.current) {
 					return false;
 				}
-				const snapshot = freshPlayingSnapshot(pendingBoundarySnapshot);
 				pendingBoundarySnapshot = null;
-				const songKey = playingSongKey(snapshot.current);
-				if (songKey) {
-					currentMetadataSongKey = songKey;
-				}
-				const songEpoch = metadataNumber(snapshot.song_epoch);
-				if (songEpoch !== null) {
-					clientSongEpoch = songEpoch;
-				}
-				applyPlayingSnapshot(snapshot, { updateScrubber: true });
 				catchUpAudioIfNeeded(audioElement, { bypassCooldown: true });
 				return true;
 			};
@@ -561,18 +551,18 @@
 			};
 
 			const renderHeardTrackDisplay = (metadata, snapshot) => {
-				// Keep title, ribbon, artwork, and queue tied to the same heard song.
+				// Ribbon and title always follow the ICY block playback just reached.
 				metadataEl.innerHTML = formatMetadata(metadata);
 				document.getElementById("title").textContent = metadataTitle(metadata);
 				document.getElementById("byline").textContent = metadataByline(metadata);
 				if (!snapshot) {
 					return;
 				}
-				renderPlayingQueue(snapshot);
 				const song = songFromPlayingSnapshot(snapshot, metadata);
 				if (!song || playingSongKey(song) !== metadataSongKey(metadata)) {
 					return;
 				}
+				renderPlayingQueue(snapshot);
 				const art = song.artwork;
 				if (art?.data) {
 					showArtworkBytes(art.data, art.mime_type, playingSongKey(song));
@@ -599,25 +589,13 @@
 					previousSongKey,
 					snapshot: songChanged ? serverSnapshot ?? fetchedSnapshot : null,
 				});
-				renderHeardTrackDisplay(metadata, fetchedSnapshot);
+				const heardSnapshot =
+					fetchedSnapshot &&
+					playingSongKey(fetchedSnapshot.current) === songKey
+						? fetchedSnapshot
+						: null;
+				renderHeardTrackDisplay(metadata, heardSnapshot);
 				return songKey;
-			};
-
-			const freshPlayingSnapshot = (snapshot) => {
-				if (!serverSnapshot?.current || !snapshot?.current) {
-					return snapshot;
-				}
-				if (playingSongKey(snapshot.current) !== serverSnapshot.songKey) {
-					return snapshot;
-				}
-				return {
-					playing: serverSnapshot.playing,
-					position: serverSnapshot.positionMS,
-					song_epoch: serverSnapshot.songEpoch,
-					current: serverSnapshot.current,
-					queue: serverSnapshot.queue || snapshot.queue,
-					remaining_ms: metadataNumber(snapshot.remaining_ms),
-				};
 			};
 
 			const maybeSyncAtTrackBoundary = () => {
@@ -632,55 +610,6 @@
 				if (clientTrackFinished()) {
 					commitBoundarySync();
 				}
-			};
-
-			const listenerMetadataFromSong = (song, snapshot) => {
-				if (!song) {
-					return null;
-				}
-				const positionMS = metadataNumber(snapshot?.position);
-				const metadata = {
-					TITLE: song.title || "",
-					ARTIST: song.artist || "",
-					ALBUM: song.album || "",
-					GENRE: song.genre || "",
-					PATH: song.path || "",
-					FILENAME: song.filename || "",
-					DURATION: metadataNumber(song.duration) || envelopeDurationMS(snapshot) || 0,
-					POSITION: positionMS,
-				};
-				if (song.silence) {
-					metadata.silence = song.silence;
-				}
-				const streamTitle = metadataTitle(metadata);
-				if (streamTitle && streamTitle !== "Nothing playing") {
-					metadata.StreamTitle = streamTitle;
-				}
-				return metadata;
-			};
-
-			const applyPlayingSnapshot = (snapshot, { updateScrubber = false } = {}) => {
-				const song = snapshot?.current;
-				if (!song) {
-					return;
-				}
-				const songKey = playingSongKey(song);
-				const songEpoch = metadataNumber(snapshot?.song_epoch);
-				if (songEpoch !== null) {
-					clientSongEpoch = songEpoch;
-				}
-				const metadata = listenerMetadataFromSong(song, snapshot);
-				if (!metadata) {
-					return;
-				}
-				const durationMS = metadataNumber(metadata.DURATION);
-				if (updateScrubber) {
-					currentMetadataSongKey = songKey;
-					trackDurationMS = durationMS !== null && durationMS > 0 ? durationMS : 0;
-					resetTrackClockForSong(0);
-					metadata.POSITION = 0;
-				}
-				renderHeardTrackDisplay(metadata, snapshot);
 			};
 
 			const applyClientTrackPosition = (positionMS, { allowBackward = false } = {}) => {
@@ -1149,10 +1078,11 @@
 						</dd>
 						<dt>Now playing UI</dt>
 						<dd>
-							Title, artwork, duration, metadata ribbon, and scrub bar update
-							together from ICY stream metadata (art from <code>/playing</code>
-							when the song keys match). <code>/playing</code> alone does not
-							change the visible track until a boundary commit or ICY catches up.
+							Title, metadata ribbon, and artwork update only when ICY
+							metadata is reached in playback. Art and the up-next queue
+							come from <code>/playing</code> only when the song keys match
+							that heard ICY block. A large buffer does not advance the ribbon
+							ahead of what you hear.
 						</dd>
 						<dt>Track position</dt>
 						<dd>
@@ -1163,10 +1093,9 @@
 						</dd>
 						<dt>Seeking</dt>
 						<dd>
-							Audio is seeked only when lag exceeds 15 seconds. At server
-							song boundaries the heard track plays out first; when it
-							reaches the end, the client syncs to the server's current
-							track and catches up if still behind.
+							Audio is seeked only when lag exceeds 15 seconds. Large
+							buffers are accepted; the scrub bar may drift from the live
+							playhead without changing what the metadata ribbon shows.
 						</dd>
 						<dt>Debug</dt>
 						<dd>
