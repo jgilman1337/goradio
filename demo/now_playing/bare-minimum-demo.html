@@ -354,12 +354,13 @@
 			 * the element buffer still contains the previous track while /playing
 			 * has already advanced to the next one.
 			 * catchUpAudioIfNeeded() seeks within the buffered range to recover.
-			 * Mid-song audio is left alone so playback stays smooth; seeks run
-			 * only at song changes (and once after the stream connects).
+			 * The scrub bar follows ICY POSITION/DURATION only; /playing may
+			 * update title and art early but must not move the track clock until
+			 * the heard stream metadata matches the server song.
 			 *
 			 * Debug: window.debugStreamLag() in the console.
 			 */
-			const ACCEPTABLE_LAG_MS = 7500;
+			const ACCEPTABLE_LAG_MS = 15000;
 			const TARGET_BUFFER_MS = 2000;
 			const CATCH_UP_COOLDOWN_MS = 15000;
 
@@ -482,7 +483,7 @@
 				if (!streamConnected) {
 					return;
 				}
-				applyPlayingSnapshot(snapshot, { syncClock: true });
+				applyPlayingSnapshot(snapshot);
 				catchUpAudioIfNeeded(audioElement, { force: true });
 			};
 
@@ -498,7 +499,7 @@
 					GENRE: song.genre || "",
 					PATH: song.path || "",
 					FILENAME: song.filename || "",
-					DURATION: metadataNumber(song.duration),
+					DURATION: playableDurationMS(song, snapshot) || metadataNumber(song.duration),
 					POSITION: positionMS,
 				};
 				if (song.silence) {
@@ -511,13 +512,12 @@
 				return metadata;
 			};
 
-			const applyPlayingSnapshot = (snapshot, { syncClock = false } = {}) => {
+			const applyPlayingSnapshot = (snapshot, { updateScrubber = false } = {}) => {
 				const song = snapshot?.current;
 				if (!song) {
 					return;
 				}
 				const songKey = playingSongKey(song);
-				currentMetadataSongKey = songKey;
 				const songEpoch = metadataNumber(snapshot?.song_epoch);
 				if (songEpoch !== null) {
 					clientSongEpoch = songEpoch;
@@ -528,15 +528,13 @@
 					document.getElementById("title").textContent = metadataTitle(metadata);
 					document.getElementById("byline").textContent = metadataByline(metadata);
 				}
-				const durationMS = metadataNumber(song.duration);
-				if (durationMS !== null && durationMS > 0) {
-					trackDurationMS = durationMS;
-				}
-				if (syncClock && snapshot.playing) {
-					const positionMS = metadataNumber(snapshot.position);
-					if (positionMS !== null && positionMS >= 0) {
-						trackPositionMS = positionMS;
-						trackClockStartedAt = audioElement.paused ? 0 : performance.now();
+				if (updateScrubber && heardMatchesServer()) {
+					applyTrackDurationMS(playableDurationMS(song, snapshot));
+					if (snapshot.playing) {
+						const positionMS = metadataNumber(snapshot.position);
+						if (positionMS !== null && positionMS >= 0) {
+							resetTrackClockForSong(positionMS);
+						}
 					}
 				}
 				renderPlayingQueue(snapshot);
@@ -558,7 +556,7 @@
 					}
 					const snapshot = await response.json();
 					updateServerSnapshot(snapshot);
-					applyPlayingSnapshot(snapshot, { syncClock: true });
+					applyPlayingSnapshot(snapshot, { updateScrubber: heardMatchesServer() });
 				} catch {
 					// Keep the last rendered metadata when /playing is unavailable.
 				}
@@ -579,6 +577,9 @@
 					}
 				}
 				trackPositionMS = positionMS;
+				if (trackDurationMS > 0 && trackPositionMS > trackDurationMS) {
+					trackPositionMS = trackDurationMS;
+				}
 				trackClockStartedAt = performance.now();
 			};
 
@@ -606,6 +607,65 @@
 				if (Array.isArray(value)) return metadataNumber(value[0]);
 				const number = Number(value);
 				return Number.isFinite(number) ? number : null;
+			};
+
+			const envelopeDurationMS = (snapshot) => {
+				// Playhead position plus remaining matches the audible window on /playing.
+				const positionMS = metadataNumber(snapshot?.position);
+				const remainingMS = metadataNumber(snapshot?.remaining_ms);
+				if (positionMS === null || remainingMS === null || remainingMS < 0) {
+					return null;
+				}
+				return Math.max(0, positionMS + remainingMS);
+			};
+
+			const playableDurationMS = (song, snapshot) => {
+				let total = metadataNumber(song?.duration) || 0;
+				const envelope = envelopeDurationMS(snapshot);
+				if (envelope !== null && envelope > 0) {
+					total = envelope;
+				}
+				const sil = song?.silence;
+				if (sil) {
+					const start = metadataNumber(sil.silence_start_ms ?? sil.silence_start);
+					let end = metadataNumber(sil.silence_end_ms ?? sil.silence_end);
+					if (end !== null && total > 0 && end > total) {
+						end = total;
+					}
+					if (
+						start !== null &&
+						end !== null &&
+						start > 0 &&
+						end > start
+					) {
+						total = Math.max(total, end - start);
+					}
+				}
+				return Math.max(0, total);
+			};
+
+			const heardMatchesServer = () => {
+				if (!streamConnected || !serverSnapshot?.playing) {
+					return true;
+				}
+				if (!currentMetadataSongKey || !serverSnapshot.songKey) {
+					return false;
+				}
+				return serverSnapshot.songKey === currentMetadataSongKey;
+			};
+
+			const applyTrackDurationMS = (durationMS) => {
+				if (durationMS !== null && durationMS > 0) {
+					trackDurationMS = durationMS;
+					if (trackDurationMS > 0 && trackPositionMS > trackDurationMS) {
+						trackPositionMS = trackDurationMS;
+					}
+				}
+			};
+
+			const resetTrackClockForSong = (positionMS) => {
+				trackPositionMS = Math.max(0, positionMS ?? 0);
+				trackClockStartedAt = audioElement.paused ? 0 : performance.now();
 			};
 
 			const audioBufferAheadMS = (audio) => {
@@ -676,7 +736,7 @@
 
 			const reconcileClientClockFromServer = () => {
 				// Nudge the metadata clock toward /playing without seeking audio.
-				if (!streamConnected || !serverSnapshot?.playing) {
+				if (!streamConnected || !serverSnapshot?.playing || !heardMatchesServer()) {
 					return;
 				}
 				if (serverSnapshot.songKey !== currentMetadataSongKey) {
@@ -688,8 +748,7 @@
 				if (driftMS < 1500 || driftMS > 60000) {
 					return;
 				}
-				trackPositionMS = serverPos;
-				trackClockStartedAt = audioElement.paused ? 0 : performance.now();
+				resetTrackClockForSong(serverPos);
 			};
 
 			const extrapolateServerPositionMS = (snapshot) => {
@@ -902,12 +961,19 @@
 				const positionMS = metadataNumber(metadata.POSITION || metadata.position);
 				const songKey = metadataSongKey(metadata);
 				const songChanged = songKey !== currentMetadataSongKey;
-				currentMetadataSongKey = songKey;
-				if (durationMS !== null && durationMS > 0) {
-					trackDurationMS = durationMS;
-				}
-				if (positionMS !== null && positionMS >= 0) {
-					applyClientTrackPosition(positionMS, { allowBackward: songChanged });
+				if (songChanged) {
+					currentMetadataSongKey = songKey;
+					trackDurationMS = durationMS !== null && durationMS > 0 ? durationMS : 0;
+					if (positionMS !== null && positionMS >= 0) {
+						resetTrackClockForSong(positionMS);
+					} else {
+						resetTrackClockForSong(0);
+					}
+				} else {
+					applyTrackDurationMS(durationMS);
+					if (positionMS !== null && positionMS >= 0) {
+						applyClientTrackPosition(positionMS, { allowBackward: false });
+					}
 				}
 				if (songChanged) {
 					pollServerClock();
@@ -1165,7 +1231,7 @@
 				`epochs client=${clientSongEpoch ?? "?"} server=${serverSnapshot?.songEpoch ?? "?"}`,
 			].join(" · ");
 			fillElement.style.width = trackDurationMS > 0
-				? `${(positionMS / trackDurationMS) * 100}%`
+				? `${Math.min(100, (positionMS / trackDurationMS) * 100)}%`
 				: "0";
 			playButton.hidden = !audioElement.paused;
 			playButton.setAttribute("aria-label", audioElement.paused ? "Play" : "Pause");
