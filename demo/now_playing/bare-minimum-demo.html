@@ -133,6 +133,14 @@
 				min-width: 6rem;
 			}
 
+			.lag-debug {
+				margin-top: 0.35rem;
+				color: var(--muted);
+				font: 0.75rem/1.45 ui-monospace, SFMono-Regular, Menlo, monospace;
+				text-align: center;
+				white-space: pre-wrap;
+			}
+
 			.current-time-label {
 				color: var(--text);
 				font-weight: 600;
@@ -205,7 +213,7 @@
 			}
 
 			.metadata-info .time {
-				width: 6rem;
+				width: 7.5rem;
 				padding-right: 0.75rem;
 				color: var(--muted);
 				text-align: right;
@@ -319,21 +327,78 @@
 			let trackAnchorMS = 0;
 			let trackClockStartedAt = 0;
 			let boundaryLagMS = 0;
+			let currentMetadataSongKey = "";
+			let clientSongEpoch = null;
+			let serverSnapshot = null;
 
-			const formatTime = (seconds = 0) =>
-				new Date(Math.max(0, Number(seconds) || 0) * 1000)
-					.toISOString()
-					.substr(14, 8);
+			const extrapolateServerPositionMS = (snapshot) => {
+				if (!snapshot) {
+					return 0;
+				}
+				return snapshot.positionMS + (performance.now() - snapshot.receivedAt);
+			};
+
+			const updateServerSnapshot = (snapshot) => {
+				const positionMS = metadataNumber(snapshot?.position);
+				const serverUptimeMS = metadataNumber(snapshot?.server_uptime);
+				if (positionMS === null || serverUptimeMS === null) {
+					return;
+				}
+				serverSnapshot = {
+					playing: Boolean(snapshot.playing),
+					positionMS,
+					serverUptimeMS,
+					receivedAt: performance.now(),
+					songEpoch: metadataNumber(snapshot?.song_epoch),
+					songKey: playingSongKey(snapshot.current),
+				};
+				if (serverSnapshot.songKey === currentMetadataSongKey) {
+					clientSongEpoch = serverSnapshot.songEpoch;
+				}
+			};
+
+			const streamLagMS = (audio) => {
+				if (!serverSnapshot?.playing || !audio || audio.paused) {
+					return 0;
+				}
+				const clientPositionMS = currentTrackPositionMS(audio);
+				if (serverSnapshot.songKey === currentMetadataSongKey) {
+					return Math.max(
+						0,
+						extrapolateServerPositionMS(serverSnapshot) - clientPositionMS,
+					);
+				}
+				if (
+					clientSongEpoch !== null &&
+					serverSnapshot.songEpoch === clientSongEpoch + 1 &&
+					trackDurationMS > 0
+				) {
+					return Math.max(
+						0,
+						trackDurationMS -
+						clientPositionMS +
+						extrapolateServerPositionMS(serverSnapshot),
+					);
+				}
+				return 0;
+			};
+
+			// Format: HH:MM:SS.S (or MM:SS.S for less than 1 hour)
+			const formatStreamClock = (seconds) => {
+				const total = Math.max(0, Number(seconds) || 0);
+				const hours = Math.floor(total / 3600);
+				const minutes = Math.floor((total % 3600) / 60);
+				const secs = (total % 60).toFixed(1).padStart(4, "0");
+				if (hours > 0) {
+					return `${String(hours).padStart(2, "0")}:${String(minutes).padStart(2, "0")}:${secs}`;
+				}
+				return `${String(minutes).padStart(2, "0")}:${secs}`;
+			};
 
 			const formatLagSeconds = (milliseconds) =>
 				`${(Math.max(0, Number(milliseconds) || 0) / 1000).toFixed(1)}s`;
 
-			const formatListeningClock = (seconds) => {
-				const total = Math.max(0, Number(seconds) || 0);
-				const minutes = Math.floor(total / 60);
-				const remaining = (total % 60).toFixed(1).padStart(4, "0");
-				return `${minutes}:${remaining}`;
-			};
+			const formatListeningClock = formatStreamClock;
 
 			const formatTrackTime = (seconds) => {
 				const total = Math.max(0, Math.floor(Number(seconds) || 0));
@@ -472,7 +537,9 @@
 					if (!response.ok) {
 						return;
 					}
-					renderPlayingQueue(await response.json());
+					const snapshot = await response.json();
+					updateServerSnapshot(snapshot);
+					renderPlayingQueue(snapshot);
 				} catch {
 					// Non-goradio endpoints have no /playing snapshot.
 				}
@@ -489,6 +556,7 @@
 						return;
 					}
 					const snapshot = await response.json();
+					updateServerSnapshot(snapshot);
 					const song = songFromPlayingSnapshot(snapshot, metadata);
 					if (!song || playingSongKey(song) !== metadataSongKey(metadata)) {
 						return;
@@ -630,7 +698,7 @@
 					icecastMetadataPlayer.metadataQueue.reduce(
 						(acc, { metadata, timestampOffset }) =>
 							acc +
-							`<tr><td class="time">${formatTime(timestampOffset)}</td>` +
+							`<tr><td class="time">${formatStreamClock(timestampOffset)}</td>` +
 							`<td class="metadata"><pre class="metadata">${formatMetadata(
 								parseStreamMetadata(metadata),
 							)}</pre></td></tr>`,
@@ -640,6 +708,7 @@
 
 			const onMetadata = (metadata) => {
 				metadata = parseStreamMetadata(metadata);
+				currentMetadataSongKey = metadataSongKey(metadata);
 				applyMetadataPlayback(metadata);
 				recordBoundaryLag();
 				renderNowPlaying(metadata);
@@ -687,7 +756,7 @@
 				<div class="current-time">
 					<div class="current-time-item">
 						<div class="current-time-label">Current Time</div>
-						<div class="current-time-value" id="listeningTime">0:00.0</div>
+						<div class="current-time-value" id="listeningTime">00:00.0</div>
 					</div>
 					<div class="current-time-item">
 						<div class="current-time-label">Lag</div>
@@ -698,6 +767,7 @@
 						<div class="current-time-value" id="bufferTime">0.0s</div>
 					</div>
 				</div>
+				<div class="lag-debug" id="lagDebug"></div>
 				<pre id="metadata" class="metadata"></pre>
 				<table>
 					<tbody id="streamMetadataQueue"></tbody>
@@ -722,6 +792,7 @@
 		const listeningTimeElement = document.getElementById("listeningTime");
 		const lagTimeElement = document.getElementById("lagTime");
 		const bufferTimeElement = document.getElementById("bufferTime");
+		const lagDebugElement = document.getElementById("lagDebug");
 		metadataEl = document.getElementById("metadata");
 		metadataQueueEl = document.getElementById("metadataQueue");
 		streamMetadataQueueEl = document.getElementById("streamMetadataQueue");
@@ -735,6 +806,9 @@
 			trackAnchorMS = 0;
 			trackClockStartedAt = 0;
 			boundaryLagMS = 0;
+			currentMetadataSongKey = "";
+			clientSongEpoch = null;
+			serverSnapshot = null;
 			icecastMetadataPlayer = new IcecastMetadataPlayer(endpoint.value, {
 				audioElement,
 				onMetadata,
@@ -771,13 +845,28 @@
 				listeningMS += performance.now() - listeningStartedAt;
 			}
 
+			const bufferMS = audioBufferAheadMS(audioElement);
+			const serverLagMS = streamLagMS(audioElement);
+			let serverPositionMS = 0;
+			let sameSong = false;
+			if (serverSnapshot?.playing && !audioElement.paused) {
+				sameSong = serverSnapshot.songKey === currentMetadataSongKey;
+				serverPositionMS = extrapolateServerPositionMS(serverSnapshot);
+			}
+
 			elapsedElement.textContent = formatTrackTime(positionMS / 1000);
 			durationElement.textContent = formatTrackTime(trackDurationMS / 1000);
 			listeningTimeElement.textContent = formatListeningClock(listeningMS / 1000);
 			lagTimeElement.textContent = formatLagSeconds(boundaryLagMS);
-			bufferTimeElement.textContent = formatLagSeconds(
-				audioBufferAheadMS(audioElement),
-			);
+			bufferTimeElement.textContent = formatLagSeconds(bufferMS);
+			lagDebugElement.textContent = [
+				`server ${(serverPositionMS / 1000).toFixed(1)}s`,
+				`client ${(positionMS / 1000).toFixed(1)}s`,
+				`buffer ${(bufferMS / 1000).toFixed(1)}s`,
+				`server lag ${(serverLagMS / 1000).toFixed(1)}s`,
+				sameSong ? "same song" : "song mismatch",
+				`epochs client=${clientSongEpoch ?? "?"} server=${serverSnapshot?.songEpoch ?? "?"}`,
+			].join(" · ");
 			fillElement.style.width =
 				trackDurationMS > 0
 					? `${Math.min(100, (positionMS / trackDurationMS) * 100)}%`
@@ -793,6 +882,34 @@
 
 		startPlayingArtwork(endpoint.value);
 		getIcecastMetadataPlayer();
+		void refreshPlayingQueue();
+		window.debugStreamLag = () => ({
+			audio: {
+				paused: audioElement.paused,
+				readyState: audioElement.readyState,
+				currentTime: audioElement.currentTime,
+				bufferAheadMS: audioBufferAheadMS(audioElement),
+				buffered: [...Array(audioElement.buffered.length)].map((_, i) => [
+					audioElement.buffered.start(i),
+					audioElement.buffered.end(i),
+				]),
+			},
+			client: {
+				positionMS: currentTrackPositionMS(audioElement),
+				durationMS: trackDurationMS,
+				songKey: currentMetadataSongKey,
+				songEpoch: clientSongEpoch,
+				boundaryLagMS,
+			},
+			server: serverSnapshot && {
+				positionMS: extrapolateServerPositionMS(serverSnapshot),
+				snapshotPositionMS: serverSnapshot.positionMS,
+				songKey: serverSnapshot.songKey,
+				songEpoch: serverSnapshot.songEpoch,
+				playing: serverSnapshot.playing,
+			},
+			player: icecastMetadataPlayer,
+		});
 		setInterval(() => {
 			void refreshPlayingQueue();
 		}, 15000);
@@ -803,7 +920,7 @@
 
 		coverElement.addEventListener("click", () => {
 			if (audioElement.paused) {
-				audioElement.play().catch(() => {});
+				audioElement.play().catch(() => { });
 				return;
 			}
 			audioElement.pause();
@@ -835,6 +952,9 @@
 			document.getElementById("byline").textContent = "";
 			metadataEl.innerHTML = "";
 			boundaryLagMS = 0;
+			currentMetadataSongKey = "";
+			clientSongEpoch = null;
+			serverSnapshot = null;
 			streamMetadataQueueEl.innerHTML = "";
 			metadataQueueEl.replaceChildren();
 			metadataArtworkEl.hidden = true;
