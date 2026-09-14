@@ -163,31 +163,27 @@ func TestPublishPaceMatchesByteRateForFullChunk(t *testing.T) {
 	}
 }
 
-// TestPublishPaceForFormatUsesByteRate verifies Opus, MP3, and AAC wait on
-// sent bytes at the configured kbps, not parsed frame or granule duration.
-func TestPublishPaceForFormatUsesByteRate(t *testing.T) {
+// TestPublishPaceForFormatUsesParsedDuration waits the audible length of the
+// published chunk so Ogg-Opus overhead cannot starve the decoder.
+func TestPublishPaceForFormatUsesParsedDuration(t *testing.T) {
 	parsed := 980 * time.Millisecond
 	publishedBytes := 24000
 	chunkSize := 24000
 	for _, format := range []atypes.Format{atypes.FormatOPUS, atypes.FormatMP3, atypes.FormatAAC} {
 		got := publishPaceForFormat(format, parsed, publishedBytes, chunkSize)
-		if got != time.Second {
-			t.Fatalf("%s pace = %s, want 1s for 24000 bytes at 192kbps", format, got)
+		if got != parsed {
+			t.Fatalf("%s pace = %s, want parsed %s", format, got, parsed)
 		}
 	}
 }
 
-// TestWirePaceAfterPublishUsesPublishedBytes waits for sent size at kbps even
-// when parsed duration is zero (OpusHead/OpusTags).
-func TestWirePaceAfterPublishUsesPublishedBytes(t *testing.T) {
+// TestWirePaceAfterPublishFallsBackToByteRate uses configured kbps when a
+// publish has no timestamps, such as OpusHead/OpusTags.
+func TestWirePaceAfterPublishFallsBackToByteRate(t *testing.T) {
 	const chunkSize = 24000
-	got := wirePaceAfterPublish(chunkSize, chunkSize)
+	got := wirePaceAfterPublish(0, chunkSize, chunkSize)
 	if got != time.Second {
-		t.Fatalf("pace = %s, want 1s for 24000 bytes at 192kbps", got)
-	}
-	half := wirePaceAfterPublish(chunkSize/2, chunkSize)
-	if half != 500*time.Millisecond {
-		t.Fatalf("half-chunk pace = %s, want 500ms", half)
+		t.Fatalf("header-only pace = %s, want 1s byte-rate", got)
 	}
 }
 

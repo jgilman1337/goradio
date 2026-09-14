@@ -128,14 +128,15 @@ func (s *Station) runStreamWorker() {
 		}
 
 		// FFmpeg encodes as fast as the CPU allows. After a chunk reaches
-		// listeners, wait wall-clock time for those bytes at the configured
-		// kbps (192 kbps → 192 kilobits per second). Reads that yield no
-		// listener bytes, including incomplete Opus pages, do not wait.
+		// listeners, wait the audible duration of those bytes so the decoder
+		// is fed at 1×. Configured kbps is the encoder target; Ogg-Opus
+		// container overhead is extra listener bytes in the same wall second.
+		// playhead_clock_rate scales that wait. Unpublished reads do not wait.
 		n, err := io.ReadFull(source, buffer)
 		if n > 0 {
 			ok, parsed, publishedBytes := s.publishEncoded(buffer[:n], opusHeaders, &clock)
 			if ok && publishedBytes > 0 {
-				wirePace := wirePaceAfterPublish(publishedBytes, s.Stream.ChunkSize())
+				wirePace := wirePaceAfterPublish(parsed, publishedBytes, s.Stream.ChunkSize())
 				wirePace = scaleWirePace(wirePace, s.playheadClockRate())
 				published = true
 				if parsed > 0 {

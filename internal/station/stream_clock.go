@@ -207,24 +207,26 @@ func (c *streamClock) publishedDuration(format atypes.Format, encoded []byte) ti
 }
 
 // publishPace is the wall-clock wait after sending publishedBytes at the
-// configured kbps. It does not use parsed frame or granule duration.
+// configured kbps. Used when a publish has no parsed timestamps.
 func publishPace(publishedBytes, chunkSize int) time.Duration {
 	return publishedChunkPace(publishedBytes, chunkSize)
 }
 
 // wirePaceAfterPublish is the wall-clock slot after FFmpeg bytes reach
-// listeners. AAC, MP3, and Opus all wait publishedBytes / (bitrate/8) so a
-// 192 kbps station sends 192 kilobits per wall second. Callers skip this
-// when a read produced no listener bytes.
-func wirePaceAfterPublish(publishedBytes, chunkSize int) time.Duration {
+// listeners. Parsed granule or frame duration is one second of decode time,
+// which fills client buffers at 1× even when Ogg-Opus container bytes exceed
+// b:a. Byte-rate is the fallback for header-only publishes.
+func wirePaceAfterPublish(parsed time.Duration, publishedBytes, chunkSize int) time.Duration {
+	if parsed > 0 {
+		return parsed
+	}
 	return publishPace(publishedBytes, chunkSize)
 }
 
 // publishPaceForFormat returns wire pacing for one successful publish.
-// Every format uses the configured kbps byte rate of the bytes that were
-// actually sent, not encoder-read size or parsed timestamps.
-func publishPaceForFormat(_ atypes.Format, _ time.Duration, publishedBytes, chunkSize int) time.Duration {
-	return wirePaceAfterPublish(publishedBytes, chunkSize)
+// Every format waits parsed audible time when timestamps exist.
+func publishPaceForFormat(_ atypes.Format, parsed time.Duration, publishedBytes, chunkSize int) time.Duration {
+	return wirePaceAfterPublish(parsed, publishedBytes, chunkSize)
 }
 
 // scaleWirePace applies playhead_clock_rate to a nominal kbps wait.

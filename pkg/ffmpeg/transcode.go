@@ -123,7 +123,7 @@ func transcodeKwArgs(source *Metadata, opts TranscodeOptions) (ffmpeggo.KwArgs, 
 		"flags":            "+bitexact",
 		"fflags":           "+bitexact",
 		"c:a":              codec,
-		"b:a":              fmt.Sprintf("%dk", bitrate),
+		"b:a":              fmt.Sprintf("%dk", encoderBitrate(opts.Format, bitrate)),
 		"ar":               sampleRate,
 		"f":                muxer,
 		"ss":               formatSeconds(start),
@@ -135,7 +135,42 @@ func transcodeKwArgs(source *Metadata, opts TranscodeOptions) (ffmpeggo.KwArgs, 
 	if opts.Format == atypes.FormatMP3 {
 		kwargs["id3v2_version"] = 4
 	}
+	applyConstantBitrate(kwargs, opts.Format, bitrate)
 	return kwargs, nil
+}
+
+// encoderBitrate is the -b:a value passed to FFmpeg. MP3 and Opus honor
+// the station kbps. Native AAC treats b:a as a quality hint and writes
+// about 90% of that number, so we ask for more and land on station rate.
+func encoderBitrate(format atypes.Format, stationKbps int) int {
+	if format == atypes.FormatAAC {
+		return (stationKbps*10 + 8) / 9
+	}
+	return stationKbps
+}
+
+// applyConstantBitrate forces CBR so listener bytes match the configured
+// kbps on the wall clock. VBR and bit-reservoir modes would make each
+// second of audio a different size and starve or overfill HTTP buffers.
+func applyConstantBitrate(kwargs ffmpeggo.KwArgs, format atypes.Format, bitrate int) {
+	rate := fmt.Sprintf("%dk", encoderBitrate(format, bitrate))
+	switch format {
+	case atypes.FormatMP3:
+		// ABR and the bit reservoir let lame steal bits across frames.
+		kwargs["abr"] = 0
+		kwargs["reservoir"] = 0
+	case atypes.FormatAAC:
+		// twoloop plus locked min/max/buf; b:a is already the compensated
+		// native-AAC target from encoderBitrate.
+		kwargs["aac_coder"] = "twoloop"
+		kwargs["minrate"] = rate
+		kwargs["maxrate"] = rate
+		kwargs["bufsize"] = rate
+	case atypes.FormatOPUS:
+		// libopus VBR overshoots b:a; CBR audio mode keeps the payload flat.
+		kwargs["application"] = "audio"
+		kwargs["vbr"] = "off"
+	}
 }
 
 // songMetadataArgs returns FFmpeg -metadata entries for listener-facing tags.

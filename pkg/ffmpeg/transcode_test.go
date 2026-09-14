@@ -69,6 +69,15 @@ func TestTranscodeKwArgsUsesSSAndTo(t *testing.T) {
 	if kwargs["fflags"] != "+bitexact" {
 		t.Fatalf("fflags = %v, want +bitexact", kwargs["fflags"])
 	}
+	if kwargs["id3v2_version"] != 4 {
+		t.Fatalf("id3v2_version = %v, want 4", kwargs["id3v2_version"])
+	}
+	if kwargs["abr"] != 0 {
+		t.Fatalf("abr = %v, want 0 (CBR)", kwargs["abr"])
+	}
+	if kwargs["reservoir"] != 0 {
+		t.Fatalf("reservoir = %v, want 0 (strict CBR)", kwargs["reservoir"])
+	}
 	meta, ok := kwargs["metadata"].([]string)
 	if !ok {
 		t.Fatalf("metadata = %v, want []string", kwargs["metadata"])
@@ -87,6 +96,63 @@ func TestTranscodeKwArgsUsesSSAndTo(t *testing.T) {
 	}
 	if durationMS != "169000" {
 		t.Fatalf("duration = %q, want 169000", durationMS)
+	}
+}
+
+// TestTranscodeKwArgsUsesCBRForAllFormats locks MP3, AAC, and Opus to
+// constant bitrate so listener bytes match the configured kbps.
+func TestTranscodeKwArgsUsesCBRForAllFormats(t *testing.T) {
+	source := &Metadata{Path: "track.mp3", Duration: time.Minute}
+
+	mp3, err := transcodeKwArgs(source, TranscodeOptions{
+		Format:     atypes.FormatMP3,
+		Bitrate:    atypes.Bitrate192,
+		SampleRate: atypes.SampleRate44100,
+	})
+	if err != nil {
+		t.Fatalf("mp3: %v", err)
+	}
+	if mp3["b:a"] != "192k" {
+		t.Fatalf("mp3 b:a = %v, want 192k", mp3["b:a"])
+	}
+	if mp3["abr"] != 0 || mp3["reservoir"] != 0 {
+		t.Fatalf("mp3 abr=%v reservoir=%v, want 0,0", mp3["abr"], mp3["reservoir"])
+	}
+
+	aac, err := transcodeKwArgs(source, TranscodeOptions{
+		Format:     atypes.FormatAAC,
+		Bitrate:    atypes.Bitrate192,
+		SampleRate: atypes.SampleRate44100,
+	})
+	if err != nil {
+		t.Fatalf("aac: %v", err)
+	}
+	if aac["b:a"] != "214k" {
+		t.Fatalf("aac b:a = %v, want 214k (native AAC compensation for 192)", aac["b:a"])
+	}
+	if aac["aac_coder"] != "twoloop" {
+		t.Fatalf("aac_coder = %v, want twoloop", aac["aac_coder"])
+	}
+	if aac["minrate"] != "214k" || aac["maxrate"] != "214k" || aac["bufsize"] != "214k" {
+		t.Fatalf("aac min/max/buf = %v/%v/%v, want 214k", aac["minrate"], aac["maxrate"], aac["bufsize"])
+	}
+
+	opus, err := transcodeKwArgs(source, TranscodeOptions{
+		Format:     atypes.FormatOPUS,
+		Bitrate:    atypes.Bitrate192,
+		SampleRate: atypes.SampleRate48000,
+	})
+	if err != nil {
+		t.Fatalf("opus: %v", err)
+	}
+	if opus["b:a"] != "192k" {
+		t.Fatalf("opus b:a = %v, want 192k", opus["b:a"])
+	}
+	if opus["vbr"] != "off" {
+		t.Fatalf("opus vbr = %v, want off", opus["vbr"])
+	}
+	if opus["application"] != "audio" {
+		t.Fatalf("opus application = %v, want audio", opus["application"])
 	}
 }
 
@@ -251,6 +317,12 @@ func TestTranscodeKwArgsRejectsCopy(t *testing.T) {
 	}
 	if kwargs["f"] != "opus" {
 		t.Fatalf("f = %v, want opus", kwargs["f"])
+	}
+	if kwargs["vbr"] != "off" {
+		t.Fatalf("vbr = %v, want off", kwargs["vbr"])
+	}
+	if kwargs["application"] != "audio" {
+		t.Fatalf("application = %v, want audio", kwargs["application"])
 	}
 	if kwargs["ar"] != 48000 {
 		t.Fatalf("ar = %v, want 48000 (libopus cannot encode 44100)", kwargs["ar"])

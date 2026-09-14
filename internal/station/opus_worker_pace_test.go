@@ -12,8 +12,8 @@ import (
 )
 
 // TestOpusWorkerLoopPaceMatchesMP3 simulates runStreamWorker publish + pace.
-// After FFmpeg produces bytes, listeners are filled at the configured kbps
-// wall-clock rate. Incomplete Opus pages that are not sent do not wait.
+// Listener buffers are filled at 1× decoded audio. Incomplete Opus pages that
+// are not sent do not wait.
 func TestOpusWorkerLoopPaceMatchesMP3(t *testing.T) {
 	path := firstDemoMP3(t)
 	meta, err := ffmpeg.Analyze(path, nil)
@@ -25,7 +25,7 @@ func TestOpusWorkerLoopPaceMatchesMP3(t *testing.T) {
 	}
 
 	const chunkSize = 192000 / 8
-	runFormat := func(format atypes.Format, usePreamble bool) (published int, skipped int, elapsed time.Duration) {
+	runFormat := func(format atypes.Format, usePreamble bool) (parsed time.Duration, skipped int, elapsed time.Duration) {
 		sampleRate := atypes.SampleRate("44100")
 		if format == atypes.FormatOPUS {
 			sampleRate = atypes.SampleRate("48000")
@@ -55,12 +55,14 @@ func TestOpusWorkerLoopPaceMatchesMP3(t *testing.T) {
 		buf := make([]byte, chunkSize)
 		publishes := 0
 		start := time.Now()
+		var granule uint64
 		for publishes < 12 {
 			n, err := io.ReadFull(reader, buf)
 			if n == 0 {
 				break
 			}
 			publishedBytes := 0
+			chunkParsed := time.Duration(0)
 			if usePreamble {
 				headers, body := preamble.Feed(buf[:n])
 				publish := body
@@ -71,15 +73,17 @@ func TestOpusWorkerLoopPaceMatchesMP3(t *testing.T) {
 					skipped++
 				} else {
 					publishedBytes = len(publish)
+					chunkParsed = stream.EncodedAudioDuration(format, body, &granule)
 					publishes++
 				}
 			} else {
 				publishedBytes = n
+				chunkParsed = stream.EncodedAudioDuration(format, buf[:n], nil)
 				publishes++
 			}
 			if publishedBytes > 0 {
-				published += publishedBytes
-				st.paceAfterPublish(&clock, wirePaceAfterPublish(publishedBytes, chunkSize))
+				parsed += chunkParsed
+				st.paceAfterPublish(&clock, wirePaceAfterPublish(chunkParsed, publishedBytes, chunkSize))
 			}
 			if err == io.ErrUnexpectedEOF {
 				break
@@ -88,20 +92,18 @@ func TestOpusWorkerLoopPaceMatchesMP3(t *testing.T) {
 				t.Fatalf("ReadFull: %v", err)
 			}
 		}
-		return published, skipped, time.Since(start)
+		return parsed, skipped, time.Since(start)
 	}
 
-	mp3Pub, mp3Skip, mp3Elapsed := runFormat(atypes.FormatMP3, false)
-	opusPub, opusSkip, opusElapsed := runFormat(atypes.FormatOPUS, true)
+	mp3Parsed, mp3Skip, mp3Elapsed := runFormat(atypes.FormatMP3, false)
+	opusParsed, opusSkip, opusElapsed := runFormat(atypes.FormatOPUS, true)
 
-	mp3Rate := float64(mp3Pub) / mp3Elapsed.Seconds()
-	opusRate := float64(opusPub) / opusElapsed.Seconds()
-	t.Logf("MP3: published=%d skipped=%d elapsed=%s rate=%.0f", mp3Pub, mp3Skip, mp3Elapsed.Round(time.Millisecond), mp3Rate)
-	t.Logf("Opus: published=%d skipped=%d elapsed=%s rate=%.0f", opusPub, opusSkip, opusElapsed.Round(time.Millisecond), opusRate)
+	mp3Rate := mp3Parsed.Seconds() / mp3Elapsed.Seconds()
+	opusRate := opusParsed.Seconds() / opusElapsed.Seconds()
+	t.Logf("MP3: parsed=%s skipped=%d elapsed=%s rate=%.3f", mp3Parsed.Round(time.Millisecond), mp3Skip, mp3Elapsed.Round(time.Millisecond), mp3Rate)
+	t.Logf("Opus: parsed=%s skipped=%d elapsed=%s rate=%.3f", opusParsed.Round(time.Millisecond), opusSkip, opusElapsed.Round(time.Millisecond), opusRate)
 
-	const minRate = float64(chunkSize) * 0.95
-	const maxRate = float64(chunkSize) * 1.05
-	if opusRate < minRate || opusRate > maxRate {
-		t.Fatalf("Opus rate=%.0f bytes/s, want %d±5%% (MP3=%.0f)", opusRate, chunkSize, mp3Rate)
+	if opusRate < 0.90 || opusRate > 1.10 {
+		t.Fatalf("Opus audible rate=%.3f, want ~1.0 (MP3=%.3f skipped=%d)", opusRate, mp3Rate, opusSkip)
 	}
 }
