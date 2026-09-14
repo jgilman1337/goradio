@@ -1,0 +1,17 @@
+{
+	"prettier.prettierPath": "${workspaceFolder}/public/node_modules/prettier",
+	"prettier.configPath": "${workspaceFolder}/public/.prettierrc",
+	"prettier.ignorePath": "${workspaceFolder}/public/.prettierignore",
+	"[html]": {
+		"editor.defaultFormatter": "esbenp.prettier-vscode",
+		"editor.formatOnSave": true
+	},
+	"[css]": {
+		"editor.defaultFormatter": "esbenp.prettier-vscode",
+		"editor.formatOnSave": true
+	},
+	"[javascript]": {
+		"editor.defaultFormatter": "esbenp.prettier-vscode",
+		"editor.formatOnSave": true
+	}
+}
