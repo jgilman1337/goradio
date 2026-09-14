@@ -403,6 +403,7 @@
 			let boundaryPrefillOwnPause = false;
 			let currentMetadataSongKey = "";
 			let heardSongKey = "";
+			let lastArtworkDisplayKey = "";
 			let lastHeardMetadata = null;
 			let clientSongEpoch = null;
 			let serverSnapshot = null;
@@ -498,9 +499,51 @@
 
 			const metadataSongKey = (metadata) =>
 				metadata?.PATH ||
+				metadata?.path ||
 				metadata?.FILENAME ||
-				metadata?.StreamTitle ||
-				[metadata?.ARTIST, metadata?.TITLE].filter(Boolean).join("\0");
+				metadata?.filename ||
+				[metadata?.ARTIST || metadata?.artist, metadata?.TITLE || metadata?.title]
+					.filter(Boolean)
+					.join("\0") ||
+				metadata?.StreamTitle;
+
+			const metadataDisplayKey = (metadata) =>
+				[metadata?.ARTIST || metadata?.artist, metadata?.TITLE || metadata?.title]
+					.filter(Boolean)
+					.join("\0");
+
+			const metadataMatchesSong = (song, metadata) => {
+				if (!song || !metadata) {
+					return false;
+				}
+				const path =
+					metadata.PATH ||
+					metadata.path ||
+					metadata.FILENAME ||
+					metadata.filename;
+				if (path) {
+					if (song.path === path || song.filename === path) {
+						return true;
+					}
+					if (song.path?.endsWith(path) || path.endsWith(song.path || "")) {
+						return true;
+					}
+				}
+				const title = metadata.TITLE || metadata.title;
+				const artist = metadata.ARTIST || metadata.artist;
+				if (title && song.title === title) {
+					if (!artist || song.artist === artist) {
+						return true;
+					}
+				}
+				const split = splitStreamTitle(metadata.StreamTitle);
+				if (split?.TITLE && song.title === split.TITLE) {
+					if (!split.ARTIST || song.artist === split.ARTIST) {
+						return true;
+					}
+				}
+				return playingSongKey(song) === metadataSongKey(metadata);
+			};
 
 			const splitStreamTitle = (streamTitle) => {
 				if (typeof streamTitle !== "string" || streamTitle.includes("='")) {
@@ -622,6 +665,7 @@
 					return;
 				}
 				lastHeardMetadata = metadata;
+				lastArtworkDisplayKey = metadataDisplayKey(metadata);
 				if (displayIsTransitional()) {
 					renderNowPlaying(metadata);
 				}
@@ -740,30 +784,52 @@
 					...(snapshot?.queue?.previous || []),
 					...(snapshot?.queue?.next || []),
 				].filter(Boolean);
-				const path = metadata?.PATH || metadata?.FILENAME;
+				const path =
+					metadata?.PATH ||
+					metadata?.path ||
+					metadata?.FILENAME ||
+					metadata?.filename;
 				if (path) {
 					const match = songs.find(
 						(song) =>
 							song.path === path ||
 							song.filename === path ||
 							song.path?.endsWith(path) ||
-							song.filename === metadata?.FILENAME,
+							path.endsWith(song.path || "") ||
+							song.filename === metadata?.FILENAME ||
+							song.filename === metadata?.filename,
 					);
 					if (match) {
 						return match;
 					}
 				}
-				const title = metadata?.TITLE;
+				const title = metadata?.TITLE || metadata?.title;
+				const artist = metadata?.ARTIST || metadata?.artist;
 				if (title) {
-					const match = songs.find((song) => song.title === title);
+					const match = songs.find(
+						(song) =>
+							song.title === title &&
+							(!artist || song.artist === artist),
+					);
 					if (match) {
 						return match;
 					}
 				}
-				return null;
+				const split = splitStreamTitle(metadata?.StreamTitle);
+				if (split?.TITLE) {
+					const match = songs.find(
+						(song) =>
+							song.title === split.TITLE &&
+							(!split.ARTIST || song.artist === split.ARTIST),
+					);
+					if (match) {
+						return match;
+					}
+				}
+				return songs.find((song) => metadataMatchesSong(song, metadata)) || null;
 			};
 
-			const refreshPlayingQueue = async () => {
+			const fetchPlayingArtworkOnSongChange = async (metadata) => {
 				const playingURL = playingURLFromListen(playingArtworkEndpoint);
 				if (!playingURL) {
 					return;
@@ -774,56 +840,13 @@
 						return;
 					}
 					const snapshot = await response.json();
+					if (streamSession) {
+						streamSession.snapshot = snapshot;
+					}
 					updateServerSnapshot(snapshot);
 					renderPlayingQueue(snapshot);
-					if (streamSession?.profile?.isOgg) {
-						const bootstrap = metadataFromPlayingSnapshot(snapshot);
-						const songKey = playingSongKey(snapshot?.current);
-						const songEpoch = metadataNumber(snapshot?.song_epoch);
-						const positionMS = metadataNumber(snapshot?.position);
-						const durationMS = metadataNumber(snapshot?.duration);
-						if (durationMS !== null && durationMS > 0) {
-							trackDurationMS = durationMS;
-						}
-						const songChanged =
-							bootstrap &&
-							songKey &&
-							(songKey !== heardSongKey ||
-								(songEpoch !== null &&
-									clientSongEpoch !== null &&
-									songEpoch !== clientSongEpoch));
-						if (songChanged) {
-							applyMetadataPlayback(bootstrap);
-							lastHeardMetadata = bootstrap;
-							currentMetadataSongKey = songKey;
-							if (songEpoch !== null) {
-								clientSongEpoch = songEpoch;
-							}
-							renderNowPlaying(bootstrap);
-							void pullPlayingArtwork(bootstrap);
-						} else if (positionMS !== null && positionMS >= 0 && !speakersActive) {
-							audioSongStartTime = -(positionMS / 1000);
-						}
-					}
-				} catch {
-					// Non-goradio endpoints have no /playing snapshot.
-				}
-			};
-
-			const pullPlayingArtwork = async (metadata) => {
-				const playingURL = playingURLFromListen(playingArtworkEndpoint);
-				if (!playingURL) {
-					return;
-				}
-				try {
-					const response = await fetch(playingURL, { cache: "no-store" });
-					if (!response.ok) {
-						return;
-					}
-					const snapshot = await response.json();
-					updateServerSnapshot(snapshot);
 					const song = songFromPlayingSnapshot(snapshot, metadata);
-					if (!song || playingSongKey(song) !== metadataSongKey(metadata)) {
+					if (!song || !metadataMatchesSong(song, metadata)) {
 						return;
 					}
 					const art = song?.artwork;
@@ -963,7 +986,7 @@
 					trackDurationMS = durationMS;
 				}
 				if (!songChanged) {
-					return;
+					return false;
 				}
 				heardSongKey = songKey;
 				if (usesAudioTimeline()) {
@@ -978,6 +1001,7 @@
 					trackAnchorMS = 0;
 					trackClockStartedAt = speakersActive ? performance.now() : 0;
 				}
+				return true;
 			};
 
 			const recordBoundaryLag = () => {
@@ -1041,16 +1065,26 @@
 				}
 				lastHeardMetadata = metadata;
 				currentMetadataSongKey = metadataSongKey(metadata);
-				applyMetadataPlayback(metadata);
+				const songChanged = applyMetadataPlayback(metadata);
+				const displayKey = metadataDisplayKey(metadata);
+				const artworkChanged =
+					Boolean(displayKey) && displayKey !== lastArtworkDisplayKey;
+				if (artworkChanged) {
+					lastArtworkDisplayKey = displayKey;
+				}
 				recordBoundaryLag();
-				if (typeof startupHoldPending !== "undefined" && startupHoldPending) {
+				const holding =
+					typeof startupHoldPending !== "undefined" && startupHoldPending;
+				if ((songChanged || artworkChanged) && !holding) {
+					displayedArtworkKey = "";
+					void fetchPlayingArtworkOnSongChange(metadata);
+				}
+				if (holding) {
 					onMetadataEnqueue();
 					return;
 				}
 				renderNowPlaying(metadata);
 				onMetadataEnqueue();
-				void pullPlayingArtwork(metadata);
-				void refreshPlayingQueue();
 			};
 
 			const audioBufferAheadMS = (audio) => {
@@ -1246,9 +1280,9 @@
 				</dd>
 				<dt>Up next tiles</dt>
 				<dd>
-					From <code>/playing</code> queue only (station scheduling).
-					“Buffered ahead” ICY table shows metadata blocks downloaded but
-					not yet reached in playback — a separate queue from Up next.
+					From <code>/playing</code> queue, refreshed once per ICY song
+					change (artwork fetch). “Buffered ahead” ICY table shows metadata
+					blocks downloaded but not yet reached in playback.
 				</dd>
 			</dl>
 
@@ -1818,7 +1852,6 @@
 
 		startPlayingArtwork(endpoint.value);
 		void rebuildIcecastMetadataPlayer();
-		void refreshPlayingQueue();
 		window.debugStreamLag = () => ({
 			audio: {
 				paused: audioElement.paused,
@@ -1847,9 +1880,6 @@
 			player: icecastMetadataPlayer,
 			streamSession,
 		});
-		setInterval(() => {
-			void refreshPlayingQueue();
-		}, 3000);
 		requestAnimationFrame(tick);
 
 		coverElement.addEventListener("click", () => {
@@ -1912,6 +1942,7 @@
 			boundaryLagMS = 0;
 			currentMetadataSongKey = "";
 			heardSongKey = "";
+			lastArtworkDisplayKey = "";
 			audioSongStartTime = 0;
 			clientSongEpoch = null;
 			serverSnapshot = null;

@@ -218,10 +218,11 @@ func publishPace(publishedBytes, chunkSize int) time.Duration {
 	return publishedChunkPace(publishedBytes, chunkSize)
 }
 
-// publishPaceForFormat returns wire pacing for one publish. AAC, MP3, and Opus
-// all use the configured kbps byte rate so wall-clock delivery matches MP3/AAC.
-func publishPaceForFormat(_ atypes.Format, _ time.Duration, publishedBytes, chunkSize int) time.Duration {
-	return publishPace(publishedBytes, chunkSize)
+// publishPaceForFormat returns wire pacing for one ReadFull from the encoder.
+// AAC, MP3, and Opus all wait chunkSize bytes per wall second regardless of
+// whether Opus framing deferred a publish for incomplete Ogg pages.
+func publishPaceForFormat(_ atypes.Format, _ time.Duration, readBytes, chunkSize int) time.Duration {
+	return publishPace(readBytes, chunkSize)
 }
 
 // scaleWirePace adjusts a nominal realtime publish slot for the station
