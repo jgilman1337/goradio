@@ -210,19 +210,12 @@ func (c *streamClock) publishedDuration(format atypes.Format, encoded []byte) ti
 	}
 }
 
-// publishPace chooses how long to wait after a chunk is published. It follows
-// parsed frame duration when that is shorter than the nominal byte rate so
-// playback is not starved on ReadFull boundaries, and caps at the configured
-// kbps byte rate when parsing over-counts (for example AAC encoder priming).
-func publishPace(publishedBytes, chunkSize int, parsed time.Duration) time.Duration {
-	bytePace := publishedChunkPace(publishedBytes, chunkSize)
-	if parsed <= 0 {
-		return bytePace
-	}
-	if parsed < bytePace {
-		return parsed
-	}
-	return bytePace
+// publishPace returns how long to wait after publishedBytes reach listeners.
+// AAC, MP3, and Opus all pace at the configured kbps byte rate so wall-clock
+// delivery matches X/8 kilobytes per second regardless of parsed frame or
+// granule totals on ReadFull boundaries.
+func publishPace(publishedBytes, chunkSize int) time.Duration {
+	return publishedChunkPace(publishedBytes, chunkSize)
 }
 
 // scaleWirePace adjusts a nominal realtime publish slot for the station

@@ -498,3 +498,4 @@ func readStreamPrefix(t *testing.T, handler http.Handler, n int) []byte {
 func containsPrefix(b []byte, s string) bool {
 	return len(b) >= len(s) && string(b[:len(s)]) == s
 }
+

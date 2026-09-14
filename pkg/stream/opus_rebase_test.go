@@ -47,6 +47,22 @@ func TestRebaseOpusGranulesResetsOriginOnBOS(t *testing.T) {
 	}
 }
 
+// TestRebaseOpusGranulesStripsEmptyEOS verifies empty EOS pages never reach
+// the browser on a continuous /listen body.
+func TestRebaseOpusGranulesStripsEmptyEOS(t *testing.T) {
+	audio := makeOggPage(0, 960, 1, 2, []byte("audio"))
+	eos := makeOggPage(ogg.EOS, 1920, 1, 3, []byte(""))
+	clock := &opusJoinClock{}
+	got := rebaseOpusGranules(concat(audio, eos), clock)
+	pages := decodeAllPages(t, got)
+	if len(pages) != 1 {
+		t.Fatalf("pages = %d, want 1 (empty EOS stripped)", len(pages))
+	}
+	if pages[0].Type&ogg.EOS != 0 {
+		t.Fatal("EOS page was forwarded")
+	}
+}
+
 // TestRebaseOpusGranulesLeavesHeaderPagesAlone verifies granule-0 pages are
 // not rewritten before the first audio page.
 func TestRebaseOpusGranulesLeavesHeaderPagesAlone(t *testing.T) {

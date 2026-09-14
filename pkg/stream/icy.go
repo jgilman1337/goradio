@@ -62,11 +62,17 @@ func newICYWriter(dst io.Writer, interval int, current func() string, generation
 func (w *icyWriter) Write(p []byte) (int, error) {
 	if w.generation != nil {
 		if gen := w.generation(); gen != w.lastGeneration {
-			w.lastGeneration = gen
-			w.last = ""
-			if err := w.writeMeta(); err != nil {
-				return 0, err
+			// A brand-new /listen body starts on audio bytes. Emitting a metadata
+			// block before the first audio byte desyncs Icy-Metaint counting on
+			// containerized codecs (Ogg/Opus). Mid-stream generation bumps still
+			// flush metadata immediately so track changes are not delayed.
+			if w.lastGeneration != 0 || w.count > 0 {
+				w.last = ""
+				if err := w.writeMeta(); err != nil {
+					return 0, err
+				}
 			}
+			w.lastGeneration = gen
 		}
 	}
 	written := 0
@@ -106,7 +112,9 @@ func (w *icyWriter) Write(p []byte) (int, error) {
 func (w *icyWriter) writeMeta() error {
 	payload := w.current()
 	var block []byte
-	if payload == w.last {
+	if payload == "" {
+		block = []byte{0}
+	} else if payload == w.last {
 		// Unchanged title is a 0-length block so ICY clients stay in sync
 		// without re-parsing StreamTitle.
 		block = []byte{0}

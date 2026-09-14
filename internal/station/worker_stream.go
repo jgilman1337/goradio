@@ -128,15 +128,15 @@ func (s *Station) runStreamWorker() {
 		}
 
 		// Fill a bitrate-sized chunk so the HTTP queue still counts ~1s
-		// items. FFmpeg encodes as fast as the CPU allows; pacing after
-		// Publish uses parsed frame duration when shorter than the nominal byte
-		// rate, capped at kbps/8, on a fixed publish deadline schedule.
+		// items. FFmpeg encodes as fast as the CPU allows; every ReadFull is
+		// clocked at the configured kbps byte rate before the next read,
+		// regardless of output format or whether Opus headers were peeled off.
 		n, err := io.ReadFull(source, buffer)
 		if n > 0 {
-			ok, parsed := s.publishEncoded(buffer[:n], opusHeaders, &clock)
+			ok, parsed, publishedBytes := s.publishEncoded(buffer[:n], opusHeaders, &clock)
 			if ok {
 				published = true
-				wirePace := publishPace(n, s.Stream.ChunkSize(), parsed)
+				wirePace := publishPace(publishedBytes, s.Stream.ChunkSize())
 				wirePace = scaleWirePace(wirePace, s.playheadClockRate())
 				if parsed > 0 {
 					if s.Playhead != nil {
@@ -153,7 +153,9 @@ func (s *Station) runStreamWorker() {
 				s.skipUnplayable(source, errors.New("ffmpeg produced no audio"))
 			} else {
 				// Finish only after the encoder EOF so trailing frames are not
-				// dropped when the playhead reaches TotalLength first.
+				// dropped when the playhead reaches TotalLength first. Opus song
+				// boundaries use a new BOS page on the same HTTP body; EOS would
+				// stop HTML5 and other continuous listeners between tracks.
 				s.finishCurrentSong(source)
 			}
 			source = nil
@@ -176,15 +178,15 @@ func (s *Station) runStreamWorker() {
 }
 
 // publishEncoded sends one encoded chunk to listeners, extracting Opus headers first.
-// The duration is the audible length of the published body so the worker can
-// wait on the playhead instead of sleeping a fixed second per Read.
-func (s *Station) publishEncoded(chunk []byte, opusHeaders *stream.OpusPreamble, clock *streamClock) (bool, time.Duration) {
+// It returns whether any audio was published, the parsed audible duration of that
+// body, and how many encoded bytes reached listeners for wire-rate pacing.
+func (s *Station) publishEncoded(chunk []byte, opusHeaders *stream.OpusPreamble, clock *streamClock) (bool, time.Duration, int) {
 	format := s.Manifest.AudioStream.Format
 	// Opus needs Icecast-style header replay; FFmpeg already framed the Ogg
 	// pages but only wrote OpusHead/OpusTags at the start of this encode.
 	if format == atypes.FormatOPUS {
 		if opusHeaders == nil {
-			return false, 0
+			return false, 0, 0
 		}
 		headers, body := opusHeaders.Feed(chunk)
 		if headers != nil {
@@ -197,20 +199,20 @@ func (s *Station) publishEncoded(chunk []byte, opusHeaders *stream.OpusPreamble,
 			}
 		}
 		if len(body) == 0 {
-			return false, 0
+			return false, 0, 0
 		}
 		s.Stream.Publish(body)
 		if clock != nil {
-			return true, clock.publishedDuration(format, body)
+			return true, clock.publishedDuration(format, body), len(body)
 		}
-		return true, stream.EncodedAudioDuration(format, body, nil)
+		return true, stream.EncodedAudioDuration(format, body, nil), len(body)
 	}
 
 	s.Stream.Publish(chunk)
 	if clock != nil {
-		return true, clock.publishedDuration(format, chunk)
+		return true, clock.publishedDuration(format, chunk), len(chunk)
 	}
-	return true, stream.EncodedAudioDuration(format, chunk, nil)
+	return true, stream.EncodedAudioDuration(format, chunk, nil), len(chunk)
 }
 
 // finishCurrentSong closes the encoder and advances the queue after a full song.

@@ -83,7 +83,8 @@ func hasArtwork(art *ffmpeg.Artwork) bool {
 
 // ensureMetadata fills missing tags so every queued song has title, artist,
 // album, genre, year, track number, and Path. Title and artist prefer the
-// filename when those tags are empty; artist then falls back to "Unknown Artist".
+// filename when those tags are empty. "Artist - Title.ext" filenames are
+// split on the first " - "; otherwise artist falls back to "Unknown Artist".
 // Path is the full filesystem path. Filename is only the base name so HTTP
 // never repeats Path. Path and Filename are filled from whichever is set.
 func ensureMetadata(song *Song) {
@@ -96,19 +97,15 @@ func ensureMetadata(song *Song) {
 	if name := songFilename(song); name != "" {
 		song.Filename = name
 	}
+	filenameArtist, filenameTitle := metadataFromFilename(songFilename(song))
 	if missing(song.Title) {
-		if name := songFilename(song); name != "" {
-			title := strings.TrimSuffix(name, filepath.Ext(name))
-			if title == "" {
-				// Keep the full name when stripping the extension left nothing.
-				title = name
-			}
-			song.Title = title
+		if filenameTitle != "" {
+			song.Title = filenameTitle
 		}
 	}
 	if missing(song.Artist) {
-		if name := songFilename(song); name != "" {
-			song.Artist = name
+		if filenameArtist != "" {
+			song.Artist = filenameArtist
 		} else {
 			song.Artist = unknownArtist
 		}
@@ -125,6 +122,45 @@ func ensureMetadata(song *Song) {
 	if song.TrackNumber < 0 {
 		song.TrackNumber = 0
 	}
+}
+
+// metadataFromFilename derives listener-facing title and artist from a
+// filename when ID tags are missing. "Artist - Title.ext" is split on the
+// first " - ". Track-number prefixes like "07. " are stripped from titles.
+func metadataFromFilename(name string) (artist, title string) {
+	if name == "" {
+		return "", ""
+	}
+	// Drop the extension before parsing artist/title tokens.
+	base := strings.TrimSuffix(name, filepath.Ext(name))
+	if base == "" {
+		base = name
+	}
+	// Split "Artist - Title" filenames on the first separator.
+	parts := strings.SplitN(base, " - ", 2)
+	if len(parts) == 2 {
+		parsedArtist := strings.TrimSpace(parts[0])
+		parsedTitle := strings.TrimSpace(parts[1])
+		if parsedArtist != "" && parsedTitle != "" {
+			return parsedArtist, parsedTitle
+		}
+	}
+	return "", stripTrackNumberPrefix(base)
+}
+
+// stripTrackNumberPrefix removes a leading track-number prefix such as "07. ".
+func stripTrackNumberPrefix(value string) string {
+	dot := strings.Index(value, ". ")
+	if dot < 0 || dot > 3 {
+		return value
+	}
+	prefix := value[:dot]
+	for _, char := range prefix {
+		if char < '0' || char > '9' {
+			return value
+		}
+	}
+	return strings.TrimSpace(value[dot+2:])
 }
 
 // missing reports whether a metadata string is empty or only whitespace.

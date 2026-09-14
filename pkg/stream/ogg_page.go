@@ -108,6 +108,19 @@ var oggCRCTable = func() [256]uint32 {
 	return table
 }()
 
+// clearOggEOS removes the EOS flag from a framed page and refreshes its CRC.
+// Continuous /listen bodies must not signal end-of-stream to browsers.
+func clearOggEOS(page []byte) []byte {
+	if len(page) < 27 {
+		return page
+	}
+	out := append([]byte(nil), page...)
+	out[5] &= ^byte(ogg.EOS)
+	out[22], out[23], out[24], out[25] = 0, 0, 0, 0
+	binary.LittleEndian.PutUint32(out[22:26], oggCRC(out))
+	return out
+}
+
 // oggCRC computes the Ogg CRC-32 of a page, treating the checksum field itself
 // as zeros so the value is independent of whatever placeholder is already there.
 func oggCRC(page []byte) uint32 {

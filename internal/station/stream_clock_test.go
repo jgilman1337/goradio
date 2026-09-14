@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/jgilman1337/goradio/internal/player"
+	"github.com/jgilman1337/goradio/pkg/stream"
 )
 
 // TestWaitUntilPositionReturnsWhenCaughtUp does not sleep when the playhead
@@ -141,23 +142,46 @@ func TestScaleWirePaceAdjustsPublishSlots(t *testing.T) {
 	}
 }
 
-// TestPublishPacePrefersParsedWhenShorter checks sub-second frame totals
-// shorten the wait without exceeding the nominal byte rate cap.
-func TestPublishPacePrefersParsedWhenShorter(t *testing.T) {
+// TestPublishPaceUsesByteRateWhenParsedShorter checks sub-second frame totals
+// do not shorten wire pacing below the configured kbps byte rate.
+func TestPublishPaceUsesByteRateWhenParsedShorter(t *testing.T) {
 	const chunkSize = 24000
-	got := publishPace(chunkSize, chunkSize, 950*time.Millisecond)
-	if got != 950*time.Millisecond {
-		t.Fatalf("publishPace = %s, want 950ms", got)
+	got := publishPace(chunkSize, chunkSize)
+	if got != time.Second {
+		t.Fatalf("publishPace = %s, want 1s byte-rate pace", got)
 	}
 }
 
-// TestPublishPaceCapsAtByteRateWhenParsedOverCounts checks encoder priming
-// cannot stretch outbound pacing beyond configured kbps.
-func TestPublishPaceCapsAtByteRateWhenParsedOverCounts(t *testing.T) {
+// TestPublishPaceMatchesByteRateForFullChunk checks one ReadFull-sized slice
+// always maps to one second of wall time at the configured kbps byte rate.
+func TestPublishPaceMatchesByteRateForFullChunk(t *testing.T) {
 	const chunkSize = 24000
-	got := publishPace(chunkSize, chunkSize, 2800*time.Millisecond)
+	got := publishPace(chunkSize, chunkSize)
 	if got != time.Second {
-		t.Fatalf("publishPace = %s, want 1s cap", got)
+		t.Fatalf("publishPace = %s, want 1s", got)
+	}
+}
+
+// TestPaceAfterPublishSleepsAboutByteRate verifies the post-publish clock
+// blocks for the nominal byte-rate slot after each published chunk.
+func TestPaceAfterPublishSleepsAboutByteRate(t *testing.T) {
+	ph := player.NewPlayheadWithConfig(player.Config{
+		PauseAfter:      -1,
+		TotalLength:     time.Minute,
+		InitialPosition: 0,
+		PublishDriven:   true,
+	})
+	ph.AddListener()
+	s := &Station{
+		Playhead: ph,
+		stop:     make(chan struct{}),
+		Stream:   stream.NewHTTPStream(stream.HTTPConfig{BitrateKbps: 192}),
+	}
+	var clock streamClock
+	start := time.Now()
+	s.paceAfterPublish(&clock, publishPace(s.Stream.ChunkSize(), s.Stream.ChunkSize()))
+	if elapsed := time.Since(start); elapsed < 900*time.Millisecond {
+		t.Fatalf("paceAfterPublish = %s, want about 1s", elapsed)
 	}
 }
 

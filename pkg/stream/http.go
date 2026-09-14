@@ -477,7 +477,7 @@ func (s *HTTPStream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				return metadataPayload
 			}
 			return s.icyPayload
-		}, s.icyGeneration.Load)
+		}, func() uint64 { return s.icyGeneration.Load() })
 	}
 
 	// Flush is required for a live stream. Without it, net/http could wait

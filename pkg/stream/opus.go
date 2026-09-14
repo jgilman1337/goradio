@@ -137,6 +137,15 @@ func (p *OpusPreamble) Feed(b []byte) (headers, body []byte) {
 			headers = append([]byte(nil), p.headers...)
 		}
 
+		// FFmpeg closes each per-file encode with EOS. Drop empty EOS pages and
+		// clear EOS on the final audio page so continuous listeners keep going.
+		if page.Type&ogg.EOS != 0 && page.Type&ogg.BOS == 0 {
+			if !oggPageHasPayload(page) {
+				continue
+			}
+			raw = clearOggEOS(raw)
+		}
+
 		body = append(body, raw...)
 	}
 	return headers, body
@@ -161,6 +170,11 @@ func (s *sliceReader) Read(p []byte) (int, error) {
 	n := copy(p, s.b[s.n:])
 	s.n += n
 	return n, nil
+}
+
+// oggPageHasPayload reports whether an Ogg page carries non-empty packets.
+func oggPageHasPayload(page ogg.Page) bool {
+	return len(page.Packet) > 0
 }
 
 // isIncompleteOgg reports whether Decode stopped because the page was

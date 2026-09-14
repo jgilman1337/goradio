@@ -320,8 +320,8 @@ func TestEnqueueAppliesFallbackArtwork(t *testing.T) {
 		t.Fatalf("next artwork.data = %q, want fallback bytes", next.Artwork.Data)
 	}
 
-	if q.CurrentSong.Artist != "now.mp3" {
-		t.Fatalf("current artist = %q, want filename", q.CurrentSong.Artist)
+	if q.CurrentSong.Artist != "Unknown Artist" {
+		t.Fatalf("current artist = %q, want Unknown Artist", q.CurrentSong.Artist)
 	}
 	if q.CurrentSong.Title != "now" {
 		t.Fatalf("current title = %q, want filename without extension", q.CurrentSong.Title)
@@ -332,8 +332,8 @@ func TestEnqueueAppliesFallbackArtwork(t *testing.T) {
 	if q.CurrentSong.Year != 0 || q.CurrentSong.TrackNumber != 0 {
 		t.Fatalf("current year/track = %d / %d, want 0", q.CurrentSong.Year, q.CurrentSong.TrackNumber)
 	}
-	if next.Artist != "next.mp3" {
-		t.Fatalf("next artist = %q, want filename", next.Artist)
+	if next.Artist != "Unknown Artist" {
+		t.Fatalf("next artist = %q, want Unknown Artist", next.Artist)
 	}
 	if next.Path != "next.mp3" {
 		t.Fatalf("next path = %q, want filename stamped as path", next.Path)

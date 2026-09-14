@@ -102,8 +102,8 @@ func TestEncodePublishPaceDeliversNominalWireRate(t *testing.T) {
 			t.Fatalf("ReadFull: %v", err)
 		}
 		bytes += n
-		parsed := adtsCarry.Duration(buf[:n])
-		pace := publishPace(n, chunkSize, parsed)
+		_ = adtsCarry.Duration(buf[:n])
+		pace := publishPace(n, chunkSize)
 		s.paceAfterPublish(&clock, pace)
 		if err == io.ErrUnexpectedEOF {
 			break
@@ -175,7 +175,7 @@ func TestEncodePublishPaceUsesNominalByteRate(t *testing.T) {
 					parsed = stream.EncodedAudioDuration(tc.format, buf[:n], &opusGranule)
 				}
 				byteRate := publishedChunkPace(n, tc.chunkSize)
-				publish := publishPace(n, tc.chunkSize, parsed)
+				publish := publishPace(n, tc.chunkSize)
 				parsedSum += parsed
 				byteRateSum += byteRate
 				publishSum += publish

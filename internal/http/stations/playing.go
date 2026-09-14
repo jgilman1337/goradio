@@ -2,6 +2,7 @@ package stations
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"time"
 
@@ -47,8 +48,16 @@ type PlayingResponse struct {
 	StartedAt *time.Time `json:"started_at,omitempty"`
 	// Position is how far the playhead has advanced into the current song.
 	Position *int64 `json:"position,omitempty"`
-	// RemainingMS is audible length minus Position. Omit when unknown.
-	RemainingMS *int64 `json:"remaining_ms,omitempty"`
+	// PositionStr is the position in string format (MM:SS).
+	PositionStr string `json:"position_str,omitempty"`
+	// Remaining is audible length minus Position. Omit when unknown.
+	Remaining *int64 `json:"remaining,omitempty"`
+	// RemainingStr is the remaining time in string format (MM:SS).
+	RemainingStr string `json:"remaining_str,omitempty"`
+	// Duration is the audible duration of the current song. Omit when unknown.
+	Duration *int64 `json:"duration,omitempty"`
+	// DurationStr is the duration in string format (MM:SS).
+	DurationStr string `json:"duration_str,omitempty"`
 	// Current is the song on the playhead. It is nil when nothing is loaded.
 	Current *queue.Song `json:"current"`
 	// Queue is the upcoming and recently finished songs around Current.
@@ -105,8 +114,15 @@ func NewPlayingResponse(current *station.Station) PlayingResponse {
 				if remaining < 0 {
 					remaining = 0
 				}
-				resp.RemainingMS = &remaining
+				resp.Remaining = &remaining
+				resp.RemainingStr = formatMillisDuration(remaining)
+
+				duration := remaining + position
+				resp.Duration = &duration
+				resp.DurationStr = formatMillisDuration(duration)
 			}
+
+			resp.PositionStr = formatMillisDuration(position)
 		}
 	}
 	if current.Stream != nil {
@@ -168,4 +184,14 @@ func copySong(song *queue.Song) *queue.Song {
 		out.Silence = &sil
 	}
 	return &out
+}
+
+// formatMillisDuration formats a millisecond duration as MM:SS.
+func formatMillisDuration(millis int64) string {
+	d := time.Duration(millis) * time.Millisecond
+
+	minutes := d / time.Minute
+	seconds := (d % time.Minute) / time.Second
+
+	return fmt.Sprintf("%02dm%02ds", minutes, seconds)
 }

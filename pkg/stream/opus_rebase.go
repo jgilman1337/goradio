@@ -53,6 +53,14 @@ func rebaseOpusGranules(buf []byte, clock *opusJoinClock) []byte {
 		raw := append([]byte(nil), rest[:in.n]...)
 		rest = rest[in.n:]
 
+		// Per-song EOS must not reach the browser on a live /listen body.
+		if page.Type&ogg.EOS != 0 && page.Type&ogg.BOS == 0 {
+			if !oggPageHasPayload(page) {
+				continue
+			}
+			raw = clearOggEOS(raw)
+		}
+
 		// Next logical bitstream (song change): start a new origin.
 		if page.Type&ogg.BOS != 0 {
 			clock.origin = 0

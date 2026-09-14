@@ -31,6 +31,56 @@ func TestOpusPreambleSplitsHeadersAndAudio(t *testing.T) {
 	}
 }
 
+// TestOpusPreambleStripsEmptyEOS verifies dedicated empty EOS pages are not
+// forwarded on a continuous live stream.
+func TestOpusPreambleStripsEmptyEOS(t *testing.T) {
+	stream := concat(
+		makeOggPage(ogg.BOS, 0, 1, 0, []byte("OpusHead............")),
+		makeOggPage(0, 0, 1, 1, []byte("OpusTags")),
+		makeOggPage(0, 960, 1, 2, []byte("audio")),
+		makeOggPage(ogg.EOS, 1920, 1, 3, []byte("")),
+	)
+
+	p := NewOpusPreamble()
+	headers, body := p.Feed(stream)
+	if len(headers) == 0 {
+		t.Fatal("expected headers")
+	}
+	if len(body) == 0 {
+		t.Fatal("expected audio body")
+	}
+	pages := decodeAllPages(t, body)
+	if len(pages) != 1 {
+		t.Fatalf("pages = %d, want 1", len(pages))
+	}
+	if pages[0].Type&ogg.EOS != 0 {
+		t.Fatalf("audio page has EOS flag %#x", pages[0].Type)
+	}
+}
+
+// TestOpusPreambleClearsEOSOnFinalAudio verifies the last audio page keeps its
+// payload but loses the EOS flag FFmpeg sets at per-file encode end.
+func TestOpusPreambleClearsEOSOnFinalAudio(t *testing.T) {
+	stream := concat(
+		makeOggPage(ogg.BOS, 0, 1, 0, []byte("OpusHead............")),
+		makeOggPage(0, 0, 1, 1, []byte("OpusTags")),
+		makeOggPage(ogg.EOS, 1920, 1, 2, []byte("audio")),
+	)
+
+	p := NewOpusPreamble()
+	_, body := p.Feed(stream)
+	pages := decodeAllPages(t, body)
+	if len(pages) != 1 {
+		t.Fatalf("pages = %d, want 1", len(pages))
+	}
+	if pages[0].Type&ogg.EOS != 0 {
+		t.Fatalf("final audio page still has EOS %#x", pages[0].Type)
+	}
+	if len(pages[0].Packet) == 0 || pages[0].Packet[0] != 'a' {
+		t.Fatal("final audio payload was dropped")
+	}
+}
+
 // TestOpusPreambleResetCollectsNewHeaders verifies that Reset drops the first
 // bitstream so a later FFmpeg restart can collect a new OpusHead/OpusTags.
 func TestOpusPreambleResetCollectsNewHeaders(t *testing.T) {

@@ -118,8 +118,8 @@ func TestServePlayingUsesTrimmedDurationAndQueues(t *testing.T) {
 	if got.Position == nil || *got.Position != 10000 {
 		t.Fatalf("position = %v, want 10000", got.Position)
 	}
-	if got.RemainingMS == nil || *got.RemainingMS != 89000 {
-		t.Fatalf("remaining_ms = %v, want 89000", ptrMS(got.RemainingMS))
+	if got.Remaining == nil || *got.Remaining != 89000 {
+		t.Fatalf("remaining_ms = %v, want 89000", ptrMS(got.Remaining))
 	}
 	if got.Current.Path != "songs/now.mp3" {
 		t.Fatalf("path = %q, want songs/now.mp3", got.Current.Path)
@@ -225,8 +225,8 @@ func TestServePlayingDurationStaysFlatWithoutPublishedAudio(t *testing.T) {
 	if third.Position == nil || *third.Position != 3000 {
 		t.Fatalf("position = %v, want 3000 after published 3s", third.Position)
 	}
-	if third.RemainingMS == nil || *third.RemainingMS != 27000 {
-		t.Fatalf("remaining_ms = %v, want 27000", ptrMS(third.RemainingMS))
+	if third.Remaining == nil || *third.Remaining != 27000 {
+		t.Fatalf("remaining_ms = %v, want 27000", ptrMS(third.Remaining))
 	}
 	if third.SongEpoch != firstEpoch {
 		t.Fatalf("song_epoch changed mid-track: %d -> %d", firstEpoch, third.SongEpoch)
@@ -272,8 +272,8 @@ func TestServePlayingPositionInterpolatesDuringWirePace(t *testing.T) {
 	if ramp.Position == nil || *ramp.Position != 500 {
 		t.Fatalf("position mid-ramp = %v, want 500", ramp.Position)
 	}
-	if ramp.RemainingMS == nil || *ramp.RemainingMS != 29500 {
-		t.Fatalf("remaining_ms = %v, want 29500", ptrMS(ramp.RemainingMS))
+	if ramp.Remaining == nil || *ramp.Remaining != 29500 {
+		t.Fatalf("remaining_ms = %v, want 29500", ptrMS(ramp.Remaining))
 	}
 }
 

@@ -35,3 +35,28 @@ func TestIsAcceptedSongExtensionMatchesDiscoveryList(t *testing.T) {
 		t.Fatal("empty extension is not a song")
 	}
 }
+
+// TestMetadataFromFilenameSplitsArtistTitle parses "Artist - Title.ext"
+// filenames into separate listener-facing fields.
+func TestMetadataFromFilenameSplitsArtistTitle(t *testing.T) {
+	artist, title := metadataFromFilename("Linksmuciai - Sauni naktele (www.viktoras.eu).mp3")
+	if artist != "Linksmuciai" || title != "Sauni naktele (www.viktoras.eu)" {
+		t.Fatalf("metadataFromFilename() = (%q, %q), want Linksmuciai / Sauni naktele (www.viktoras.eu)", artist, title)
+	}
+}
+
+// TestMetadataFromFilenameStripsTrackNumberPrefix removes leading track numbers.
+func TestMetadataFromFilenameStripsTrackNumberPrefix(t *testing.T) {
+	artist, title := metadataFromFilename("07. Susitikom ir patikom.mp3")
+	if artist != "" || title != "Susitikom ir patikom" {
+		t.Fatalf("metadataFromFilename() = (%q, %q), want empty artist and Susitikom ir patikom", artist, title)
+	}
+}
+
+// TestMetadataFromFilenameUsesTitleOnlyForSimpleNames keeps simple filenames as title.
+func TestMetadataFromFilenameUsesTitleOnlyForSimpleNames(t *testing.T) {
+	artist, title := metadataFromFilename("now.mp3")
+	if artist != "" || title != "now" {
+		t.Fatalf("metadataFromFilename() = (%q, %q), want empty artist and now", artist, title)
+	}
+}

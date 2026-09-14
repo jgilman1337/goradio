@@ -88,6 +88,26 @@ func TestICYWriterRepeatsEmptyWhenUnchanged(t *testing.T) {
 	}
 }
 
+// TestICYWriterSkipsLeadingMetadataOnNewConnection verifies the first Write on
+// a new body does not prepend a metadata block before audio bytes.
+func TestICYWriterSkipsLeadingMetadataOnNewConnection(t *testing.T) {
+	var generation atomic.Uint64
+	generation.Store(1)
+	var buf bytes.Buffer
+	w := newICYWriter(&buf, 100, func() string {
+		return FormatICYStreamTitle("", "First Song")
+	}, generation.Load)
+	if _, err := w.Write([]byte("audio-start")); err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(buf.Bytes(), []byte("StreamTitle")) {
+		t.Fatalf("new connection body = %q, want audio without leading metadata", buf.Bytes())
+	}
+	if buf.String() != "audio-start" {
+		t.Fatalf("audio prefix = %q, want audio-start", buf.Bytes())
+	}
+}
+
 // TestICYWriterFlushesOnGenerationChange verifies a metadata generation bump
 // inserts an in-band block before the next audio bytes.
 func TestICYWriterFlushesOnGenerationChange(t *testing.T) {
