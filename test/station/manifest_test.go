@@ -30,14 +30,14 @@ func TestLoadManifestAppliesDefaults(t *testing.T) {
 	if manifest.Genre == "" {
 		t.Error("genre should have a default")
 	}
-	if manifest.AudioStream.Format != atypes.DefaultFormat {
-		t.Errorf("audio format = %q, want %q", manifest.AudioStream.Format, atypes.DefaultFormat)
+	if manifest.AudioStream.Format != atypes.FormatMP3 {
+		t.Errorf("audio format = %q, want MP3", manifest.AudioStream.Format)
 	}
-	if manifest.AudioStream.Bitrate != atypes.DefaultBitrate {
-		t.Errorf("audio bitrate = %q, want %q", manifest.AudioStream.Bitrate, atypes.DefaultBitrate)
+	if manifest.AudioStream.Bitrate != atypes.Bitrate192 {
+		t.Errorf("audio bitrate = %q, want 192", manifest.AudioStream.Bitrate)
 	}
-	if manifest.AudioStream.SampleRate != atypes.DefaultSampleRate {
-		t.Errorf("sample rate = %q, want %q", manifest.AudioStream.SampleRate, atypes.DefaultSampleRate)
+	if manifest.AudioStream.SampleRate != atypes.SampleRate44100 {
+		t.Errorf("sample rate = %q, want 44100", manifest.AudioStream.SampleRate)
 	}
 	if manifest.Artwork.Width != 512 || manifest.Artwork.Height != 512 {
 		t.Errorf("artwork dimensions = %dx%d, want 512x512",

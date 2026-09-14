@@ -57,13 +57,15 @@ type Artwork struct {
 	FallbackPath string `json:"-" yaml:"fallback_path" mapstructure:"fallback_path"`
 }
 
-// AudioStream is the audio stream for the station.
+// AudioStream is the encoded listener output. Omitted fields default to
+// MP3, 192 kbps, and 44100 Hz.
 type AudioStream struct {
-	// Format is the format of the audio stream.
+	// Format is the listener codec and muxer (AAC, MP3, or OPUS). Empty is MP3.
 	Format atypes.Format `json:"format" yaml:"format" mapstructure:"format"`
-	// Bitrate is the bitrate of the audio stream.
+	// Bitrate is the target encode rate in kilobits per second. Empty is 192.
 	Bitrate atypes.Bitrate `json:"bitrate" yaml:"bitrate" mapstructure:"bitrate"`
-	// SampleRate is the sample rate of the audio stream.
+	// SampleRate is the encode rate in hertz. Empty is 44100. Opus is coerced
+	// to 48000 because libopus cannot encode 44100.
 	SampleRate atypes.SampleRate `json:"sample_rate" yaml:"sample_rate" mapstructure:"sample_rate"`
 }
 
@@ -171,7 +173,7 @@ func applyDefaults(manifest *Manifest) error {
 		manifest.PlayheadClockRate = defaultPlayheadClockRate
 	}
 
-	// Apply the defaults for the audio stream.
+	// Fill omitted audio_stream fields with MP3 / 192 kbps / 44100 Hz.
 	// AudioStream is required so the nil check is mainly for correctness.
 	if manifest.AudioStream != nil {
 		if manifest.AudioStream.Format == "" {

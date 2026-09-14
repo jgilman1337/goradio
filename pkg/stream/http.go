@@ -10,8 +10,8 @@
 //
 //	source and encoder -> one station format -> HTTPStream -> N client queues
 //
-// The station should have one encoded output format, such as opus at 128 kbps
-// or MP3 at 256 kbps. HTTPStream does not encode or change formats; it
+// The station should have one encoded output format. The default is MP3 at
+// 192 kbps and 44100 Hz. HTTPStream does not encode or change formats; it
 // distributes the already-encoded bytes it receives through Publish.
 //
 // HTTPStream's queues are transport buffers, not track history. They preserve

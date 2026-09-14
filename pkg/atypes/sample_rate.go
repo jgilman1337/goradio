@@ -2,7 +2,8 @@ package atypes
 
 import "fmt"
 
-// DefaultSampleRate is the default sample rate for a station.
+// DefaultSampleRate is the station Hz when the manifest omits
+// audio_stream.sample_rate. The full default stream is MP3 at 192 kbps / 44100 Hz.
 const DefaultSampleRate = SampleRate44100
 
 //go:generate go tool go-enum --marshal --forceupper --mustparse --values --names --no-iota

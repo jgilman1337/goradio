@@ -20,6 +20,9 @@ python3 -m http.server 8765 --directory demo/now_playing
 
 Open [http://127.0.0.1:8765/bare-minimum-demo.html](http://127.0.0.1:8765/bare-minimum-demo.html).
 
+A station that omits `audio_stream` fields encodes **MP3 at 192 kbps / 44100 Hz**.
+Demo YAML may override that (for example Opus or AAC) to exercise other codecs.
+
 Default stream URL in the demo:
 
 `http://localhost:9999/stations/lithu/listen`
