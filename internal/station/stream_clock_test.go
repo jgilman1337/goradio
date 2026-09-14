@@ -126,8 +126,8 @@ func TestPaceAfterPublishAccountsForEncoderDelay(t *testing.T) {
 	}
 }
 
-// TestScaleWirePaceAdjustsPublishSlots checks the playhead clock rate scales
-// wall pacing without changing zero or unit-rate slots.
+// TestScaleWirePaceAdjustsPublishSlots checks playhead_clock_rate: 2.0
+// halves the wait (twice the kbps per wall second) and 0.5 doubles it.
 func TestScaleWirePaceAdjustsPublishSlots(t *testing.T) {
 	if got := scaleWirePace(time.Second, 1.0); got != time.Second {
 		t.Fatalf("scaleWirePace(1.0) = %s, want 1s", got)
@@ -163,8 +163,8 @@ func TestPublishPaceMatchesByteRateForFullChunk(t *testing.T) {
 	}
 }
 
-// TestPublishPaceForFormatUsesByteRate verifies Opus wire pacing matches MP3
-// and AAC: configured kbps bytes per wall second, not parsed granule totals.
+// TestPublishPaceForFormatUsesByteRate verifies Opus, MP3, and AAC wait on
+// sent bytes at the configured kbps, not parsed frame or granule duration.
 func TestPublishPaceForFormatUsesByteRate(t *testing.T) {
 	parsed := 980 * time.Millisecond
 	publishedBytes := 24000
@@ -172,8 +172,22 @@ func TestPublishPaceForFormatUsesByteRate(t *testing.T) {
 	for _, format := range []atypes.Format{atypes.FormatOPUS, atypes.FormatMP3, atypes.FormatAAC} {
 		got := publishPaceForFormat(format, parsed, publishedBytes, chunkSize)
 		if got != time.Second {
-			t.Fatalf("%s pace = %s, want 1s byte-rate", format, got)
+			t.Fatalf("%s pace = %s, want 1s for 24000 bytes at 192kbps", format, got)
 		}
+	}
+}
+
+// TestWirePaceAfterPublishUsesPublishedBytes waits for sent size at kbps even
+// when parsed duration is zero (OpusHead/OpusTags).
+func TestWirePaceAfterPublishUsesPublishedBytes(t *testing.T) {
+	const chunkSize = 24000
+	got := wirePaceAfterPublish(chunkSize, chunkSize)
+	if got != time.Second {
+		t.Fatalf("pace = %s, want 1s for 24000 bytes at 192kbps", got)
+	}
+	half := wirePaceAfterPublish(chunkSize/2, chunkSize)
+	if half != 500*time.Millisecond {
+		t.Fatalf("half-chunk pace = %s, want 500ms", half)
 	}
 }
 

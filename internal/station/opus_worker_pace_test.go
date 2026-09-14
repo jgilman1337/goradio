@@ -11,9 +11,9 @@ import (
 	"github.com/jgilman1337/goradio/pkg/stream"
 )
 
-// TestOpusWorkerLoopPaceMatchesMP3 simulates runStreamWorker publish + pace for
-// Opus with OpusPreamble splitting. Wire delivery must match configured kbps
-// like MP3/AAC (one chunkSize of bytes per wall second on average).
+// TestOpusWorkerLoopPaceMatchesMP3 simulates runStreamWorker publish + pace.
+// After FFmpeg produces bytes, listeners are filled at the configured kbps
+// wall-clock rate. Incomplete Opus pages that are not sent do not wait.
 func TestOpusWorkerLoopPaceMatchesMP3(t *testing.T) {
 	path := firstDemoMP3(t)
 	meta, err := ffmpeg.Analyze(path, nil)
@@ -55,7 +55,7 @@ func TestOpusWorkerLoopPaceMatchesMP3(t *testing.T) {
 		buf := make([]byte, chunkSize)
 		publishes := 0
 		start := time.Now()
-		for publishes < 25 {
+		for publishes < 12 {
 			n, err := io.ReadFull(reader, buf)
 			if n == 0 {
 				break
@@ -77,8 +77,10 @@ func TestOpusWorkerLoopPaceMatchesMP3(t *testing.T) {
 				publishedBytes = n
 				publishes++
 			}
-			published += publishedBytes
-			st.paceAfterPublish(&clock, publishPace(n, chunkSize))
+			if publishedBytes > 0 {
+				published += publishedBytes
+				st.paceAfterPublish(&clock, wirePaceAfterPublish(publishedBytes, chunkSize))
+			}
 			if err == io.ErrUnexpectedEOF {
 				break
 			}

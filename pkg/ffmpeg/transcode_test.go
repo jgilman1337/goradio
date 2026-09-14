@@ -191,9 +191,9 @@ func TestTranscodeKwArgsWritesSongTags(t *testing.T) {
 	}
 }
 
-// TestTranscodeKwArgsEmbedsOpusCoverArt checks that Opus gets a Vorbis
-// picture comment while MP3 does not.
-func TestTranscodeKwArgsEmbedsOpusCoverArt(t *testing.T) {
+// TestTranscodeKwArgsOmitsLiveCoverArt checks that neither MP3 nor the live
+// Opus encode writes METADATA_BLOCK_PICTURE into FFmpeg stdout.
+func TestTranscodeKwArgsOmitsLiveCoverArt(t *testing.T) {
 	pic := tinyJPEG(t)
 	source := &Metadata{
 		Path:     "track.mp3",
@@ -224,18 +224,10 @@ func TestTranscodeKwArgsEmbedsOpusCoverArt(t *testing.T) {
 	if err != nil {
 		t.Fatalf("opus: %v", err)
 	}
-	const pictureKey = "METADATA_BLOCK_PICTURE="
-	var picture string
 	for _, item := range opus["metadata"].([]string) {
-		if strings.HasPrefix(item, pictureKey) {
-			picture = strings.TrimPrefix(item, pictureKey)
+		if strings.HasPrefix(item, "METADATA_BLOCK_PICTURE=") {
+			t.Fatal("live opus encode must not write METADATA_BLOCK_PICTURE")
 		}
-	}
-	if picture == "" {
-		t.Fatal("opus should write METADATA_BLOCK_PICTURE")
-	}
-	if picture != vorbisPicture(source.Artwork) {
-		t.Fatal("METADATA_BLOCK_PICTURE should come from flacpicture")
 	}
 }
 

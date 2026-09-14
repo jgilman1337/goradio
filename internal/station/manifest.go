@@ -41,10 +41,9 @@ type Manifest struct {
 	AudioStream *AudioStream `json:"audio_stream" yaml:"audio_stream" mapstructure:"audio_stream" validate:"required"`
 	// Queues is the queue information for the station.
 	Queues *Queues `json:"queues" yaml:"queues" mapstructure:"queues"`
-	// PlayheadClockRate scales outbound publish pacing relative to wall time.
-	// 1.0 delivers at the computed realtime schedule; values below 1 slow the
-	// stream and values above 1 send faster than realtime. Playhead position
-	// still advances by published audio duration, not by this factor.
+	// PlayheadClockRate multiplies outbound kbps relative to wall time.
+	// 1.0 sends the configured bitrate each wall second. Values above 1
+	// send more kilobits per wall second; values below 1 send fewer.
 	PlayheadClockRate float64 `json:"playhead_clock_rate" yaml:"playhead_clock_rate" mapstructure:"playhead_clock_rate"`
 }
 

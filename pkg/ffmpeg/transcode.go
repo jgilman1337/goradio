@@ -139,6 +139,8 @@ func transcodeKwArgs(source *Metadata, opts TranscodeOptions) (ffmpeggo.KwArgs, 
 }
 
 // songMetadataArgs returns FFmpeg -metadata entries for listener-facing tags.
+// format is accepted so every muxer shares this helper; cover art is not
+// written here because live Opus comment pages must stay small.
 func songMetadataArgs(source *Metadata, format atypes.Format) []string {
 	if source == nil {
 		return nil
@@ -163,15 +165,6 @@ func songMetadataArgs(source *Metadata, format atypes.Format) []string {
 		// duration is the audible length after boundary silence.
 		durationMS := strconv.FormatInt(length.Milliseconds(), 10)
 		appendMeta("duration", durationMS)
-	}
-	// Opus cover art lives in Vorbis comments. Mapping a JPEG as a video
-	// stream would put Theora in the radio body; METADATA_BLOCK_PICTURE
-	// stays in OpusTags. MP3 covers go out as ID3 APIC instead; ADTS AAC
-	// must begin with an ADTS sync word for browser compatibility.
-	if format == atypes.FormatOPUS {
-		if pic := vorbisPicture(source.Artwork); pic != "" {
-			meta = append(meta, "METADATA_BLOCK_PICTURE="+pic)
-		}
 	}
 	return meta
 }

@@ -183,14 +183,10 @@ func byteRateDuration(n, bytesPerSecond int) time.Duration {
 	return time.Duration(n) * time.Second / time.Duration(bytesPerSecond)
 }
 
-// publishedChunkPace is the wall-clock time represented by publishedBytes at
-// the stream nominal byte rate. HTTPStream.ChunkSize is one second of encoded
-// audio at the configured kbps, so a station publishing at X kbps delivers about
-// X kilobits per second of wall time (X/8 kilobytes per second). Pacing uses
-// this byte rate for every output format (AAC, MP3, Opus); parsed frame or
-// granule totals can disagree when FFmpeg output is split on ReadFull
-// boundaries and must not run the outbound stream faster than the configured
-// bitrate.
+// publishedChunkPace is the wall-clock slot for publishedBytes at the
+// configured stream bitrate. HTTPStream.ChunkSize is one second of encoded
+// audio at X kbps (X/8 kilobytes), so 192 kbps waits one second per 24000
+// bytes sent to listeners. playhead_clock_rate scales this wait.
 func publishedChunkPace(publishedBytes, chunkSize int) time.Duration {
 	return byteRateDuration(publishedBytes, chunkSize)
 }
@@ -210,23 +206,29 @@ func (c *streamClock) publishedDuration(format atypes.Format, encoded []byte) ti
 	}
 }
 
-// publishPace returns how long to wait after publishedBytes reach listeners.
-// AAC, MP3, and Opus all pace at the configured kbps byte rate so wall-clock
-// delivery matches X/8 kilobytes per second regardless of parsed frame or
-// granule totals on ReadFull boundaries.
+// publishPace is the wall-clock wait after sending publishedBytes at the
+// configured kbps. It does not use parsed frame or granule duration.
 func publishPace(publishedBytes, chunkSize int) time.Duration {
 	return publishedChunkPace(publishedBytes, chunkSize)
 }
 
-// publishPaceForFormat returns wire pacing for one ReadFull from the encoder.
-// AAC, MP3, and Opus all wait chunkSize bytes per wall second regardless of
-// whether Opus framing deferred a publish for incomplete Ogg pages.
-func publishPaceForFormat(_ atypes.Format, _ time.Duration, readBytes, chunkSize int) time.Duration {
-	return publishPace(readBytes, chunkSize)
+// wirePaceAfterPublish is the wall-clock slot after FFmpeg bytes reach
+// listeners. AAC, MP3, and Opus all wait publishedBytes / (bitrate/8) so a
+// 192 kbps station sends 192 kilobits per wall second. Callers skip this
+// when a read produced no listener bytes.
+func wirePaceAfterPublish(publishedBytes, chunkSize int) time.Duration {
+	return publishPace(publishedBytes, chunkSize)
 }
 
-// scaleWirePace adjusts a nominal realtime publish slot for the station
-// playhead clock rate. 1.0 leaves pacing unchanged; 0.5 waits twice as long.
+// publishPaceForFormat returns wire pacing for one successful publish.
+// Every format uses the configured kbps byte rate of the bytes that were
+// actually sent, not encoder-read size or parsed timestamps.
+func publishPaceForFormat(_ atypes.Format, _ time.Duration, publishedBytes, chunkSize int) time.Duration {
+	return wirePaceAfterPublish(publishedBytes, chunkSize)
+}
+
+// scaleWirePace applies playhead_clock_rate to a nominal kbps wait.
+// Values above 1 send more kilobits per wall second; values below 1 send fewer.
 func scaleWirePace(pace time.Duration, clockRate float64) time.Duration {
 	if pace <= 0 {
 		return pace
