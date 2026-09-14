@@ -140,8 +140,9 @@ func TestHTTPStreamStampsOpusPositionForLateJoiner(t *testing.T) {
 	}
 }
 
-// TestHTTPStreamBurstsRecentOpusAfterPreamble verifies only the last three
-// Opus publishes are replayed after headers so a late joiner can start.
+// TestHTTPStreamBurstsRecentOpusAfterPreamble verifies only the last Opus
+// publish is replayed after headers so a late joiner can start without a
+// multi-second backlog.
 func TestHTTPStreamBurstsRecentOpusAfterPreamble(t *testing.T) {
 	s := NewHTTPStream(HTTPConfig{BitrateKbps: 128, Format: atypes.FormatOPUS})
 	defer s.Close()
@@ -151,9 +152,9 @@ func TestHTTPStreamBurstsRecentOpusAfterPreamble(t *testing.T) {
 	s.Publish([]byte("three"))
 	s.Publish([]byte("four"))
 
-	body := readStreamPrefix(t, s, 16)
-	if string(body) != "HEADtwothreefour" {
-		t.Fatalf("prefix = %q, want HEAD plus the last three publishes", body)
+	body := readStreamPrefix(t, s, len("HEADfour"))
+	if string(body) != "HEADfour" {
+		t.Fatalf("prefix = %q, want HEAD plus the last publish", body)
 	}
 }
 

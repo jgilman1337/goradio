@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/jgilman1337/goradio/internal/player"
+	"github.com/jgilman1337/goradio/pkg/atypes"
 	"github.com/jgilman1337/goradio/pkg/stream"
 )
 
@@ -159,6 +160,20 @@ func TestPublishPaceMatchesByteRateForFullChunk(t *testing.T) {
 	got := publishPace(chunkSize, chunkSize)
 	if got != time.Second {
 		t.Fatalf("publishPace = %s, want 1s", got)
+	}
+}
+
+// TestPublishPaceForFormatUsesByteRate verifies Opus wire pacing matches MP3
+// and AAC: configured kbps bytes per wall second, not parsed granule totals.
+func TestPublishPaceForFormatUsesByteRate(t *testing.T) {
+	parsed := 980 * time.Millisecond
+	publishedBytes := 24000
+	chunkSize := 24000
+	for _, format := range []atypes.Format{atypes.FormatOPUS, atypes.FormatMP3, atypes.FormatAAC} {
+		got := publishPaceForFormat(format, parsed, publishedBytes, chunkSize)
+		if got != time.Second {
+			t.Fatalf("%s pace = %s, want 1s byte-rate", format, got)
+		}
 	}
 }
 

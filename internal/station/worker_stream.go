@@ -133,11 +133,19 @@ func (s *Station) runStreamWorker() {
 		// regardless of output format or whether Opus headers were peeled off.
 		n, err := io.ReadFull(source, buffer)
 		if n > 0 {
-			ok, parsed, publishedBytes := s.publishEncoded(buffer[:n], opusHeaders, &clock)
+			ok, parsed, _ := s.publishEncoded(buffer[:n], opusHeaders, &clock)
+			// Pace every encoder read at the nominal byte rate, matching MP3/AAC.
+			// Opus may hold incomplete Ogg pages without publishing; skipping
+			// the wait on those reads bursts audio ahead of realtime.
+			wirePace := publishPaceForFormat(
+				s.Manifest.AudioStream.Format,
+				parsed,
+				n,
+				s.Stream.ChunkSize(),
+			)
+			wirePace = scaleWirePace(wirePace, s.playheadClockRate())
 			if ok {
 				published = true
-				wirePace := publishPace(publishedBytes, s.Stream.ChunkSize())
-				wirePace = scaleWirePace(wirePace, s.playheadClockRate())
 				if parsed > 0 {
 					if s.Playhead != nil {
 						s.Playhead.AdvancePublished(parsed, wirePace)
@@ -145,8 +153,8 @@ func (s *Station) runStreamWorker() {
 					}
 					clock.add(parsed)
 				}
-				s.paceAfterPublish(&clock, wirePace)
 			}
+			s.paceAfterPublish(&clock, wirePace)
 		}
 		if err == io.EOF || errors.Is(err, io.ErrUnexpectedEOF) {
 			if !published {
@@ -207,9 +215,9 @@ func (s *Station) publishEncoded(chunk []byte, opusHeaders *stream.OpusPreamble,
 		}
 		s.Stream.Publish(publish)
 		if clock != nil {
-			return true, clock.publishedDuration(format, publish), len(publish)
+			return true, clock.publishedDuration(format, body), len(publish)
 		}
-		return true, stream.EncodedAudioDuration(format, publish, nil), len(publish)
+		return true, stream.EncodedAudioDuration(format, body, nil), len(publish)
 	}
 
 	s.Stream.Publish(chunk)

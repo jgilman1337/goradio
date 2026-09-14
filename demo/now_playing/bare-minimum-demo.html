@@ -502,16 +502,39 @@
 				metadata?.StreamTitle ||
 				[metadata?.ARTIST, metadata?.TITLE].filter(Boolean).join("\0");
 
-			const metadataTitle = (metadata) =>
-				metadata?.TITLE ||
-				metadata?.title ||
-				metadata?.StreamTitle ||
-				"Nothing playing";
+			const splitStreamTitle = (streamTitle) => {
+				if (typeof streamTitle !== "string" || streamTitle.includes("='")) {
+					return null;
+				}
+				const sep = streamTitle.indexOf(" - ");
+				if (sep <= 0) {
+					return null;
+				}
+				return {
+					ARTIST: streamTitle.slice(0, sep).trim(),
+					TITLE: streamTitle.slice(sep + 3).trim(),
+				};
+			};
 
-			const metadataByline = (metadata) =>
-				[metadata?.ARTIST || metadata?.artist, metadata?.ALBUM || metadata?.album]
-					.filter(Boolean)
-					.join(" — ");
+			const metadataTitle = (metadata) => {
+				if (metadata?.TITLE || metadata?.title) {
+					return metadata.TITLE || metadata.title;
+				}
+				const split = splitStreamTitle(metadata?.StreamTitle);
+				if (split?.TITLE) {
+					return split.TITLE;
+				}
+				return "Nothing playing";
+			};
+
+			const metadataByline = (metadata) => {
+				const artist =
+					metadata?.ARTIST ||
+					metadata?.artist ||
+					splitStreamTitle(metadata?.StreamTitle)?.ARTIST;
+				const album = metadata?.ALBUM || metadata?.album;
+				return [artist, album].filter(Boolean).join(" — ");
+			};
 
 			const metadataFromPlayingSnapshot = (snapshot) => {
 				const song = snapshot?.current;
@@ -542,6 +565,8 @@
 				const isOgg = mimeType.includes("ogg");
 				return {
 					isOgg,
+					// html5 Opus ignores IcecastMetadataPlayer bufferLength; pause
+					// locally until the element has START_BUFFER_SECONDS buffered.
 					needsStartupHold: isOgg,
 					playerOptions: isOgg
 						? { metadataTypes: ["icy"], playbackMethod: "html5" }
@@ -558,6 +583,34 @@
 				);
 			};
 
+			const syncOpusJoinPosition = (snapshot, profile) => {
+				if (!profile?.isOgg || !snapshot) {
+					return;
+				}
+				const metadata = metadataFromPlayingSnapshot(snapshot);
+				const songKey = playingSongKey(snapshot?.current);
+				const positionMS = metadataNumber(snapshot?.position);
+				const songEpoch = metadataNumber(snapshot?.song_epoch);
+				if (metadata) {
+					lastHeardMetadata = metadata;
+					if (metadata.DURATION > 0) {
+						trackDurationMS = metadata.DURATION;
+					}
+				}
+				if (songKey) {
+					heardSongKey = songKey;
+					currentMetadataSongKey = songKey;
+				}
+				if (songEpoch !== null) {
+					clientSongEpoch = songEpoch;
+				}
+				if (positionMS !== null && positionMS >= 0) {
+					// html5 Opus joins at decode time 0; offset the display clock
+					// to the station live edge from /playing.
+					audioSongStartTime = -(positionMS / 1000);
+				}
+			};
+
 			const seedDisplayFromPlaying = (snapshot) => {
 				if (!snapshot) {
 					return;
@@ -568,12 +621,14 @@
 				if (!metadata) {
 					return;
 				}
-				if (!lastHeardMetadata || displayIsTransitional()) {
+				lastHeardMetadata = metadata;
+				if (displayIsTransitional()) {
 					renderNowPlaying(metadata);
 				}
 				if (metadata.DURATION > 0) {
 					trackDurationMS = metadata.DURATION;
 				}
+				syncOpusJoinPosition(snapshot, streamProfileFromSnapshot(snapshot));
 				const song = snapshot.current;
 				const art = song?.artwork;
 				if (art?.data) {
@@ -622,20 +677,37 @@
 				if (!metadata || typeof metadata !== "object") {
 					return metadata;
 				}
-				const out = { ...metadata };
-				const streamTitle = metadata.StreamTitle;
+				let out = { ...metadata };
+				for (const value of Object.values(metadata)) {
+					if (typeof value !== "string" || !value.includes("='")) {
+						continue;
+					}
+					const icy = parseIcyKeyValuePayload(value);
+					if (icy) {
+						out = { ...out, ...icy };
+					}
+				}
+				const streamTitle = out.StreamTitle;
 				if (typeof streamTitle === "string") {
 					try {
 						const encodedMetadata = JSON.parse(streamTitle);
 						if (encodedMetadata && typeof encodedMetadata === "object") {
-							return { ...out, ...encodedMetadata };
+							out = { ...out, ...encodedMetadata };
 						}
 					} catch {
-						// Not JSON; try goradio ICY KEY='value' pairs next.
+						const icy = parseIcyKeyValuePayload(streamTitle);
+						if (icy) {
+							out = { ...out, ...icy };
+						}
 					}
-					const icy = parseIcyKeyValuePayload(streamTitle);
-					if (icy) {
-						return { ...out, ...icy };
+				}
+				const split = splitStreamTitle(out.StreamTitle);
+				if (split) {
+					if (!out.TITLE && !out.title) {
+						out.TITLE = split.TITLE;
+					}
+					if (!out.ARTIST && !out.artist) {
+						out.ARTIST = split.ARTIST;
 					}
 				}
 				return out;
@@ -706,13 +778,31 @@
 					renderPlayingQueue(snapshot);
 					if (streamSession?.profile?.isOgg) {
 						const bootstrap = metadataFromPlayingSnapshot(snapshot);
-						const songKey = metadataSongKey(bootstrap);
-						if (bootstrap && songKey && songKey !== heardSongKey) {
+						const songKey = playingSongKey(snapshot?.current);
+						const songEpoch = metadataNumber(snapshot?.song_epoch);
+						const positionMS = metadataNumber(snapshot?.position);
+						const durationMS = metadataNumber(snapshot?.duration);
+						if (durationMS !== null && durationMS > 0) {
+							trackDurationMS = durationMS;
+						}
+						const songChanged =
+							bootstrap &&
+							songKey &&
+							(songKey !== heardSongKey ||
+								(songEpoch !== null &&
+									clientSongEpoch !== null &&
+									songEpoch !== clientSongEpoch));
+						if (songChanged) {
 							applyMetadataPlayback(bootstrap);
 							lastHeardMetadata = bootstrap;
 							currentMetadataSongKey = songKey;
+							if (songEpoch !== null) {
+								clientSongEpoch = songEpoch;
+							}
 							renderNowPlaying(bootstrap);
 							void pullPlayingArtwork(bootstrap);
+						} else if (positionMS !== null && positionMS >= 0 && !speakersActive) {
+							audioSongStartTime = -(positionMS / 1000);
 						}
 					}
 				} catch {
@@ -833,11 +923,7 @@
 
 			const currentTrackPositionMS = (audio) => {
 				if (usesAudioTimeline() && audio) {
-					const positionMS = (audio.currentTime - audioSongStartTime) * 1000;
-					if (trackDurationMS > 0) {
-						return Math.min(Math.max(0, positionMS), trackDurationMS);
-					}
-					return Math.max(0, positionMS);
+					return Math.max(0, (audio.currentTime - audioSongStartTime) * 1000);
 				}
 				let positionMS = trackAnchorMS;
 				if (speakersActive && trackClockStartedAt > 0) {
@@ -847,6 +933,18 @@
 					positionMS = Math.min(positionMS, trackDurationMS);
 				}
 				return Math.max(0, positionMS);
+			};
+
+			const currentTrackDurationMS = (audio) => {
+				if (!usesAudioTimeline() || !audio) {
+					return trackDurationMS;
+				}
+				const positionMS = currentTrackPositionMS(audio);
+				const heardExtentMS = positionMS + audioBufferAheadMS(audio);
+				if (trackDurationMS > 0) {
+					return Math.max(trackDurationMS, heardExtentMS);
+				}
+				return heardExtentMS;
 			};
 
 			const renderNowPlaying = (metadata) => {
@@ -887,12 +985,9 @@
 				boundaryLagMS = audioBufferAheadMS(audio);
 			};
 
-			const onMetadataEnqueue = (metadata) => {
+			const onMetadataEnqueue = () => {
 				if (!streamMetadataQueueEl || !icecastMetadataPlayer) {
 					return;
-				}
-				if (metadata && !metadataIsEmpty(parseStreamMetadata(metadata))) {
-					renderNowPlaying(parseStreamMetadata(metadata));
 				}
 				streamMetadataQueueEl.innerHTML =
 					icecastMetadataPlayer.metadataQueue.reduce(
@@ -948,6 +1043,10 @@
 				currentMetadataSongKey = metadataSongKey(metadata);
 				applyMetadataPlayback(metadata);
 				recordBoundaryLag();
+				if (typeof startupHoldPending !== "undefined" && startupHoldPending) {
+					onMetadataEnqueue();
+					return;
+				}
 				renderNowPlaying(metadata);
 				onMetadataEnqueue();
 				void pullPlayingArtwork(metadata);
@@ -1183,8 +1282,8 @@
 				</li>
 				<li>
 					<strong>Client seek-to-live</strong> inside the buffered range
-					(trims backlog; changes what is heard — this demo deliberately
-					does not do that).
+					(trims backlog; changes what is heard — Opus/html5 uses this
+					here to keep about 3&nbsp;s ahead).
 				</li>
 				<li>
 					<strong>Low-latency protocols</strong> (WebRTC, LL-HLS, etc.).
@@ -1224,11 +1323,16 @@
 
 		const START_BUFFER_SECONDS = 3;
 		const START_BUFFER_MS = START_BUFFER_SECONDS * 1000;
+		const LIVE_BUFFER_TARGET_SECONDS = START_BUFFER_SECONDS;
+		const LIVE_BUFFER_TRIM_HYSTERESIS_SECONDS = 0.25;
+		const PLAYER_BUFFER_SECONDS = START_BUFFER_SECONDS;
 		const MIN_BOUNDARY_BUFFER_MS = 1000;
 		const CONNECTION_RETRY_MIN_MS = 750;
 		const CONNECTION_RETRY_MAX_MS = 8000;
 		let streamSession = null;
-		let startupHoldUntil = 0;
+		let startupHoldPending = false;
+		let startupHoldOwnPause = false;
+		let startupHoldSince = 0;
 		let connectionRetryTimer = 0;
 		let connectionRetryMS = CONNECTION_RETRY_MIN_MS;
 		let suppressConnectionRetry = false;
@@ -1291,10 +1395,12 @@
 					return fallback;
 				}
 				const snapshot = await response.json();
+				const profile = streamProfileFromSnapshot(snapshot);
 				seedDisplayFromPlaying(snapshot);
+				syncOpusJoinPosition(snapshot, profile);
 				return {
 					snapshot,
-					profile: streamProfileFromSnapshot(snapshot),
+					profile,
 				};
 			} catch {
 				return fallback;
@@ -1302,43 +1408,128 @@
 		};
 
 		const startupHoldActive = () =>
-			streamSession?.profile?.needsStartupHold &&
-			startupHoldUntil > performance.now();
+			streamSession?.profile?.needsStartupHold && startupHoldPending;
+
+		const startupBufferAheadMS = (audio) => {
+			if (!audio || audio.buffered.length === 0) {
+				return 0;
+			}
+			const start = audio.buffered.start(0);
+			const end = audio.buffered.end(audio.buffered.length - 1);
+			const aheadMS = Math.max(0, (end - audio.currentTime) * 1000);
+			if (!startupHoldPending) {
+				return aheadMS;
+			}
+			// While filling, count total decoded span — html5 may advance
+			// currentTime before we can pause, which zeros aheadMS.
+			const downloadedMS = Math.max(0, (end - start) * 1000);
+			return Math.max(aheadMS, downloadedMS);
+		};
 
 		const beginStartupHold = () => {
 			if (!streamSession?.profile?.needsStartupHold) {
 				return;
 			}
+			startupHoldPending = true;
+			if (!startupHoldSince) {
+				startupHoldSince = performance.now();
+			}
 			audioElement.muted = true;
-			startupHoldUntil = performance.now() + START_BUFFER_MS;
+			pauseHeardClocks();
 			updateStartupHoldUI();
 		};
 
+		const trimOpusLiveBuffer = () => {
+			if (
+				!streamSession?.profile?.isOgg ||
+				audioElement.paused ||
+				reconnecting ||
+				startupHoldActive() ||
+				audioElement.buffered.length === 0
+			) {
+				return;
+			}
+			const aheadS = audioBufferAheadMS(audioElement) / 1000;
+			if (
+				aheadS <=
+				LIVE_BUFFER_TARGET_SECONDS + LIVE_BUFFER_TRIM_HYSTERESIS_SECONDS
+			) {
+				return;
+			}
+			const liveEdge = audioElement.buffered.end(
+				audioElement.buffered.length - 1,
+			);
+			const targetTime = Math.max(0, liveEdge - LIVE_BUFFER_TARGET_SECONDS);
+			if (targetTime > audioElement.currentTime + 0.05) {
+				audioElement.currentTime = targetTime;
+			}
+		};
+
 		const maybeReleaseStartupHold = () => {
-			if (!streamSession?.profile?.needsStartupHold || startupHoldUntil <= 0) {
+			if (!startupHoldPending) {
 				return;
 			}
-			if (performance.now() < startupHoldUntil) {
+			audioElement.muted = true;
+			const bufferMS = startupBufferAheadMS(audioElement);
+			updateStartupHoldUI();
+			const timedOut =
+				startupHoldSince > 0 &&
+				performance.now() - startupHoldSince >= 12000;
+			if (bufferMS < START_BUFFER_MS && !timedOut) {
+				// Paused elements often stop downloading; fill muted instead.
+				if (audioElement.paused) {
+					audioElement.play().catch(() => { });
+				}
 				return;
 			}
-			startupHoldUntil = 0;
+			startupHoldPending = false;
+			startupHoldSince = 0;
+			if (audioElement.buffered.length > 0) {
+				const start = audioElement.buffered.start(0);
+				const end = audioElement.buffered.end(
+					audioElement.buffered.length - 1,
+				);
+				startupHoldOwnPause = true;
+				audioElement.currentTime = Math.max(
+					start,
+					end - START_BUFFER_SECONDS,
+				);
+				queueMicrotask(() => {
+					startupHoldOwnPause = false;
+				});
+			}
 			audioElement.muted = false;
 			updateStartupHoldUI();
-			restoreHeardDisplay();
-			if (!audioElement.paused) {
-				resumeHeardClocks();
+			renderBootstrapDisplay();
+			audioElement.play().catch(() => { });
+		};
+
+		const renderBootstrapDisplay = () => {
+			const bootstrap = metadataFromPlayingSnapshot(streamSession?.snapshot);
+			if (!bootstrap) {
+				return false;
 			}
+			renderNowPlaying(bootstrap);
+			const song = streamSession?.snapshot?.current;
+			const art = song?.artwork;
+			if (art?.data) {
+				showArtworkBytes(art.data, art.mime_type, playingSongKey(song));
+			}
+			return true;
 		};
 
 		const updateStartupHoldUI = () => {
 			const holding = startupHoldActive();
 			coverElement.classList.toggle("is-buffering", holding);
-			if (holding && !lastHeardMetadata) {
-				const bufferS = (audioBufferAheadMS(audioElement) / 1000).toFixed(1);
-				document.getElementById("title").textContent = "Loading…";
-				document.getElementById("byline").textContent =
-					`Buffering ${bufferS}s / ${START_BUFFER_SECONDS}s`;
+			if (!holding) {
+				return;
 			}
+			const bufferS = (startupBufferAheadMS(audioElement) / 1000).toFixed(1);
+			if (!renderBootstrapDisplay()) {
+				document.getElementById("title").textContent = "Loading…";
+			}
+			document.getElementById("byline").textContent =
+				`Buffering ${bufferS}s / ${START_BUFFER_SECONDS}s`;
 		};
 
 		const scheduleConnectionRetry = (detail) => {
@@ -1361,14 +1552,21 @@
 		const rebuildIcecastMetadataPlayer = async () => {
 			await stopIcecastMetadataPlayer();
 			streamSession = await resolveStreamSession(endpoint.value);
+			restoreHeardDisplay();
 			getIcecastMetadataPlayer(streamSession.profile.playerOptions);
 			try {
+				if (streamSession.profile.needsStartupHold) {
+					startupHoldPending = true;
+					startupHoldSince = performance.now();
+					audioElement.muted = true;
+				}
 				await icecastMetadataPlayer.play();
 				beginStartupHold();
 				resetConnectionRetry();
 				restoreHeardDisplay();
 			} catch (err) {
-				startupHoldUntil = 0;
+				startupHoldPending = false;
+				startupHoldSince = 0;
 				audioElement.muted = false;
 				updateStartupHoldUI();
 				if (err?.name === "NotAllowedError") {
@@ -1437,20 +1635,31 @@
 		};
 
 		const getIcecastMetadataPlayer = (playerOptions = { metadataTypes: ["icy"] }) => {
+			const bootstrapSnapshot = streamSession?.snapshot;
+			const bootstrapDurationMS = trackDurationMS;
+			const bootstrapHeardSongKey = heardSongKey;
+			const bootstrapMetadataSongKey = currentMetadataSongKey;
+			const bootstrapSongEpoch = clientSongEpoch;
+			const bootstrapAudioSongStartTime = audioSongStartTime;
 			cancelBoundaryPrefill();
-			startupHoldUntil = 0;
+			startupHoldPending = false;
+			startupHoldSince = 0;
 			audioElement.muted = false;
 			updateStartupHoldUI();
-			trackDurationMS = 0;
+			trackDurationMS = bootstrapDurationMS;
 			trackAnchorMS = 0;
 			trackClockStartedAt = 0;
 			speakersActive = false;
 			boundaryLagMS = 0;
-			currentMetadataSongKey = "";
-			heardSongKey = "";
-			audioSongStartTime = 0;
-			clientSongEpoch = null;
-			serverSnapshot = null;
+			currentMetadataSongKey = bootstrapMetadataSongKey;
+			heardSongKey = bootstrapHeardSongKey;
+			audioSongStartTime = bootstrapAudioSongStartTime;
+			clientSongEpoch = bootstrapSongEpoch;
+			if (bootstrapSnapshot) {
+				updateServerSnapshot(bootstrapSnapshot);
+			} else {
+				serverSnapshot = null;
+			}
 			icecastMetadataPlayer = new IcecastMetadataPlayer(endpoint.value, {
 				audioElement,
 				onMetadata,
@@ -1465,7 +1674,9 @@
 					pauseHeardClocks();
 				},
 				...playerOptions,
-				bufferLength: START_BUFFER_SECONDS,
+				bufferLength: streamSession?.profile?.isOgg
+					? PLAYER_BUFFER_SECONDS
+					: START_BUFFER_SECONDS,
 				icyDetectionTimeout: 5000,
 				retryTimeout: 30,
 				retryDelayMin: 0.5,
@@ -1516,6 +1727,7 @@
 
 		const updatePlaybackDisplay = () => {
 			const positionMS = currentTrackPositionMS(audioElement);
+			const durationMS = currentTrackDurationMS(audioElement);
 			let listeningMS = totalListeningMS;
 			if (listeningStartedAt > 0 && speakersActive) {
 				listeningMS += performance.now() - listeningStartedAt;
@@ -1531,7 +1743,7 @@
 			}
 
 			elapsedElement.textContent = formatTrackTime(positionMS / 1000);
-			durationElement.textContent = formatTrackTime(trackDurationMS / 1000);
+			durationElement.textContent = formatTrackTime(durationMS / 1000);
 			listeningTimeElement.textContent = formatListeningClock(listeningMS / 1000);
 			lagTimeElement.textContent = formatLagSeconds(boundaryLagMS);
 			bufferTimeElement.textContent = formatLagSeconds(bufferMS);
@@ -1544,8 +1756,8 @@
 				`epochs client=${clientSongEpoch ?? "?"} server=${serverSnapshot?.songEpoch ?? "?"}`,
 			].join(" · ");
 			fillElement.style.width =
-				trackDurationMS > 0
-					? `${Math.min(100, (positionMS / trackDurationMS) * 100)}%`
+				durationMS > 0
+					? `${Math.min(100, (positionMS / durationMS) * 100)}%`
 					: "0";
 			playButton.hidden = !audioElement.paused || startupHoldActive();
 			playButton.setAttribute("aria-label", audioElement.paused ? "Play" : "Pause");
@@ -1566,8 +1778,8 @@
 			}
 			const bufferMS = audioBufferAheadMS(audioElement);
 			const positionMS = currentTrackPositionMS(audioElement);
-			const nearEnd =
-				trackDurationMS > 0 && positionMS >= trackDurationMS - 1500;
+			const durationMS = currentTrackDurationMS(audioElement);
+			const nearEnd = durationMS > 0 && positionMS >= durationMS - 1500;
 			const timeMoved = audioElement.currentTime !== oggLastAudioTime;
 			oggLastAudioTime = audioElement.currentTime;
 			if (bufferMS > 0 || timeMoved || !nearEnd) {
@@ -1586,6 +1798,9 @@
 
 		const tick = () => {
 			updatePlaybackDisplay();
+			if (!startupHoldPending) {
+				trimOpusLiveBuffer();
+			}
 			maybeReleaseStartupHold();
 			maybeRecoverOggStall();
 			maybeStartBoundaryPrefill();
@@ -1638,6 +1853,9 @@
 		requestAnimationFrame(tick);
 
 		coverElement.addEventListener("click", () => {
+			if (startupHoldActive()) {
+				return;
+			}
 			if (audioElement.paused) {
 				icecastMetadataPlayer?.play().catch(() => {
 					audioElement.play().catch(() => { });
@@ -1648,9 +1866,21 @@
 		});
 
 		audioElement.addEventListener("playing", () => {
-			if (!startupHoldActive()) {
-				resumeHeardClocks();
+			if (startupHoldPending) {
+				audioElement.muted = true;
+				maybeReleaseStartupHold();
+				return;
 			}
+			trimOpusLiveBuffer();
+			resumeHeardClocks();
+		});
+
+		audioElement.addEventListener("progress", () => {
+			maybeReleaseStartupHold();
+		});
+
+		audioElement.addEventListener("loadeddata", () => {
+			maybeReleaseStartupHold();
 		});
 
 		audioElement.addEventListener("waiting", () => {
@@ -1686,7 +1916,8 @@
 			clientSongEpoch = null;
 			serverSnapshot = null;
 			streamSession = null;
-			startupHoldUntil = 0;
+			startupHoldPending = false;
+			startupHoldSince = 0;
 			streamMetadataQueueEl.innerHTML = "";
 			metadataQueueEl.replaceChildren();
 			metadataArtworkEl.hidden = true;

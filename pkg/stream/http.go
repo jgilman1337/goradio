@@ -85,9 +85,9 @@ const (
 	// before it is disconnected rather than blocking the publisher.
 	defaultQueueDuration = 2 * time.Second
 	// opusBurstChunks is how many recent Opus audio publishes a late joiner
-	// gets after codec headers. One live chunk is not enough for browsers
-	// to start an Ogg decoder; three seconds is.
-	opusBurstChunks = 3
+	// gets after codec headers. One paced chunk is enough to prime decoders
+	// without dumping several seconds of backlog on connect.
+	opusBurstChunks = 1
 )
 
 // HTTPConfig configures an HTTP audio stream.
