@@ -14,14 +14,20 @@ import (
 // that never arrives, so IcecastMetadataPlayer.play() hangs until a song
 // boundary or a browser heuristic finally starts playback.
 //
-// Each /listen connection subtracts the first nonzero granule it sees so the
-// media timeline starts near zero. A new BOS page (next song) resets the
-// origin so the following encode is not shifted by the previous song.
+// Each /listen connection subtracts the first nonzero granule of the current
+// logical bitstream so a late joiner's timeline starts near zero. Connected
+// listeners keep one continuous granule timeline across song boundaries: a new
+// BOS page only resets the per-stream origin, not the cumulative base.
 type opusJoinClock struct {
-	// origin is the first nonzero granule sent to this client.
+	// origin is the first nonzero granule of the current logical bitstream.
 	origin uint64
 	// set is true after origin is captured from an audio page.
 	set bool
+	// base is added to every rebased granule so song N+1 continues after song N
+	// on the same /listen body instead of snapping back to t=0.
+	base uint64
+	// lastRebased is the highest rebased granule written on this connection.
+	lastRebased uint64
 }
 
 // rebaseOpusGranules rewrites complete Ogg pages in buf so this listener's
@@ -61,10 +67,17 @@ func rebaseOpusGranules(buf []byte, clock *opusJoinClock) []byte {
 			raw = clearOggEOS(raw)
 		}
 
-		// Next logical bitstream (song change): start a new origin.
+		// Next logical bitstream (song change): continue the granule timeline by
+		// adding raw encoder granules to the previous song's end position.
 		if page.Type&ogg.BOS != 0 {
-			clock.origin = 0
-			clock.set = false
+			if clock.set {
+				clock.base = clock.lastRebased
+				clock.origin = 0
+				// set stays true: audio pages use base+granule until a late join.
+			} else {
+				clock.origin = 0
+				clock.set = false
+			}
 			out = append(out, raw...)
 			continue
 		}
@@ -76,18 +89,27 @@ func rebaseOpusGranules(buf []byte, clock *opusJoinClock) []byte {
 		}
 
 		granule := uint64(page.Granule)
-		// First audio page this client has seen becomes time zero.
-		if !clock.set {
-			clock.origin = granule
-			clock.set = true
-		}
-		// Subtract the join origin so MSE/HTML5 can play immediately.
-		if granule >= clock.origin {
-			granule -= clock.origin
+		// Connected listeners after a song boundary: FFmpeg granules restart near
+		// zero, so add them to the previous song's end position instead of
+		// subtracting a new origin (which would duplicate the last granule).
+		if clock.origin == 0 && clock.set && clock.base > 0 {
+			granule = clock.base + granule
 		} else {
-			// Granule went backwards without BOS; treat this as a new origin.
-			clock.origin = uint64(page.Granule)
-			granule = 0
+			// Late joiners subtract the first audio granule they see.
+			if !clock.set {
+				clock.origin = granule
+				clock.set = true
+			}
+			if granule >= clock.origin {
+				granule -= clock.origin
+			} else {
+				clock.origin = uint64(page.Granule)
+				granule = 0
+			}
+			granule += clock.base
+		}
+		if granule > clock.lastRebased {
+			clock.lastRebased = granule
 		}
 
 		out = append(out, patchOggGranule(raw, granule)...)

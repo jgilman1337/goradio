@@ -189,23 +189,27 @@ func (s *Station) publishEncoded(chunk []byte, opusHeaders *stream.OpusPreamble,
 			return false, 0, 0
 		}
 		headers, body := opusHeaders.Feed(chunk)
+		publish := body
 		if headers != nil {
+			stamped := headers
 			song := s.Queue.Current()
 			if song != nil {
 				metadata := stream.NewListenerMetadata(song, -1)
-				s.Stream.SetPreamble(stream.StampOpusMetadata(headers, metadata, true))
-			} else {
-				s.Stream.SetPreamble(headers)
+				stamped = stream.StampOpusMetadata(headers, metadata, true)
 			}
+			// Late joiners read headers from SetPreamble; connected listeners
+			// need OpusHead/OpusTags in-band at each song boundary (no EOS).
+			s.Stream.SetPreamble(stamped)
+			publish = append(append([]byte(nil), stamped...), body...)
 		}
-		if len(body) == 0 {
+		if len(publish) == 0 {
 			return false, 0, 0
 		}
-		s.Stream.Publish(body)
+		s.Stream.Publish(publish)
 		if clock != nil {
-			return true, clock.publishedDuration(format, body), len(body)
+			return true, clock.publishedDuration(format, publish), len(publish)
 		}
-		return true, stream.EncodedAudioDuration(format, body, nil), len(body)
+		return true, stream.EncodedAudioDuration(format, publish, nil), len(publish)
 	}
 
 	s.Stream.Publish(chunk)

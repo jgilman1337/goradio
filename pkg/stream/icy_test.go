@@ -108,25 +108,31 @@ func TestICYWriterSkipsLeadingMetadataOnNewConnection(t *testing.T) {
 	}
 }
 
-// TestICYWriterFlushesOnGenerationChange verifies a metadata generation bump
-// inserts an in-band block before the next audio bytes.
-func TestICYWriterFlushesOnGenerationChange(t *testing.T) {
+// TestICYWriterGenerationChangeWaitsForMetaint verifies a metadata generation
+// bump does not insert a block before the next metaint boundary.
+func TestICYWriterGenerationChangeWaitsForMetaint(t *testing.T) {
 	var generation atomic.Uint64
 	var buf bytes.Buffer
-	w := newICYWriter(&buf, 100, func() string {
-		return FormatICYStreamTitle("", "Next Song")
-	}, generation.Load)
-	if _, err := w.Write(bytes.Repeat([]byte("a"), 10)); err != nil {
+	current := FormatICYStreamTitle("", "First Song")
+	w := newICYWriter(&buf, 8, func() string { return current }, generation.Load)
+	if _, err := w.Write(bytes.Repeat([]byte("a"), 8)); err != nil {
 		t.Fatal(err)
 	}
-	if bytes.Contains(buf.Bytes(), []byte("StreamTitle")) {
-		t.Fatal("metadata block written before generation change")
+	if !bytes.Contains(buf.Bytes(), []byte("StreamTitle='First Song'")) {
+		t.Fatalf("first metadata = %q, want First Song", buf.Bytes())
 	}
+	current = FormatICYStreamTitle("", "Next Song")
 	generation.Add(1)
-	if _, err := w.Write([]byte("b")); err != nil {
+	if _, err := w.Write([]byte("bbbbb")); err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(buf.Bytes(), []byte("StreamTitle='Next Song'")) {
+		t.Fatalf("metadata = %q, want no mid-stream block after generation bump", buf.Bytes())
+	}
+	if _, err := w.Write(bytes.Repeat([]byte("b"), 3)); err != nil {
 		t.Fatal(err)
 	}
 	if !bytes.Contains(buf.Bytes(), []byte("StreamTitle='Next Song'")) {
-		t.Fatalf("metadata = %q, want StreamTitle after generation bump", buf.Bytes())
+		t.Fatalf("metadata = %q, want Next Song at metaint boundary", buf.Bytes())
 	}
 }

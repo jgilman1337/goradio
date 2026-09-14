@@ -240,6 +240,44 @@ func TestStampOpusTagsWritesPlayableDuration(t *testing.T) {
 	}
 }
 
+// TestOpusPreambleSongBoundaryReturnsHeaders verifies a second logical
+// bitstream after headerDone yields fresh OpusHead/OpusTags for in-band
+// delivery to connected listeners (no EOS between songs).
+func TestOpusPreambleSongBoundaryReturnsHeaders(t *testing.T) {
+	firstSong := concat(
+		makeOggPage(ogg.BOS, 0, 1, 0, []byte("OpusHead............")),
+		makeOggPage(0, 0, 1, 1, []byte("OpusTags")),
+		makeOggPage(0, 960, 1, 2, []byte("audio1")),
+		makeOggPage(ogg.EOS, 1920, 1, 3, []byte("tail")),
+	)
+	secondSong := concat(
+		makeOggPage(ogg.BOS, 0, 2, 0, []byte("OpusHead............")),
+		makeOggPage(0, 0, 2, 1, []byte("OpusTags2")),
+		makeOggPage(0, 1440, 2, 2, []byte("audio2")),
+	)
+
+	p := NewOpusPreamble()
+	firstHeaders, firstBody := p.Feed(firstSong)
+	if len(firstBody) == 0 {
+		t.Fatal("expected first song audio")
+	}
+
+	boundaryHeaders, secondBody := p.Feed(secondSong)
+	if len(boundaryHeaders) == 0 {
+		t.Fatal("expected headers at song boundary")
+	}
+	if !bytes.Contains(boundaryHeaders, []byte("OpusHead")) || !bytes.Contains(boundaryHeaders, []byte("OpusTags2")) {
+		t.Fatal("boundary headers missing identification or comment pages")
+	}
+	if len(secondBody) == 0 {
+		t.Fatal("expected second song audio")
+	}
+
+	if len(firstHeaders) == 0 {
+		t.Fatal("expected first song headers")
+	}
+}
+
 // TestOpusPreambleFeedStillDecodes verifies that concatenated Feed output
 // is still a valid Ogg Opus bitstream for FFmpeg.
 func TestOpusPreambleFeedStillDecodes(t *testing.T) {

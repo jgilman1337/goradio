@@ -397,6 +397,7 @@
 			let trackClockStartedAt = 0;
 			let speakersActive = false;
 			let boundaryLagMS = 0;
+			let audioSongStartTime = 0;
 			let boundaryPrefillActive = false;
 			let boundaryPrefillFrame = 0;
 			let boundaryPrefillOwnPause = false;
@@ -703,6 +704,17 @@
 					const snapshot = await response.json();
 					updateServerSnapshot(snapshot);
 					renderPlayingQueue(snapshot);
+					if (streamSession?.profile?.isOgg) {
+						const bootstrap = metadataFromPlayingSnapshot(snapshot);
+						const songKey = metadataSongKey(bootstrap);
+						if (bootstrap && songKey && songKey !== heardSongKey) {
+							applyMetadataPlayback(bootstrap);
+							lastHeardMetadata = bootstrap;
+							currentMetadataSongKey = songKey;
+							renderNowPlaying(bootstrap);
+							void pullPlayingArtwork(bootstrap);
+						}
+					}
 				} catch {
 					// Non-goradio endpoints have no /playing snapshot.
 				}
@@ -817,7 +829,16 @@
 				displayedArtworkKey = "";
 			};
 
+			const usesAudioTimeline = () => streamSession?.profile?.isOgg;
+
 			const currentTrackPositionMS = (audio) => {
+				if (usesAudioTimeline() && audio) {
+					const positionMS = (audio.currentTime - audioSongStartTime) * 1000;
+					if (trackDurationMS > 0) {
+						return Math.min(Math.max(0, positionMS), trackDurationMS);
+					}
+					return Math.max(0, positionMS);
+				}
 				let positionMS = trackAnchorMS;
 				if (speakersActive && trackClockStartedAt > 0) {
 					positionMS += performance.now() - trackClockStartedAt;
@@ -847,12 +868,18 @@
 					return;
 				}
 				heardSongKey = songKey;
-				if (positionMS !== null && positionMS >= 0) {
+				if (usesAudioTimeline()) {
+					const audio = document.getElementById("audio");
+					audioSongStartTime = audio ? audio.currentTime : 0;
+					trackAnchorMS = 0;
+					trackClockStartedAt = 0;
+				} else if (positionMS !== null && positionMS >= 0) {
 					trackAnchorMS = positionMS;
+					trackClockStartedAt = speakersActive ? performance.now() : 0;
 				} else {
 					trackAnchorMS = 0;
+					trackClockStartedAt = speakersActive ? performance.now() : 0;
 				}
-				trackClockStartedAt = speakersActive ? performance.now() : 0;
 			};
 
 			const recordBoundaryLag = () => {
@@ -869,12 +896,19 @@
 				}
 				streamMetadataQueueEl.innerHTML =
 					icecastMetadataPlayer.metadataQueue.reduce(
-						(acc, { metadata, timestampOffset }) =>
-							acc +
-							`<tr><td class="time">${formatStreamClock(timestampOffset)}</td>` +
-							`<td class="metadata"><pre class="metadata">${formatMetadata(
-								parseStreamMetadata(metadata),
-							)}</pre></td></tr>`,
+						(acc, { metadata, timestampOffset }) => {
+							const parsed = parseStreamMetadata(metadata);
+							if (metadataIsEmpty(parsed)) {
+								return acc;
+							}
+							return (
+								acc +
+								`<tr><td class="time">${formatStreamClock(timestampOffset)}</td>` +
+								`<td class="metadata"><pre class="metadata">${formatMetadata(
+									parsed,
+								)}</pre></td></tr>`
+							);
+						},
 						`<th class="time">Update Time&nbsp;</th><th class="metadata-header">Buffered ahead</th>`,
 					);
 			};
@@ -1201,6 +1235,8 @@
 		let reconnecting = false;
 		let libraryRetrySince = 0;
 		const LIBRARY_RETRY_REBUILD_MS = 12000;
+		let oggStallSince = 0;
+		let oggLastAudioTime = 0;
 
 		const cancelConnectionRetry = () => {
 			if (connectionRetryTimer) {
@@ -1374,6 +1410,7 @@
 
 		const maybeStartBoundaryPrefill = () => {
 			if (
+				streamSession?.profile?.isOgg ||
 				startupHoldActive() ||
 				boundaryPrefillActive ||
 				audioElement.paused ||
@@ -1411,6 +1448,7 @@
 			boundaryLagMS = 0;
 			currentMetadataSongKey = "";
 			heardSongKey = "";
+			audioSongStartTime = 0;
 			clientSongEpoch = null;
 			serverSnapshot = null;
 			icecastMetadataPlayer = new IcecastMetadataPlayer(endpoint.value, {
@@ -1514,9 +1552,42 @@
 			updateStartupHoldUI();
 		};
 
+		const maybeRecoverOggStall = () => {
+			if (
+				!streamSession?.profile?.isOgg ||
+				audioElement.paused ||
+				reconnecting ||
+				connectionRetryTimer ||
+				startupHoldActive()
+			) {
+				oggStallSince = 0;
+				oggLastAudioTime = audioElement.currentTime;
+				return;
+			}
+			const bufferMS = audioBufferAheadMS(audioElement);
+			const positionMS = currentTrackPositionMS(audioElement);
+			const nearEnd =
+				trackDurationMS > 0 && positionMS >= trackDurationMS - 1500;
+			const timeMoved = audioElement.currentTime !== oggLastAudioTime;
+			oggLastAudioTime = audioElement.currentTime;
+			if (bufferMS > 0 || timeMoved || !nearEnd) {
+				oggStallSince = 0;
+				return;
+			}
+			if (!oggStallSince) {
+				oggStallSince = performance.now();
+				return;
+			}
+			if (performance.now() - oggStallSince >= 4000) {
+				oggStallSince = 0;
+				scheduleConnectionRetry("Recovering from song boundary stall");
+			}
+		};
+
 		const tick = () => {
 			updatePlaybackDisplay();
 			maybeReleaseStartupHold();
+			maybeRecoverOggStall();
 			maybeStartBoundaryPrefill();
 			if (
 				libraryRetrySince > 0 &&
@@ -1563,7 +1634,7 @@
 		});
 		setInterval(() => {
 			void refreshPlayingQueue();
-		}, 15000);
+		}, 3000);
 		requestAnimationFrame(tick);
 
 		coverElement.addEventListener("click", () => {
@@ -1611,6 +1682,7 @@
 			boundaryLagMS = 0;
 			currentMetadataSongKey = "";
 			heardSongKey = "";
+			audioSongStartTime = 0;
 			clientSongEpoch = null;
 			serverSnapshot = null;
 			streamSession = null;

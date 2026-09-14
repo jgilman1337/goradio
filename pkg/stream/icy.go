@@ -43,8 +43,9 @@ type icyWriter struct {
 
 // newICYWriter wraps dst with ICY framing. A non-positive interval uses
 // DefaultIcyMetaInt. A nil current callback is treated as an empty title.
-// When generation is non-nil, its value changing forces an immediate metadata
-// block so track changes are not delayed until the next metaint boundary.
+// When generation is non-nil, its value changing clears the cached title so
+// the next metaint boundary carries the updated metadata without inserting a
+// mid-stream block that would desync ICY parsers on Ogg/Opus bodies.
 func newICYWriter(dst io.Writer, interval int, current func() string, generation func() uint64) *icyWriter {
 	if interval < 1 {
 		interval = DefaultIcyMetaInt
@@ -62,15 +63,12 @@ func newICYWriter(dst io.Writer, interval int, current func() string, generation
 func (w *icyWriter) Write(p []byte) (int, error) {
 	if w.generation != nil {
 		if gen := w.generation(); gen != w.lastGeneration {
-			// A brand-new /listen body starts on audio bytes. Emitting a metadata
-			// block before the first audio byte desyncs Icy-Metaint counting on
-			// containerized codecs (Ogg/Opus). Mid-stream generation bumps still
-			// flush metadata immediately so track changes are not delayed.
+			// Never insert metadata before the next metaint boundary. Mid-stream
+			// blocks desync ICY parsers on Ogg/Opus (binary 0x00 bytes then
+			// read as empty metadata). Clear last so the next interval carries
+			// the updated title instead of a 0-length block.
 			if w.lastGeneration != 0 || w.count > 0 {
 				w.last = ""
-				if err := w.writeMeta(); err != nil {
-					return 0, err
-				}
 			}
 			w.lastGeneration = gen
 		}
