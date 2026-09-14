@@ -43,11 +43,17 @@ const (
 	// nextSongsPattern is the Chi pattern for SHOUTcast /nextsongs XML.
 	nextSongsPattern = "/{id}/nextsongs"
 
+	// downloadPattern is the Chi pattern for downloading the currently playing song.
+	downloadPattern = "/{id}/download"
+
 	// StreamQuery is the audio_streams map key on /listen, /playing, and stats.
 	StreamQuery = "stream"
 
 	// ListPath is the path for the station list handler.
 	ListPath = Prefix
+
+	// DownloadPath is the path for the currently playing song download handler.
+	DownloadPath = Prefix + downloadPattern
 
 	// InfoPath is the path for the station manifest handler.
 	InfoPath = Prefix + infoPattern
@@ -110,6 +116,7 @@ func (h *Handler) RegisterRoutes(router chi.Router) {
 		r.Get(statsPattern, h.ServeSHOUTcastStats)
 		r.Get(nextSongsPattern, h.ServeNextSongs)
 		r.Get(listPattern, h.ServeList)
+		r.Get(downloadPattern, h.ServeDownloadSong)
 	})
 }
 
