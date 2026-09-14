@@ -405,8 +405,13 @@
 			let heardSongKey = "";
 			let lastArtworkDisplayKey = "";
 			let lastHeardMetadata = null;
+			let pendingHeardMetadata = null;
 			let clientSongEpoch = null;
 			let serverSnapshot = null;
+			// html5 Opus ICY onMetadata is scheduled from codec/wall clocks, not
+			// audio.currentTime, so next-track tags arrive while the previous
+			// song is still in the element buffer.
+			const OPUS_BOUNDARY_SLACK_MS = 80;
 
 			const extrapolateServerPositionMS = (snapshot) => {
 				if (!snapshot) {
@@ -484,10 +489,26 @@
 				return `${minutes}:${remaining}`;
 			};
 
-			const formatMetadata = (metadata) =>
-				JSON.stringify(metadata, null, 1)
+			const formatMetadata = (metadata) => {
+				const ordered = {};
+				for (const key of Object.keys(metadata || {}).sort()) {
+					ordered[key] = metadata[key];
+				}
+				return JSON.stringify(ordered, null, 1)
 					.replace(/\{\n|\n\}/g, "")
 					.replace(/^ "|\n "/g, '\n"');
+			};
+
+			const metadataLooksLikeIcyBlock = (metadata) =>
+				Boolean(
+					metadata &&
+					(metadata.StreamTitle ||
+						metadata.VENDOR_STRING ||
+						metadata.ENCODER ||
+						metadata.DATE ||
+						metadata.TRACKNUMBER ||
+						metadata.GENRE),
+				);
 
 			const metadataNumber = (value) => {
 				if (Array.isArray(value)) {
@@ -634,11 +655,8 @@
 				const songKey = playingSongKey(snapshot?.current);
 				const positionMS = metadataNumber(snapshot?.position);
 				const songEpoch = metadataNumber(snapshot?.song_epoch);
-				if (metadata) {
-					lastHeardMetadata = metadata;
-					if (metadata.DURATION > 0) {
-						trackDurationMS = metadata.DURATION;
-					}
+				if (metadata?.DURATION > 0) {
+					trackDurationMS = metadata.DURATION;
 				}
 				if (songKey) {
 					heardSongKey = songKey;
@@ -664,10 +682,9 @@
 				if (!metadata) {
 					return;
 				}
-				lastHeardMetadata = metadata;
 				lastArtworkDisplayKey = metadataDisplayKey(metadata);
 				if (displayIsTransitional()) {
-					renderNowPlaying(metadata);
+					renderIdentity(metadata);
 				}
 				if (metadata.DURATION > 0) {
 					trackDurationMS = metadata.DURATION;
@@ -970,10 +987,16 @@
 				return heardExtentMS;
 			};
 
-			const renderNowPlaying = (metadata) => {
-				metadataEl.innerHTML = formatMetadata(metadata);
+			const renderIdentity = (metadata) => {
 				document.getElementById("title").textContent = metadataTitle(metadata);
 				document.getElementById("byline").textContent = metadataByline(metadata);
+			};
+
+			const renderNowPlaying = (metadata) => {
+				renderIdentity(metadata);
+				if (metadataLooksLikeIcyBlock(metadata)) {
+					metadataEl.innerHTML = formatMetadata(metadata);
+				}
 			};
 
 			const applyMetadataPlayback = (metadata) => {
@@ -982,13 +1005,16 @@
 				const durationMS = metadataNumber(metadata.DURATION || metadata.duration);
 				const positionMS = metadataNumber(metadata.POSITION || metadata.position);
 
-				if (durationMS !== null && durationMS > 0) {
-					trackDurationMS = durationMS;
-				}
 				if (!songChanged) {
+					if (durationMS !== null && durationMS > 0) {
+						trackDurationMS = durationMS;
+					}
 					return false;
 				}
 				heardSongKey = songKey;
+				if (durationMS !== null && durationMS > 0) {
+					trackDurationMS = durationMS;
+				}
 				if (usesAudioTimeline()) {
 					const audio = document.getElementById("audio");
 					audioSongStartTime = audio ? audio.currentTime : 0;
@@ -1002,6 +1028,63 @@
 					trackClockStartedAt = speakersActive ? performance.now() : 0;
 				}
 				return true;
+			};
+
+			const opusSongChangeStillBuffered = (metadata) => {
+				if (!usesAudioTimeline() || startupHoldActive()) {
+					return false;
+				}
+				const songKey = metadataSongKey(metadata);
+				if (!songKey || !heardSongKey || songKey === heardSongKey) {
+					return false;
+				}
+				const audio = document.getElementById("audio");
+				if (trackDurationMS > 0) {
+					const remainingMS =
+						trackDurationMS - currentTrackPositionMS(audio);
+					return remainingMS > OPUS_BOUNDARY_SLACK_MS;
+				}
+				const bufferedAheadMS = audioBufferAheadMS(audio);
+				return bufferedAheadMS > OPUS_BOUNDARY_SLACK_MS;
+			};
+
+			const commitHeardMetadata = (metadata) => {
+				lastHeardMetadata = metadata;
+				currentMetadataSongKey = metadataSongKey(metadata);
+				const songChanged = applyMetadataPlayback(metadata);
+				const displayKey = metadataDisplayKey(metadata);
+				const artworkChanged =
+					Boolean(displayKey) && displayKey !== lastArtworkDisplayKey;
+				if (artworkChanged) {
+					lastArtworkDisplayKey = displayKey;
+				}
+				if (songChanged) {
+					recordBoundaryLag();
+				}
+				const holding =
+					typeof startupHoldPending !== "undefined" && startupHoldPending;
+				if ((songChanged || artworkChanged) && !holding) {
+					displayedArtworkKey = "";
+					void fetchPlayingArtworkOnSongChange(metadata);
+				}
+				if (holding) {
+					onMetadataEnqueue();
+					return;
+				}
+				renderNowPlaying(metadata);
+				onMetadataEnqueue();
+			};
+
+			const maybeCommitPendingOpusBoundary = () => {
+				if (!pendingHeardMetadata) {
+					return;
+				}
+				if (opusSongChangeStillBuffered(pendingHeardMetadata)) {
+					return;
+				}
+				const metadata = pendingHeardMetadata;
+				pendingHeardMetadata = null;
+				commitHeardMetadata(metadata);
 			};
 
 			const recordBoundaryLag = () => {
@@ -1047,7 +1130,7 @@
 				}
 				const bootstrap = metadataFromPlayingSnapshot(streamSession?.snapshot);
 				if (bootstrap) {
-					renderNowPlaying(bootstrap);
+					renderIdentity(bootstrap);
 					return;
 				}
 				title.textContent = "Connecting…";
@@ -1063,28 +1146,13 @@
 				if (metadataIsEmpty(metadata)) {
 					return;
 				}
-				lastHeardMetadata = metadata;
-				currentMetadataSongKey = metadataSongKey(metadata);
-				const songChanged = applyMetadataPlayback(metadata);
-				const displayKey = metadataDisplayKey(metadata);
-				const artworkChanged =
-					Boolean(displayKey) && displayKey !== lastArtworkDisplayKey;
-				if (artworkChanged) {
-					lastArtworkDisplayKey = displayKey;
-				}
-				recordBoundaryLag();
-				const holding =
-					typeof startupHoldPending !== "undefined" && startupHoldPending;
-				if ((songChanged || artworkChanged) && !holding) {
-					displayedArtworkKey = "";
-					void fetchPlayingArtworkOnSongChange(metadata);
-				}
-				if (holding) {
+				if (opusSongChangeStillBuffered(metadata)) {
+					pendingHeardMetadata = metadata;
 					onMetadataEnqueue();
 					return;
 				}
-				renderNowPlaying(metadata);
-				onMetadataEnqueue();
+				pendingHeardMetadata = null;
+				commitHeardMetadata(metadata);
 			};
 
 			const audioBufferAheadMS = (audio) => {
@@ -1539,11 +1607,15 @@
 		};
 
 		const renderBootstrapDisplay = () => {
-			const bootstrap = metadataFromPlayingSnapshot(streamSession?.snapshot);
-			if (!bootstrap) {
-				return false;
+			if (lastHeardMetadata) {
+				renderNowPlaying(lastHeardMetadata);
+			} else {
+				const bootstrap = metadataFromPlayingSnapshot(streamSession?.snapshot);
+				if (!bootstrap) {
+					return false;
+				}
+				renderIdentity(bootstrap);
 			}
-			renderNowPlaying(bootstrap);
 			const song = streamSession?.snapshot?.current;
 			const art = song?.artwork;
 			if (art?.data) {
@@ -1685,6 +1757,7 @@
 			trackClockStartedAt = 0;
 			speakersActive = false;
 			boundaryLagMS = 0;
+			pendingHeardMetadata = null;
 			currentMetadataSongKey = bootstrapMetadataSongKey;
 			heardSongKey = bootstrapHeardSongKey;
 			audioSongStartTime = bootstrapAudioSongStartTime;
@@ -1831,6 +1904,7 @@
 		};
 
 		const tick = () => {
+			maybeCommitPendingOpusBoundary();
 			updatePlaybackDisplay();
 			if (!startupHoldPending) {
 				trimOpusLiveBuffer();
@@ -1940,6 +2014,7 @@
 			document.getElementById("byline").textContent = "";
 			metadataEl.innerHTML = "";
 			boundaryLagMS = 0;
+			pendingHeardMetadata = null;
 			currentMetadataSongKey = "";
 			heardSongKey = "";
 			lastArtworkDisplayKey = "";
