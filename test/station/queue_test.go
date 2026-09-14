@@ -173,8 +173,8 @@ func TestPlayRotatesSongs(t *testing.T) {
 	}
 
 	playhead.Seek(time.Minute)
-	if advanced, err := q.AdvanceAtSongEnd(playhead); !errors.Is(err, queue.ErrNoSongs) || !advanced {
-		t.Fatalf("AdvanceAtSongEnd() = (%t, %v), want (true, ErrNoSongs)", advanced, err)
+	if advanced, err := q.AdvanceAtSongEnd(playhead); err != nil || !advanced {
+		t.Fatalf("AdvanceAtSongEnd() = (%t, %v), want (true, nil)", advanced, err)
 	}
 	if q.CurrentSong != second {
 		t.Fatalf("current song = %v, want second", q.CurrentSong)
@@ -203,8 +203,8 @@ func TestSkipFailedSongGoesToPrev(t *testing.T) {
 	if marked == nil || !marked.PlaybackFailed {
 		t.Fatal("current song should be marked failed")
 	}
-	if advanced, err := q.AdvanceAtSongEnd(playhead); !errors.Is(err, queue.ErrNoSongs) || !advanced {
-		t.Fatalf("AdvanceAtSongEnd() = (%t, %v), want (true, ErrNoSongs)", advanced, err)
+	if advanced, err := q.AdvanceAtSongEnd(playhead); err != nil || !advanced {
+		t.Fatalf("AdvanceAtSongEnd() = (%t, %v), want (true, nil)", advanced, err)
 	}
 	if q.CurrentSong != next {
 		t.Fatalf("current song = %+v, want next", q.CurrentSong)

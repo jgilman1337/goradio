@@ -63,9 +63,9 @@ func TestHTTPStreamStampsID3PositionForLateJoiner(t *testing.T) {
 	}
 }
 
-// TestHTTPStreamStampsID3PlayableDurationForMP3 verifies late-join ID3
-// TXXX DURATION is the audible length after silence.
-func TestHTTPStreamStampsID3PlayableDurationForMP3(t *testing.T) {
+// TestHTTPStreamLiveID3OmitsDurationForMP3 keeps TLEN/DURATION off the
+// Icecast intro so HTML5 does not treat the live body as a finite file.
+func TestHTTPStreamLiveID3OmitsDurationForMP3(t *testing.T) {
 	song := &ffmpeg.Metadata{
 		Title:    "O, Meile",
 		Duration: 180 * time.Second,
@@ -76,14 +76,59 @@ func TestHTTPStreamStampsID3PlayableDurationForMP3(t *testing.T) {
 	}
 	s := NewHTTPStream(HTTPConfig{BitrateKbps: 128, Format: atypes.FormatMP3})
 	s.SetListenSong(song)
-	s.SetPreamble(EncodeID3v2(song, 0))
+	s.SetPreamble(EncodeID3v2Live(song, 0))
 	s.SetPlayheadMS(1000)
+	s.Publish([]byte("FRAME"))
 	s.mu.Lock()
 	intro, _, _ := s.snapshotIntroLocked()
 	s.mu.Unlock()
 	s.Close()
-	if !bytes.Contains(intro, []byte("DURATION")) || !bytes.Contains(intro, []byte("48000")) {
-		t.Fatal("MP3 intro missing DURATION=48000")
+	if bytes.Contains(intro, []byte("TLEN")) || bytes.Contains(intro, []byte("DURATION")) {
+		t.Fatalf("live MP3 intro must omit duration frames: %q", intro)
+	}
+	if !bytes.Contains(intro, []byte("O, Meile")) {
+		t.Fatal("live MP3 intro missing title")
+	}
+}
+
+// TestHTTPStreamMP3HoldsBodyUntilAudioFrames avoids sending ID3-only intros
+// that browsers treat as a finished file when the encoder is still opening.
+func TestHTTPStreamMP3HoldsBodyUntilAudioFrames(t *testing.T) {
+	s := NewHTTPStream(HTTPConfig{BitrateKbps: 128, Format: atypes.FormatMP3})
+	defer s.Close()
+	song := &ffmpeg.Metadata{Title: "O, Meile", Duration: time.Minute}
+	s.SetListenSong(song)
+	s.SetPreamble(EncodeID3v2(song, 0))
+	s.mu.Lock()
+	intro, _, _ := s.snapshotIntroLocked()
+	s.mu.Unlock()
+	if len(intro) != 0 {
+		t.Fatalf("ID3-only intro = %d bytes, want hold until Publish", len(intro))
+	}
+}
+
+// TestHTTPStreamMP3PublishDropsFFmpegID3 keeps muxer tags out of the live body.
+func TestHTTPStreamMP3PublishDropsFFmpegID3(t *testing.T) {
+	s := NewHTTPStream(HTTPConfig{BitrateKbps: 128, Format: atypes.FormatMP3})
+	defer s.Close()
+	tag := []byte("ID3\x04\x00\x00\x00\x00\x00\x00")
+	frames := []byte{0xff, 0xfb, 0x90, 0x64, 0x00, 0x00, 0x00, 0x00}
+	s.Publish(tag)
+	s.mu.Lock()
+	intro, _, _ := s.snapshotIntroLocked()
+	s.mu.Unlock()
+	if len(intro) != 0 {
+		t.Fatalf("ID3 publish became intro (%d bytes)", len(intro))
+	}
+	s.Publish(frames)
+	s.mu.Lock()
+	intro, _, _ = s.snapshotIntroLocked()
+	s.mu.Unlock()
+	if !bytes.HasPrefix(intro, frames) && !bytes.Contains(intro, frames) {
+		t.Fatalf("intro missing MPEG frames: %q", intro)
+	}
+	if bytes.Contains(intro, []byte("ID3\x04")) {
+		t.Fatalf("intro still has muxer ID3: %q", intro[:min(16, len(intro))])
 	}
 }
 
@@ -499,4 +544,3 @@ func readStreamPrefix(t *testing.T, handler http.Handler, n int) []byte {
 func containsPrefix(b []byte, s string) bool {
 	return len(b) >= len(s) && string(b[:len(s)]) == s
 }
-

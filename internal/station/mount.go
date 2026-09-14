@@ -108,6 +108,21 @@ func (s *Station) clockDriverName() string {
 	if s == nil {
 		return ""
 	}
+	if name := s.liveClockDriverName(); name != "" {
+		s.lastClockDriver.Store(name)
+		return name
+	}
+	if name, ok := s.lastClockDriver.Load().(string); ok {
+		return name
+	}
+	return ""
+}
+
+// liveClockDriverName is the mount that currently has HTTP listeners.
+func (s *Station) liveClockDriverName() string {
+	if s == nil {
+		return ""
+	}
 	if s.Stream != nil && s.Stream.ClientCount() > 0 {
 		if s.Manifest != nil && s.Manifest.AudioStream != nil && s.Manifest.AudioStream.Name != "" {
 			return s.Manifest.AudioStream.Name
@@ -127,7 +142,7 @@ func (s *Station) clockDriverName() string {
 
 // drivesPlayhead reports whether m currently owns playhead and queue advance.
 func (s *Station) drivesPlayhead(m *mount) bool {
-	if s == nil || m == nil || m.stream == nil || m.stream.ClientCount() == 0 {
+	if s == nil || m == nil {
 		return false
 	}
 	return s.clockDriverName() == m.name

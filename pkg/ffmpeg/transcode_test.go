@@ -69,8 +69,11 @@ func TestTranscodeKwArgsUsesSSAndTo(t *testing.T) {
 	if kwargs["fflags"] != "+bitexact" {
 		t.Fatalf("fflags = %v, want +bitexact", kwargs["fflags"])
 	}
-	if kwargs["id3v2_version"] != 4 {
-		t.Fatalf("id3v2_version = %v, want 4", kwargs["id3v2_version"])
+	if kwargs["id3v2_version"] != 0 {
+		t.Fatalf("id3v2_version = %v, want 0 (no live TLEN tag)", kwargs["id3v2_version"])
+	}
+	if kwargs["write_xing"] != 0 {
+		t.Fatalf("write_xing = %v, want 0 (no finite duration header)", kwargs["write_xing"])
 	}
 	if kwargs["abr"] != 0 {
 		t.Fatalf("abr = %v, want 0 (CBR)", kwargs["abr"])
@@ -78,24 +81,8 @@ func TestTranscodeKwArgsUsesSSAndTo(t *testing.T) {
 	if kwargs["reservoir"] != 0 {
 		t.Fatalf("reservoir = %v, want 0 (strict CBR)", kwargs["reservoir"])
 	}
-	meta, ok := kwargs["metadata"].([]string)
-	if !ok {
-		t.Fatalf("metadata = %v, want []string", kwargs["metadata"])
-	}
-	var duration, durationMS string
-	for _, item := range meta {
-		if strings.HasPrefix(item, "duration=") {
-			duration = strings.TrimPrefix(item, "duration=")
-		}
-		if strings.HasPrefix(item, "duration=") {
-			durationMS = strings.TrimPrefix(item, "duration=")
-		}
-	}
-	if duration != "169000" {
-		t.Fatalf("duration = %q, want 169000 (audible length after silence)", duration)
-	}
-	if durationMS != "169000" {
-		t.Fatalf("duration = %q, want 169000", durationMS)
+	if _, ok := kwargs["metadata"]; ok {
+		t.Fatalf("metadata = %v, want omitted when there are no live tags", kwargs["metadata"])
 	}
 }
 
@@ -184,9 +171,9 @@ func TestTranscodeKwArgsUsesCBRForAllFormats(t *testing.T) {
 	}
 }
 
-// TestSongMetadataArgsPlayableDurationForAllFormats writes duration as
-// the audible window for MP3, AAC, and Opus.
-func TestSongMetadataArgsPlayableDurationForAllFormats(t *testing.T) {
+// TestSongMetadataArgsOmitsDurationForLiveEncode keeps finite length out of
+// FFmpeg tags so live MP3/AAC/Opus bodies are not advertised as files.
+func TestSongMetadataArgsOmitsDurationForLiveEncode(t *testing.T) {
 	source := &Metadata{
 		Duration: 180 * time.Second,
 		Silence: &Silence{
@@ -195,21 +182,10 @@ func TestSongMetadataArgsPlayableDurationForAllFormats(t *testing.T) {
 		},
 	}
 	for _, format := range []atypes.Format{atypes.FormatAAC, atypes.FormatMP3, atypes.FormatOPUS} {
-		meta := songMetadataArgs(source, format)
-		var duration, durationMS string
-		for _, item := range meta {
+		for _, item := range songMetadataArgs(source, format) {
 			if strings.HasPrefix(item, "duration=") {
-				duration = strings.TrimPrefix(item, "duration=")
+				t.Fatalf("%s live metadata must not include duration, got %q", format, item)
 			}
-			if strings.HasPrefix(item, "duration=") {
-				durationMS = strings.TrimPrefix(item, "duration=")
-			}
-		}
-		if duration != "48000" {
-			t.Fatalf("%s duration = %q, want 48000", format, duration)
-		}
-		if durationMS != "48000" {
-			t.Fatalf("%s duration = %q, want 48000", format, durationMS)
 		}
 	}
 }
@@ -246,7 +222,6 @@ func TestTranscodeKwArgsWritesSongTags(t *testing.T) {
 		"genre=Folk",
 		"date=2012",
 		"track=8",
-		"duration=60000",
 	}
 	if len(meta) != len(want) {
 		t.Fatalf("metadata = %v, want %v", meta, want)
@@ -256,8 +231,11 @@ func TestTranscodeKwArgsWritesSongTags(t *testing.T) {
 			t.Fatalf("metadata[%d] = %q, want %q", i, meta[i], want[i])
 		}
 	}
-	if mp3["id3v2_version"] != 4 {
-		t.Fatalf("id3v2_version = %v, want 4", mp3["id3v2_version"])
+	if mp3["id3v2_version"] != 0 {
+		t.Fatalf("id3v2_version = %v, want 0", mp3["id3v2_version"])
+	}
+	if mp3["write_xing"] != 0 {
+		t.Fatalf("write_xing = %v, want 0", mp3["write_xing"])
 	}
 
 	opus, err := transcodeKwArgs(source, TranscodeOptions{

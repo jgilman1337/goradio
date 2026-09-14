@@ -147,6 +147,13 @@ func NewPlayingResponse(current *station.Station, streamName string) PlayingResp
 	}
 
 	resp.Current = copySong(songs.Current)
+	if resp.Current != nil && current.Manifest != nil {
+		if cfg, ok := current.Manifest.AudioStreamNamed(streamName); ok {
+			resp.Current.MimeType = cfg.Format.MimeType()
+		} else if cfg := current.Manifest.DefaultAudioStream(); cfg != nil {
+			resp.Current.MimeType = cfg.Format.MimeType()
+		}
+	}
 	return resp
 }
 

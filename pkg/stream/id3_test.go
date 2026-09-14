@@ -50,6 +50,33 @@ func TestEncodeID3v2RoundTrip(t *testing.T) {
 	}
 }
 
+// TestEncodeID3v2LiveOmitsTLEN keeps finite length out of Icecast MP3 intros.
+func TestEncodeID3v2LiveOmitsTLEN(t *testing.T) {
+	raw := EncodeID3v2Live(&ffmpeg.Metadata{
+		Title:    "O, Meile",
+		Duration: 180 * time.Second,
+	}, 90000)
+	if len(raw) == 0 {
+		t.Fatal("expected ID3 tag bytes")
+	}
+	tag, err := id3v2.ParseReader(bytes.NewReader(raw), id3v2.Options{Parse: true})
+	if err != nil {
+		t.Fatalf("ParseReader: %v", err)
+	}
+	if tag.Title() != "O, Meile" {
+		t.Fatalf("title = %q, want O, Meile", tag.Title())
+	}
+	if _, ok := tag.GetLastFrame("TLEN").(id3v2.TextFrame); ok {
+		t.Fatal("live ID3 must omit TLEN")
+	}
+	for _, frame := range tag.GetFrames("TXXX") {
+		user, ok := frame.(id3v2.UserDefinedTextFrame)
+		if ok && user.Description == "DURATION" {
+			t.Fatalf("DURATION = %q, want omitted on live tags", user.Value)
+		}
+	}
+}
+
 // TestEncodeID3v2UsesPlayableDuration writes TLEN and DURATION as the
 // audible window after leading and trailing silence, not the file length.
 func TestEncodeID3v2UsesPlayableDuration(t *testing.T) {
@@ -73,6 +100,24 @@ func TestEncodeID3v2UsesPlayableDuration(t *testing.T) {
 	}
 	if got := txxxValue(t, tag, "DURATION"); got != "48000" {
 		t.Fatalf("DURATION = %q, want 48000", got)
+	}
+}
+
+// TestStripLeadingID3RemovesCompleteTags leaves MPEG frames after a muxer tag.
+func TestStripLeadingID3RemovesCompleteTags(t *testing.T) {
+	tag := []byte("ID3\x04\x00\x00\x00\x00\x00\x00")
+	frames := []byte{0xff, 0xfb, 0x90, 0x64}
+	audio, leftover := stripLeadingID3(append(tag, frames...))
+	if leftover != nil {
+		t.Fatalf("leftover = %q, want nil", leftover)
+	}
+	if !bytes.Equal(audio, frames) {
+		t.Fatalf("audio = %q, want MPEG frames", audio)
+	}
+	partial := tag[:6]
+	audio, leftover = stripLeadingID3(partial)
+	if audio != nil || !bytes.Equal(leftover, partial) {
+		t.Fatalf("incomplete tag audio=%q leftover=%q", audio, leftover)
 	}
 }
 

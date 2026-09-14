@@ -1713,31 +1713,7 @@
 		};
 
 		const maybeStartBoundaryPrefill = () => {
-			if (
-				streamSession?.profile?.isOgg ||
-				startupHoldActive() ||
-				boundaryPrefillActive ||
-				audioElement.paused ||
-				!speakersActive ||
-				trackDurationMS <= 0
-			) {
-				return;
-			}
-			const positionMS = currentTrackPositionMS(audioElement);
-			const remainingMS = trackDurationMS - positionMS;
-			if (remainingMS > START_BUFFER_SECONDS * 1000) {
-				return;
-			}
-			if (audioBufferAheadMS(audioElement) >= MIN_BOUNDARY_BUFFER_MS) {
-				return;
-			}
-			boundaryPrefillActive = true;
-			boundaryPrefillOwnPause = true;
-			audioElement.pause();
-			queueMicrotask(() => {
-				boundaryPrefillOwnPause = false;
-			});
-			waitForBoundaryBuffer();
+			return;
 		};
 
 		const getIcecastMetadataPlayer = (playerOptions = { metadataTypes: ["icy"] }) => {
@@ -1873,7 +1849,6 @@
 
 		const maybeRecoverOggStall = () => {
 			if (
-				!streamSession?.profile?.isOgg ||
 				audioElement.paused ||
 				reconnecting ||
 				connectionRetryTimer ||
@@ -1996,6 +1971,11 @@
 			if (boundaryPrefillActive && !boundaryPrefillOwnPause) {
 				cancelBoundaryPrefill();
 			}
+		});
+
+		audioElement.addEventListener("ended", () => {
+			pauseHeardClocks();
+			scheduleConnectionRetry("Continuing after track boundary");
 		});
 
 		endpoint.addEventListener("change", async () => {

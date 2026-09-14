@@ -125,7 +125,7 @@ func (s *Station) maybeWarmNextEncoder(warm *encoderWarmup, m *mount, currentPat
 	if s == nil || warm == nil || m == nil || s.Playhead == nil || s.Queue == nil {
 		return
 	}
-	if m.stream == nil || m.stream.ClientCount() == 0 {
+	if m.stream == nil || (m.stream.ClientCount() == 0 && s.clockDriverName() != m.name) {
 		warm.clear()
 		return
 	}

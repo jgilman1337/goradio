@@ -13,7 +13,8 @@ var (
 	ErrNoNextSong = errors.New("station: no next song available")
 )
 
-// AdvanceAtSongEnd advances to the next song after the current source is exhausted.
+// AdvanceAtSongEnd promotes the already-queued next song after encode EOF.
+// It does not wait on LoadNext; the filler replenishes the upcoming slot.
 // It returns true when a new song was started.
 func (q *Queue) AdvanceAtSongEnd(playhead *player.Playhead) (bool, error) {
 	if !q.HasCurrentSong() {
@@ -21,7 +22,7 @@ func (q *Queue) AdvanceAtSongEnd(playhead *player.Playhead) (bool, error) {
 		return false, nil
 	}
 
-	err := q.Play(playhead)
+	err := q.play(playhead, false)
 	if err != nil {
 		// ErrNoSongs or ErrTooFewSongs means the new current song started but
 		// the next slot could not be refilled. Still treat that as an advance.
@@ -52,9 +53,17 @@ func (q *Queue) MarkCurrentFailed() *Song {
 //
 // The current song moves into the previous queue, the next song becomes
 // current, a new song is loaded into the next queue, and playhead is rewound
-// to the start of the new current song. Call this when playback is ready to
-// start and again when the current song ends.
+// to the start of the new current song. Call this to start playback. Song-end
+// rotation uses AdvanceAtSongEnd so Analyze does not stall the encoder.
 func (q *Queue) Play(playhead *player.Playhead) error {
+	return q.play(playhead, true)
+}
+
+// play promotes the next song to current and rewinds playhead.
+// refill loads a replacement into the upcoming queue. Song-end advance
+// skips refill so the encoder can open the already-queued next file
+// without waiting on Analyze; runQueueFiller tops the slot up afterward.
+func (q *Queue) play(playhead *player.Playhead, refill bool) error {
 	// Commit the queue transition while holding q.mu, but do not hold it
 	// while loading metadata for the replacement next song. LoadNext may
 	// call excludedPickPaths, which takes q.mu.RLock.
@@ -80,15 +89,19 @@ func (q *Queue) Play(playhead *player.Playhead) error {
 	current := q.CurrentSong
 	q.mu.Unlock()
 
-	// Refill upcoming after promoting next. This must happen outside q.mu
-	// because LoadNext may inspect the queue under a read lock. Rewind even
-	// if refill fails so the current song can still play.
-	loadErr := q.LoadNext()
 	if playhead != nil {
-		// Rewind uses audible length; OnSong then wakes websocket clients.
+		// Rewind before Analyze so the stream worker can start the new
+		// encode on the same HTTP body without a metadata gap.
 		playhead.Rewind(current.PlayableDuration())
 	}
-	if loadErr != nil {
+	if !refill {
+		// Filler will LoadNext; return so the encoder can open this song now.
+		return nil
+	}
+
+	// Refill upcoming after promoting next. This must happen outside q.mu
+	// because LoadNext may inspect the queue under a read lock.
+	if loadErr := q.LoadNext(); loadErr != nil {
 		return fmt.Errorf("station: replenish next song: %w", loadErr)
 	}
 

@@ -143,7 +143,10 @@ func transcodeKwArgs(source *Metadata, opts TranscodeOptions) (ffmpeggo.KwArgs, 
 		kwargs["metadata"] = meta
 	}
 	if opts.Format == atypes.FormatMP3 {
-		kwargs["id3v2_version"] = 4
+		// Version 0 disables the muxer ID3 tag. A live body that starts
+		// with TLEN makes HTML5 fire ended at the first song.
+		kwargs["id3v2_version"] = 0
+		kwargs["write_xing"] = 0
 	}
 	applyConstantBitrate(kwargs, opts.Format, bitrate)
 	return kwargs, nil
@@ -205,11 +208,6 @@ func songMetadataArgs(source *Metadata, format atypes.Format) []string {
 	}
 	if source.TrackNumber > 0 {
 		appendMeta("track", strconv.Itoa(source.TrackNumber))
-	}
-	if length := source.PlayableDuration(); length > 0 {
-		// duration is the audible length after boundary silence.
-		durationMS := strconv.FormatInt(length.Milliseconds(), 10)
-		appendMeta("duration", durationMS)
 	}
 	return meta
 }

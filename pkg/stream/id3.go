@@ -16,6 +16,18 @@ import (
 // other non-tag Metadata fields are not written. The result is nil when
 // there is nothing to write.
 func EncodeID3v2(source *ffmpeg.Metadata, position int64) []byte {
+	return encodeID3v2(source, position, true)
+}
+
+// EncodeID3v2Live writes the same tag as EncodeID3v2 without TLEN or a
+// DURATION frame. Progressive HTTP players treat TLEN as the length of
+// the whole Icecast body and stop at the first song.
+func EncodeID3v2Live(source *ffmpeg.Metadata, position int64) []byte {
+	return encodeID3v2(source, position, false)
+}
+
+// encodeID3v2 builds an ID3v2.4 tag. includeDuration writes TLEN when true.
+func encodeID3v2(source *ffmpeg.Metadata, position int64, includeDuration bool) []byte {
 	if source == nil || id3Empty(source) {
 		return nil
 	}
@@ -23,7 +35,7 @@ func EncodeID3v2(source *ffmpeg.Metadata, position int64) []byte {
 
 	tag := id3v2.NewEmptyTag()
 	tag.SetVersion(4)
-	marshalID3Fields(tag, metadata, position >= 0)
+	marshalID3Fields(tag, metadata, position >= 0, includeDuration)
 	if metadata.artwork != nil && len(metadata.artwork.Data) > 0 {
 		mime := metadata.artwork.MimeType
 		if mime == "" {
@@ -48,8 +60,27 @@ func EncodeID3v2(source *ffmpeg.Metadata, position int64) []byte {
 	return buf.Bytes()
 }
 
+// stripLeadingID3 removes complete ID3v2 tags from the start of p.
+// leftover is an incomplete tag that must be prepended to the next chunk.
+func stripLeadingID3(p []byte) (audio, leftover []byte) {
+	for {
+		if len(p) < 3 || p[0] != 'I' || p[1] != 'D' || p[2] != '3' {
+			return p, nil
+		}
+		if len(p) < 10 {
+			return nil, append([]byte(nil), p...)
+		}
+		size := int(p[6]&0x7f)<<21 | int(p[7]&0x7f)<<14 | int(p[8]&0x7f)<<7 | int(p[9]&0x7f)
+		n := 10 + size
+		if n > len(p) {
+			return nil, append([]byte(nil), p...)
+		}
+		p = p[n:]
+	}
+}
+
 // marshalID3Fields maps canonical metadata keys to ID3 frame forms.
-func marshalID3Fields(tag *id3v2.Tag, metadata ListenerMetadata, firstFrame bool) {
+func marshalID3Fields(tag *id3v2.Tag, metadata ListenerMetadata, firstFrame bool, includeDuration bool) {
 	for key, raw := range metadata.marshalMap(firstFrame) {
 		value := fmt.Sprint(raw)
 		switch key {
@@ -66,6 +97,9 @@ func marshalID3Fields(tag *id3v2.Tag, metadata ListenerMetadata, firstFrame bool
 		case "TRACKNUMBER":
 			addTextFrame(tag, "TRCK", value)
 		case "DURATION":
+			if !includeDuration {
+				continue
+			}
 			addTextFrame(tag, "TLEN", value)
 			addUserDefinedTextFrame(tag, key, value)
 		case "FILENAME", "PATH":

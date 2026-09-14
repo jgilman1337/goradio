@@ -48,20 +48,31 @@ func (s *Station) runStreamWorker(m *mount) {
 			// Keep encoding; stop is checked every chunk, not only on sleep.
 		}
 
-		// Idle mounts must not encode. The shared playhead still advances
-		// while any other mount has listeners.
+		// Idle mounts must not encode while another mount is the live clock.
+		// During PauseAfter reconnects the playhead is still running: keep
+		// FFmpeg open and keep publishing into the burst buffer so the next
+		// /listen gets audio frames, not a headers-only body that browsers
+		// treat as a finished file.
 		if httpStream.ClientCount() == 0 {
-			if source != nil {
+			liveDriver := s.liveClockDriverName()
+			stationPlaying := s.Playhead != nil && s.Playhead.Playing()
+			if source != nil && (!stationPlaying || (liveDriver != "" && liveDriver != m.name)) {
 				source.Close()
 				source = nil
+				currentPath = ""
+				published = false
+				encoderEOF = false
+				clock.reset()
+				warm.clear()
 			}
-			currentPath = ""
-			published = false
-			encoderEOF = false
-			clock.reset()
-			warm.clear()
-			time.Sleep(streamPollInterval)
-			continue
+			// Idle mounts must not encode. Only the clock owner may keep
+			// FFmpeg running with zero listeners, and only while PauseAfter
+			// still has the playhead running, so reconnects get real frames.
+			keepBurst := stationPlaying && s.clockDriverName() == m.name
+			if source == nil && !keepBurst {
+				time.Sleep(streamPollInterval)
+				continue
+			}
 		}
 
 		// Do not consume FFmpeg while the shared playhead is paused.
@@ -142,7 +153,8 @@ func (s *Station) runStreamWorker(m *mount) {
 			} else if m.config.Format == atypes.FormatMP3 {
 				// MP3 has no OpusTags. ID3v2 is the in-band tag those
 				// players understand; inject it at each song start.
-				httpStream.SetPreamble(stream.EncodeID3v2(song, 0))
+				// Live tags omit TLEN so HTML5 does not end the Icecast body.
+				httpStream.SetPreamble(stream.EncodeID3v2Live(song, 0))
 			} else {
 				// ADTS AAC consumers expect an ADTS sync word at byte zero
 				// and reject a leading ID3 tag. AAC metadata remains available
@@ -155,7 +167,9 @@ func (s *Station) runStreamWorker(m *mount) {
 			published = false
 			encoderEOF = false
 			clock.reset()
-			httpStream.FlushClientQueues()
+			if httpStream.ClientCount() == 0 {
+				httpStream.FlushClientQueues()
+			}
 			// Queue.Play rewinds before FFmpeg opens the next encode. Only the
 			// clock owner re-anchors at zero, and only when this encode starts
 			// at the audible beginning so a late-joining mount cannot rewind

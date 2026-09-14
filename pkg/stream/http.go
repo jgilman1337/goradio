@@ -179,6 +179,10 @@ type HTTPStream struct {
 	// listenSong is the current track, used to stamp POSITION on MP3
 	// ID3 for a late joiner without pushing a new tag at live listeners.
 	listenSong *ffmpeg.Metadata
+	// id3Pending is an incomplete FFmpeg ID3v2 tag split across Publish
+	// calls. Live MP3 must not send those bytes; browsers treat a tag-only
+	// body as a finished file.
+	id3Pending []byte
 	// playheadMS is the station encoder clock, updated as audio is published.
 	playheadMS atomic.Int64
 	// peakClients is the high-water mark of simultaneous /listen bodies.
@@ -331,9 +335,21 @@ func (s *HTTPStream) Publish(audio []byte) {
 	if len(audio) == 0 {
 		return
 	}
-	chunk := append([]byte(nil), audio...)
 
 	s.mu.Lock()
+	if s.format == atypes.FormatMP3 {
+		// FFmpeg writes ID3 before MPEG frames. Publishing that tag as the
+		// first body makes HTML5 end the Icecast request at TLEN.
+		combined := make([]byte, 0, len(s.id3Pending)+len(audio))
+		combined = append(combined, s.id3Pending...)
+		combined = append(combined, audio...)
+		audio, s.id3Pending = stripLeadingID3(combined)
+		if len(audio) == 0 {
+			s.mu.Unlock()
+			return
+		}
+	}
+	chunk := append([]byte(nil), audio...)
 	s.rememberBurstLocked(chunk)
 
 	previous := s.clients.Count()
@@ -363,12 +379,14 @@ func (s *HTTPStream) SetPreamble(p []byte) {
 		s.preamble = nil
 		s.burst = nil
 		s.recent = nil
+		s.id3Pending = nil
 		return
 	}
 
 	s.preamble = append([]byte(nil), p...)
 	s.burst = nil
 	s.recent = nil
+	s.id3Pending = nil
 }
 
 // FlushClientQueues drops pending audio from every connected listener so a
@@ -501,6 +519,23 @@ func (s *HTTPStream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	count := s.clients.Count()
 	s.mu.Unlock()
 	s.notifyClientCount(previous, count)
+
+	// MP3/AAC intros without MPEG/ADTS frames look like a finished file.
+	// Wait for Publish before headers so a 30ms retry cannot complete on ID3.
+	needFrames := s.format == atypes.FormatMP3 || s.format == atypes.FormatAAC
+	if len(intro) == 0 && needFrames {
+		audio, received := client.Receive(r.Context())
+		if !received {
+			return
+		}
+		s.mu.Lock()
+		intro, pending, alignOgg = s.snapshotIntroLocked()
+		s.mu.Unlock()
+		if len(intro) == 0 {
+			intro = append([]byte(nil), audio...)
+		}
+	}
+
 	w.WriteHeader(http.StatusOK)
 	flusher.Flush()
 
@@ -623,6 +658,18 @@ func alignAACFrame(chunk []byte) []byte {
 	return chunk
 }
 
+// hasFramedAudioLocked reports whether p starts with a decoder-ready frame.
+// The caller must hold mu.
+func hasFramedAudioLocked(format atypes.Format, p []byte) bool {
+	if len(p) == 0 {
+		return false
+	}
+	if format == atypes.FormatAAC {
+		return len(p) >= 2 && p[0] == 0xff && p[1]&0xf6 == 0xf0
+	}
+	return true
+}
+
 // snapshotIntroLocked returns bytes a new client should hear immediately,
 // plus any Opus audio that still needs a fresh-page join. The caller must
 // hold mu.
@@ -647,23 +694,38 @@ func (s *HTTPStream) snapshotIntroLocked() (intro, pending []byte, alignOgg bool
 			}
 			return intro, nil, true
 		}
+		frames := s.burst
+		if s.format == atypes.FormatMP3 {
+			frames, _ = stripLeadingID3(frames)
+		}
+		if s.burstOnConnectLocked() && !hasFramedAudioLocked(s.format, frames) {
+			// ID3-only or empty intros look like a finished file.
+			return nil, nil, false
+		}
 		if s.format == atypes.FormatMP3 && s.listenSong != nil {
-			if tagged := EncodeID3v2(s.listenSong, positionMS); len(tagged) > 0 {
+			if tagged := EncodeID3v2Live(s.listenSong, positionMS); len(tagged) > 0 {
 				intro = tagged
 			}
 		}
-		if s.burstOnConnectLocked() && len(s.burst) > 0 {
-			intro = append(intro, s.burst...)
+		if s.burstOnConnectLocked() && len(frames) > 0 {
+			intro = append(intro, frames...)
 		}
 		return intro, nil, false
 	}
 	if s.burstOnConnectLocked() && len(s.burst) > 0 {
-		intro = append([]byte(nil), s.burst...)
+		frames := s.burst
+		if s.format == atypes.FormatMP3 {
+			frames, _ = stripLeadingID3(frames)
+		}
+		if !hasFramedAudioLocked(s.format, frames) {
+			return nil, nil, false
+		}
+		intro = append([]byte(nil), frames...)
 		// MP3 late joiners get a restamped ID3 tag. AAC must begin on an
 		// ADTS sync word; browsers and IcecastMetadataPlayer reject a
 		// leading ID3 tag on audio/aac.
 		if s.format == atypes.FormatMP3 && s.listenSong != nil {
-			if tagged := EncodeID3v2(s.listenSong, positionMS); len(tagged) > 0 {
+			if tagged := EncodeID3v2Live(s.listenSong, positionMS); len(tagged) > 0 {
 				return append(tagged, intro...), nil, false
 			}
 		}

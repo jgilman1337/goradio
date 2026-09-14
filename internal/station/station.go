@@ -40,6 +40,10 @@ type Station struct {
 	// peakListeners is the high-water mark of ListenerCount.
 	peakListeners atomic.Int64
 
+	// lastClockDriver is the last mount that had listeners, used so that
+	// mount can keep advancing the playhead during PauseAfter reconnects.
+	lastClockDriver atomic.Value
+
 	// advanceMu serializes queue advance when several mounts hit EOF.
 	advanceMu sync.Mutex
 
