@@ -3,6 +3,7 @@ package station
 import (
 	"log/slog"
 	"sync"
+	"sync/atomic"
 
 	"github.com/jgilman1337/goradio/internal/player"
 	"github.com/jgilman1337/goradio/internal/queue"
@@ -29,8 +30,18 @@ type Station struct {
 	// Queue manages upcoming, current, and previous songs.
 	Queue *queue.Queue
 
-	// Stream publishes encoded audio to connected HTTP clients.
+	// Stream publishes encoded audio for the default mount. Tests may set
+	// this without Start. Production stations fill it from audio_streams.
 	Stream *stream.HTTPStream
+
+	// mounts is every encoded listener output, default mount first.
+	mounts []*mount
+
+	// peakListeners is the high-water mark of ListenerCount.
+	peakListeners atomic.Int64
+
+	// advanceMu serializes queue advance when several mounts hit EOF.
+	advanceMu sync.Mutex
 
 	// playing fans out now-playing wakeups to websocket subscribers.
 	playing *playingHub

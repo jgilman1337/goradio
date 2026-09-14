@@ -20,6 +20,10 @@ type TranscodeOptions struct {
 	Bitrate atypes.Bitrate
 	// SampleRate is the requested output sample rate in hertz.
 	SampleRate atypes.SampleRate
+	// StartOffset skips this much of the audible window after PlaybackBounds.
+	// Late-joining mounts use the shared playhead position so they hear the
+	// same song as mounts that were already encoding.
+	StartOffset time.Duration
 }
 
 // audioReader wraps a running FFmpeg process so callers can read encoded
@@ -113,6 +117,12 @@ func transcodeKwArgs(source *Metadata, opts TranscodeOptions) (ffmpeggo.KwArgs, 
 	}
 
 	start, end := source.PlaybackBounds()
+	if opts.StartOffset > 0 {
+		start += opts.StartOffset
+	}
+	if end > 0 && start >= end {
+		return nil, fmt.Errorf("ffmpeg: start offset %s is past audible end", opts.StartOffset)
+	}
 	// Strip global and audio-stream tags from the source container.
 	// Listener-facing fields from Analyze are written back below.
 	kwargs := ffmpeggo.KwArgs{

@@ -39,12 +39,102 @@ func TestLoadManifestAppliesDefaults(t *testing.T) {
 	if manifest.AudioStream.SampleRate != atypes.SampleRate44100 {
 		t.Errorf("sample rate = %q, want 44100", manifest.AudioStream.SampleRate)
 	}
+	if manifest.AudioStream.PlayheadClockRate != 1.0 {
+		t.Errorf("playhead_clock_rate = %v, want 1.0", manifest.AudioStream.PlayheadClockRate)
+	}
+	if !manifest.AudioStream.Default {
+		t.Error("legacy audio_stream should become the default mount")
+	}
+	if _, ok := manifest.AudioStreams["default"]; !ok {
+		t.Error("legacy audio_stream should be stored as audio_streams[default]")
+	}
 	if manifest.Artwork.Width != 512 || manifest.Artwork.Height != 512 {
 		t.Errorf("artwork dimensions = %dx%d, want 512x512",
 			manifest.Artwork.Width, manifest.Artwork.Height)
 	}
-	if manifest.PlayheadClockRate != 1.0 {
-		t.Errorf("playhead_clock_rate = %v, want 1.0", manifest.PlayheadClockRate)
+}
+
+// TestLoadManifestAudioStreamsSelectsDefaultAndFillsClockRates loads Icecast-style mounts.
+func TestLoadManifestAudioStreamsSelectsDefaultAndFillsClockRates(t *testing.T) {
+	manifest, err := station.LoadManifest(station.MapStructure{
+		"id":            "multi",
+		"root_data_dir": "/var/lib/goradio/multi",
+		"artwork":       map[string]any{},
+		"audio_streams": map[string]any{
+			"opus_192": map[string]any{
+				"display_name":        "OPUS 192kbps",
+				"default":             true,
+				"format":              "OPUS",
+				"bitrate":             "192",
+				"sample_rate":         "48000",
+				"playhead_clock_rate": 1.025,
+			},
+			"aac_192": map[string]any{
+				"display_name": "AAC 192kbps",
+				"format":       "AAC",
+				"bitrate":      "192",
+				"sample_rate":  "44100",
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("load manifest: %v", err)
+	}
+	if manifest.AudioStream.Name != "opus_192" || !manifest.AudioStream.Default {
+		t.Fatalf("default stream = %+v, want opus_192", manifest.AudioStream)
+	}
+	if manifest.AudioStream.PlayheadClockRate != 1.025 {
+		t.Fatalf("opus clock = %v, want 1.025", manifest.AudioStream.PlayheadClockRate)
+	}
+	aac, ok := manifest.AudioStreamNamed("aac_192")
+	if !ok {
+		t.Fatal("missing aac_192")
+	}
+	if aac.Format != atypes.FormatAAC {
+		t.Fatalf("aac format = %q, want AAC", aac.Format)
+	}
+	if aac.PlayheadClockRate != 1.0 {
+		t.Fatalf("aac clock = %v, want 1.0", aac.PlayheadClockRate)
+	}
+	names := manifest.AudioStreamNames()
+	if len(names) != 2 || names[0] != "opus_192" {
+		t.Fatalf("names = %v, want opus_192 first", names)
+	}
+}
+
+// TestLoadManifestFirstYAMLStreamIsDefaultWhenUnmarked uses YAML map order,
+// not alphabetical keys, when no mount sets default: true.
+func TestLoadManifestFirstYAMLStreamIsDefaultWhenUnmarked(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "station.yaml")
+	yamlBody := []byte(`id: first-stream
+root_data_dir: .
+artwork: {}
+audio_streams:
+  opus_192:
+    format: OPUS
+    bitrate: "192"
+    sample_rate: "48000"
+  aac_192:
+    format: AAC
+    bitrate: "192"
+    sample_rate: "44100"
+`)
+	if err := os.WriteFile(path, yamlBody, 0o600); err != nil {
+		t.Fatalf("write manifest: %v", err)
+	}
+	manifest, err := station.LoadManifestFromYaml(path)
+	if err != nil {
+		t.Fatalf("load manifest: %v", err)
+	}
+	if got := manifest.DefaultStreamName(); got != "opus_192" {
+		t.Fatalf("default stream = %q, want opus_192 (first YAML key, not aac_192)", got)
+	}
+	if !manifest.AudioStreams["opus_192"].Default {
+		t.Fatal("first YAML stream should be marked default")
+	}
+	if manifest.AudioStreams["aac_192"].Default {
+		t.Fatal("later YAML stream should not be default")
 	}
 }
 
@@ -90,6 +180,22 @@ func TestLoadManifestWithFallbackArtwork(t *testing.T) {
 func TestLoadManifestRequiresRequiredFields(t *testing.T) {
 	if _, err := station.LoadManifestFromYaml(testDataPath(t, "manifest_invalid.yaml")); err == nil {
 		t.Fatal("expected missing required fields to return an error")
+	}
+}
+
+// TestLoadManifestRejectsBothAudioStreamKeys requires a single schema.
+func TestLoadManifestRejectsBothAudioStreamKeys(t *testing.T) {
+	_, err := station.LoadManifest(station.MapStructure{
+		"id":            "both",
+		"root_data_dir": "/var/lib/goradio/both",
+		"artwork":       map[string]any{},
+		"audio_stream":  map[string]any{"format": "MP3"},
+		"audio_streams": map[string]any{
+			"mp3_192": map[string]any{"format": "MP3", "default": true},
+		},
+	})
+	if err == nil {
+		t.Fatal("expected both audio_stream and audio_streams to fail")
 	}
 }
 

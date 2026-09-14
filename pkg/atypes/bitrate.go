@@ -2,8 +2,8 @@ package atypes
 
 import "fmt"
 
-// DefaultBitrate is the station kbps when the manifest omits
-// audio_stream.bitrate. The full default stream is MP3 at 192 kbps / 44100 Hz.
+// DefaultBitrate is the station kbps when a mount omits
+// audio_streams.*.bitrate. The full default stream is MP3 at 192 kbps / 44100 Hz.
 const DefaultBitrate = Bitrate192
 
 //go:generate go tool go-enum --marshal --forceupper --mustparse --values --names --no-iota

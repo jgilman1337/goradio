@@ -59,8 +59,8 @@ func (w *encoderWarmup) releaseLocked() {
 }
 
 // start launches OpenAudio for path when not already warming that song.
-func (w *encoderWarmup) start(s *Station, song *queue.Song, path string) {
-	if w == nil || s == nil || song == nil || path == "" {
+func (w *encoderWarmup) start(s *Station, m *mount, song *queue.Song, path string) {
+	if w == nil || s == nil || m == nil || song == nil || path == "" {
 		return
 	}
 	w.mu.Lock()
@@ -73,11 +73,7 @@ func (w *encoderWarmup) start(s *Station, song *queue.Song, path string) {
 	w.opening = true
 	w.mu.Unlock()
 
-	opts := ffmpeg.TranscodeOptions{
-		Format:     s.Manifest.AudioStream.Format,
-		Bitrate:    s.Manifest.AudioStream.Bitrate,
-		SampleRate: s.Manifest.AudioStream.SampleRate,
-	}
+	opts := m.transcodeOptions()
 	go func() {
 		reader, err := ffmpeg.OpenAudio(song, opts)
 		w.mu.Lock()
@@ -125,8 +121,12 @@ func (w *encoderWarmup) adopt(path string, stop <-chan struct{}) (io.ReadCloser,
 
 // maybeWarmNextEncoder starts FFmpeg on the next queued song during the final
 // encoderWarmLead of the current track.
-func (s *Station) maybeWarmNextEncoder(warm *encoderWarmup, currentPath string) {
-	if s == nil || warm == nil || s.Playhead == nil || s.Queue == nil {
+func (s *Station) maybeWarmNextEncoder(warm *encoderWarmup, m *mount, currentPath string) {
+	if s == nil || warm == nil || m == nil || s.Playhead == nil || s.Queue == nil {
+		return
+	}
+	if m.stream == nil || m.stream.ClientCount() == 0 {
+		warm.clear()
 		return
 	}
 	if !s.Playhead.Playing() {
@@ -147,18 +147,19 @@ func (s *Station) maybeWarmNextEncoder(warm *encoderWarmup, currentPath string) 
 	if path == "" || path == currentPath {
 		return
 	}
-	warm.start(s, next, path)
+	warm.start(s, m, next, path)
 }
 
 // openSongEncoder returns a warmed FFmpeg reader when available, otherwise
-// opens the song synchronously.
-func (s *Station) openSongEncoder(warm *encoderWarmup, song *queue.Song, path string) (io.ReadCloser, error) {
-	if reader, err, ok := warm.adopt(path, s.stop); ok {
-		return reader, err
+// opens the song synchronously. startOffset is how far into the audible
+// window to begin, matching the shared playhead for late-joining mounts.
+func (s *Station) openSongEncoder(warm *encoderWarmup, m *mount, song *queue.Song, path string, startOffset time.Duration) (io.ReadCloser, error) {
+	opts := m.transcodeOptions()
+	opts.StartOffset = startOffset
+	if startOffset == 0 {
+		if reader, err, ok := warm.adopt(path, s.stop); ok {
+			return reader, err
+		}
 	}
-	return ffmpeg.OpenAudio(song, ffmpeg.TranscodeOptions{
-		Format:     s.Manifest.AudioStream.Format,
-		Bitrate:    s.Manifest.AudioStream.Bitrate,
-		SampleRate: s.Manifest.AudioStream.SampleRate,
-	})
+	return ffmpeg.OpenAudio(song, opts)
 }

@@ -6,8 +6,8 @@ import (
 	"strings"
 )
 
-// DefaultFormat is the station codec when the manifest omits
-// audio_stream.format. The full default stream is MP3 at 192 kbps / 44100 Hz.
+// DefaultFormat is the station codec when a mount omits
+// audio_streams.*.format. The full default stream is MP3 at 192 kbps / 44100 Hz.
 const DefaultFormat = FormatMP3
 
 //go:generate go tool go-enum --marshal --forceupper --mustparse --values --names

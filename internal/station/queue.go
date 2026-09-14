@@ -38,8 +38,11 @@ func NewQueueFromManifest(manifest *Manifest) *queue.Queue {
 
 // streamMimeFromManifest is the /listen Content-Type listeners receive.
 func streamMimeFromManifest(manifest *Manifest) string {
-	if manifest == nil || manifest.AudioStream == nil {
+	if manifest == nil {
 		return ""
 	}
-	return manifest.AudioStream.Format.MimeType()
+	if stream := manifest.DefaultAudioStream(); stream != nil {
+		return stream.Format.MimeType()
+	}
+	return ""
 }

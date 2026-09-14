@@ -14,16 +14,21 @@ import (
 // streamPollInterval is how long the encoder waits when paused or between songs.
 const streamPollInterval = 100 * time.Millisecond
 
-// runStreamWorker transcodes the current song and publishes encoded chunks.
-func (s *Station) runStreamWorker() {
+// runStreamWorker transcodes the current song for one mount and publishes it.
+func (s *Station) runStreamWorker(m *mount) {
 	defer s.wg.Done()
+	if m == nil || m.stream == nil || m.config == nil {
+		return
+	}
 
+	httpStream := m.stream
 	// One chunk buffer is reused so Publish copies bytes before the next Read.
-	buffer := make([]byte, s.Stream.ChunkSize())
+	buffer := make([]byte, httpStream.ChunkSize())
 
 	var source io.ReadCloser
 	var currentPath string
 	var published bool
+	var encoderEOF bool
 	var opusHeaders *stream.OpusPreamble
 	var clock streamClock
 	var warm encoderWarmup
@@ -41,6 +46,22 @@ func (s *Station) runStreamWorker() {
 			return
 		default:
 			// Keep encoding; stop is checked every chunk, not only on sleep.
+		}
+
+		// Idle mounts must not encode. The shared playhead still advances
+		// while any other mount has listeners.
+		if httpStream.ClientCount() == 0 {
+			if source != nil {
+				source.Close()
+				source = nil
+			}
+			currentPath = ""
+			published = false
+			encoderEOF = false
+			clock.reset()
+			warm.clear()
+			time.Sleep(streamPollInterval)
+			continue
 		}
 
 		// Do not consume FFmpeg while the shared playhead is paused.
@@ -62,11 +83,19 @@ func (s *Station) runStreamWorker() {
 		}
 		if path == "" {
 			// Analyze never resolved a file; skip so the queue can advance.
-			s.skipUnplayable(nil, errors.New("empty audio path"))
+			if s.drivesPlayhead(m) {
+				s.skipUnplayable(nil, errors.New("empty audio path"), path)
+			}
 			source = nil
 			currentPath = ""
 			published = false
+			encoderEOF = false
 			clock.reset()
+			continue
+		}
+
+		if encoderEOF && path == currentPath {
+			time.Sleep(streamPollInterval)
 			continue
 		}
 
@@ -77,54 +106,70 @@ func (s *Station) runStreamWorker() {
 				source = nil
 			}
 
-			if s.Manifest == nil || s.Manifest.AudioStream == nil {
-				s.Logger.Error("missing audio stream configuration")
-				time.Sleep(time.Second)
+			startOffset := time.Duration(0)
+			if s.Playhead != nil {
+				startOffset = s.Playhead.CommittedPosition()
+				if startOffset < 0 {
+					startOffset = 0
+				}
+			}
+			if playable := song.PlayableDuration(); playable > 0 && startOffset >= playable {
+				time.Sleep(streamPollInterval)
 				continue
 			}
 
-			audio, err := s.openSongEncoder(&warm, song, path)
+			audio, err := s.openSongEncoder(&warm, m, song, path, startOffset)
 			if err != nil {
-				// Unreadable source; mark failed and try the next queue item.
-				s.skipUnplayable(nil, err)
+				if s.drivesPlayhead(m) {
+					s.skipUnplayable(nil, err, path)
+				} else {
+					time.Sleep(streamPollInterval)
+				}
 				currentPath = ""
 				published = false
+				encoderEOF = false
 				clock.reset()
 				continue
 			}
 
-			if s.Manifest.AudioStream.Format == atypes.FormatOPUS {
+			if m.config.Format == atypes.FormatOPUS {
 				// Replay OpusHead/OpusTags for late Icecast-style joiners.
 				if opusHeaders == nil {
 					opusHeaders = stream.NewOpusPreamble()
 				} else {
 					opusHeaders.Reset()
 				}
-			} else if s.Manifest.AudioStream.Format == atypes.FormatMP3 {
+			} else if m.config.Format == atypes.FormatMP3 {
 				// MP3 has no OpusTags. ID3v2 is the in-band tag those
 				// players understand; inject it at each song start.
-				s.Stream.SetPreamble(stream.EncodeID3v2(song, 0))
+				httpStream.SetPreamble(stream.EncodeID3v2(song, 0))
 			} else {
 				// ADTS AAC consumers expect an ADTS sync word at byte zero
 				// and reject a leading ID3 tag. AAC metadata remains available
 				// through ICY and the now-playing API.
-				s.Stream.SetPreamble(nil)
+				httpStream.SetPreamble(nil)
 			}
 
 			source = audio
 			currentPath = path
 			published = false
+			encoderEOF = false
 			clock.reset()
-			s.Stream.FlushClientQueues()
-			// Queue.Play rewinds before FFmpeg opens the next encode; the playhead
-			// keeps advancing during OpenAudio, so /playing would lead the first
-			// published frame until we re-anchor at zero here.
-			if s.Playhead != nil {
+			httpStream.FlushClientQueues()
+			// Queue.Play rewinds before FFmpeg opens the next encode. Only the
+			// clock owner re-anchors at zero, and only when this encode starts
+			// at the audible beginning so a late-joining mount cannot rewind
+			// a playhead another mount is already driving.
+			if s.drivesPlayhead(m) && startOffset == 0 && s.Playhead != nil {
 				s.Playhead.Seek(0)
 			}
-			s.Stream.SetListenSong(song)
-			s.Stream.SetPlayheadMS(0)
-			s.Stream.SetICY(stream.FormatICYMetadata(song, 0, true))
+			httpStream.SetListenSong(song)
+			if s.Playhead != nil {
+				httpStream.SetPlayheadMS(s.Playhead.CommittedPosition().Milliseconds())
+			} else {
+				httpStream.SetPlayheadMS(0)
+			}
+			httpStream.SetICY(stream.FormatICYMetadata(song, 0, true))
 		}
 
 		// FFmpeg encodes as fast as the CPU allows. After a chunk reaches
@@ -134,55 +179,95 @@ func (s *Station) runStreamWorker() {
 		// playhead_clock_rate scales that wait. Unpublished reads do not wait.
 		n, err := io.ReadFull(source, buffer)
 		if n > 0 {
-			ok, parsed, publishedBytes := s.publishEncoded(buffer[:n], opusHeaders, &clock)
+			ok, parsed, publishedBytes := s.publishEncoded(m, buffer[:n], opusHeaders, &clock)
 			if ok && publishedBytes > 0 {
-				wirePace := wirePaceAfterPublish(parsed, publishedBytes, s.Stream.ChunkSize())
-				wirePace = scaleWirePace(wirePace, s.playheadClockRate())
+				wirePace := wirePaceAfterPublish(parsed, publishedBytes, httpStream.ChunkSize())
+				wirePace = scaleWirePace(wirePace, m.playheadClockRate())
 				published = true
 				if parsed > 0 {
-					if s.Playhead != nil {
+					if s.drivesPlayhead(m) && s.Playhead != nil {
 						s.Playhead.AdvancePublished(parsed, wirePace)
-						s.Stream.SetPlayheadMS(s.Playhead.CommittedPosition().Milliseconds())
+						httpStream.SetPlayheadMS(s.Playhead.CommittedPosition().Milliseconds())
+					} else if s.Playhead != nil {
+						httpStream.SetPlayheadMS(s.Playhead.CommittedPosition().Milliseconds())
 					}
 					clock.add(parsed)
 				}
-				s.paceAfterPublish(&clock, wirePace)
+				if s.drivesPlayhead(m) {
+					s.paceAfterPublish(&clock, wirePace)
+				} else {
+					s.waitUntilPlayhead(clock.emitted)
+				}
 			}
 		}
 		if err == io.EOF || errors.Is(err, io.ErrUnexpectedEOF) {
 			if !published {
-				s.skipUnplayable(source, errors.New("ffmpeg produced no audio"))
-			} else {
+				if s.drivesPlayhead(m) {
+					s.skipUnplayable(source, errors.New("ffmpeg produced no audio"), currentPath)
+					source = nil
+					currentPath = ""
+					published = false
+					encoderEOF = false
+					clock.reset()
+				} else {
+					if source != nil {
+						source.Close()
+						source = nil
+					}
+					encoderEOF = true
+				}
+			} else if s.drivesPlayhead(m) {
 				// Finish only after the encoder EOF so trailing frames are not
 				// dropped when the playhead reaches TotalLength first. Opus song
 				// boundaries use a new BOS page on the same HTTP body; EOS would
 				// stop HTML5 and other continuous listeners between tracks.
-				s.finishCurrentSong(source)
+				s.finishCurrentSong(source, currentPath)
+				source = nil
+				currentPath = ""
+				published = false
+				encoderEOF = false
+				clock.reset()
+			} else {
+				if source != nil {
+					source.Close()
+					source = nil
+				}
+				encoderEOF = true
 			}
-			source = nil
-			currentPath = ""
-			published = false
-			clock.reset()
 			continue
 		}
 		if err != nil {
-			s.skipUnplayable(source, err)
-			source = nil
-			currentPath = ""
-			published = false
-			clock.reset()
+			if s.drivesPlayhead(m) {
+				s.skipUnplayable(source, err, currentPath)
+				source = nil
+				currentPath = ""
+				published = false
+				encoderEOF = false
+				clock.reset()
+			} else {
+				if source != nil {
+					source.Close()
+					source = nil
+				}
+				encoderEOF = true
+				time.Sleep(streamPollInterval)
+			}
 			continue
 		}
 
-		s.maybeWarmNextEncoder(&warm, currentPath)
+		s.maybeWarmNextEncoder(&warm, m, currentPath)
 	}
 }
 
-// publishEncoded sends one encoded chunk to listeners, extracting Opus headers first.
+// publishEncoded sends one encoded chunk to this mount, extracting Opus headers first.
 // It returns whether any audio was published, the parsed audible duration of that
 // body, and how many encoded bytes reached listeners for wire-rate pacing.
-func (s *Station) publishEncoded(chunk []byte, opusHeaders *stream.OpusPreamble, clock *streamClock) (bool, time.Duration, int) {
-	format := s.Manifest.AudioStream.Format
+func (s *Station) publishEncoded(m *mount, chunk []byte, opusHeaders *stream.OpusPreamble, clock *streamClock) (bool, time.Duration, int) {
+	if m == nil || m.config == nil || m.stream == nil {
+		return false, 0, 0
+	}
+	format := m.config.Format
+	httpStream := m.stream
 	// Opus needs Icecast-style header replay; FFmpeg already framed the Ogg
 	// pages but only wrote OpusHead/OpusTags at the start of this encode.
 	if format == atypes.FormatOPUS {
@@ -200,20 +285,20 @@ func (s *Station) publishEncoded(chunk []byte, opusHeaders *stream.OpusPreamble,
 			}
 			// Late joiners read headers from SetPreamble; connected listeners
 			// need OpusHead/OpusTags in-band at each song boundary (no EOS).
-			s.Stream.SetPreamble(stamped)
+			httpStream.SetPreamble(stamped)
 			publish = append(append([]byte(nil), stamped...), body...)
 		}
 		if len(publish) == 0 {
 			return false, 0, 0
 		}
-		s.Stream.Publish(publish)
+		httpStream.Publish(publish)
 		if clock != nil {
 			return true, clock.publishedDuration(format, body), len(publish)
 		}
 		return true, stream.EncodedAudioDuration(format, body, nil), len(publish)
 	}
 
-	s.Stream.Publish(chunk)
+	httpStream.Publish(chunk)
 	if clock != nil {
 		return true, clock.publishedDuration(format, chunk), len(chunk)
 	}
@@ -221,33 +306,51 @@ func (s *Station) publishEncoded(chunk []byte, opusHeaders *stream.OpusPreamble,
 }
 
 // finishCurrentSong closes the encoder and advances the queue after a full song.
-func (s *Station) finishCurrentSong(source io.Closer) {
+func (s *Station) finishCurrentSong(source io.Closer, fromPath string) {
 	if source != nil {
 		source.Close()
 	}
-	s.advanceAfterSong()
+	s.advanceAfterSong(fromPath)
 }
 
 // skipUnplayable marks the current song failed and tries to move to the next.
-func (s *Station) skipUnplayable(source io.Closer, reason error) {
+func (s *Station) skipUnplayable(source io.Closer, reason error, fromPath string) {
 	if source != nil {
 		source.Close()
 	}
+	s.advanceMu.Lock()
+	if fromPath != "" {
+		current := songPath(s.Queue.Current())
+		if current != "" && current != fromPath {
+			s.advanceMu.Unlock()
+			return
+		}
+	}
 	song := s.Queue.MarkCurrentFailed()
+	s.advanceMu.Unlock()
 	logger := s.Logger.With("worker", "stream")
 	if song != nil {
 		logger.Warn("song failed to play", "path", songPath(song), "title", song.Title, "error", reason)
 	} else {
 		logger.Warn("song failed to play", "error", reason)
 	}
-	if !s.advanceAfterSong() {
+	if !s.advanceAfterSong(fromPath) {
 		time.Sleep(streamPollInterval)
 	}
 }
 
 // advanceAfterSong moves the queue after encode end or a skip.
-func (s *Station) advanceAfterSong() bool {
+func (s *Station) advanceAfterSong(fromPath string) bool {
+	s.advanceMu.Lock()
+	defer s.advanceMu.Unlock()
+
 	logger := s.Logger.With("worker", "stream")
+	if fromPath != "" {
+		current := songPath(s.Queue.Current())
+		if current != "" && current != fromPath {
+			return true
+		}
+	}
 	advanced, err := s.Queue.AdvanceAtSongEnd(s.Playhead)
 	if errors.Is(err, queue.ErrNoNextSong) {
 		if retireErr := s.Queue.RetireCurrentToPrev(); retireErr != nil {

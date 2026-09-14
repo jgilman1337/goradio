@@ -241,11 +241,13 @@ func scaleWirePace(pace time.Duration, clockRate float64) time.Duration {
 	return time.Duration(float64(pace) / clockRate)
 }
 
-// playheadClockRate returns the station publish pacing scale relative to
-// realtime. It defaults to 1.0 when the manifest omits playhead_clock_rate.
+// playheadClockRate returns the default mount's publish pacing scale.
 func (s *Station) playheadClockRate() float64 {
-	if s == nil || s.Manifest == nil || s.Manifest.PlayheadClockRate <= 0 {
+	if s == nil || s.Manifest == nil {
 		return defaultPlayheadClockRate
 	}
-	return s.Manifest.PlayheadClockRate
+	if stream := s.Manifest.DefaultAudioStream(); stream != nil && stream.PlayheadClockRate > 0 {
+		return stream.PlayheadClockRate
+	}
+	return defaultPlayheadClockRate
 }

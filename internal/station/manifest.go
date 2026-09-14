@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
+	"strings"
 
 	"github.com/go-playground/validator/v10"
 	"github.com/go-viper/mapstructure/v2"
@@ -16,9 +18,13 @@ import (
 // defaultWH is the fallback artwork width and height in pixels.
 const defaultWH = 512
 
-// defaultPlayheadClockRate is the station publish pacing scale when the
-// manifest omits playhead_clock_rate.
+// defaultPlayheadClockRate is the mount publish pacing scale when a stream
+// omits playhead_clock_rate.
 const defaultPlayheadClockRate = 1.0
+
+// legacyAudioStreamName is the audio_streams map key used when a manifest
+// still declares the singular audio_stream block.
+const legacyAudioStreamName = "default"
 
 // MapStructure is a manifest represented as a string-keyed map.
 type MapStructure map[string]any
@@ -37,14 +43,20 @@ type Manifest struct {
 	RootDataDir string `json:"root_data_dir" yaml:"root_data_dir" mapstructure:"root_data_dir" validate:"required"`
 	// Artwork is station cover art and the fallback for songs without embedded art.
 	Artwork *Artwork `json:"artwork" yaml:"artwork" mapstructure:"artwork" validate:"required"`
-	// AudioStream is the audio stream for the station.
-	AudioStream *AudioStream `json:"audio_stream" yaml:"audio_stream" mapstructure:"audio_stream" validate:"required"`
+	// AudioStreams is the Icecast-style mounts for this station, keyed by
+	// the name clients pass as ?stream= on GET /listen and /playing.
+	AudioStreams map[string]*AudioStream `json:"audio_streams" yaml:"audio_streams" mapstructure:"audio_streams"`
+	// AudioStream is the default mount after defaults are applied. YAML may
+	// still declare this singular block; it is migrated into AudioStreams.
+	AudioStream *AudioStream `json:"audio_stream,omitempty" yaml:"audio_stream" mapstructure:"audio_stream"`
 	// Queues is the queue information for the station.
 	Queues *Queues `json:"queues" yaml:"queues" mapstructure:"queues"`
-	// PlayheadClockRate multiplies outbound kbps relative to wall time.
-	// 1.0 sends the configured bitrate each wall second. Values above 1
-	// send more kilobits per wall second; values below 1 send fewer.
-	PlayheadClockRate float64 `json:"playhead_clock_rate" yaml:"playhead_clock_rate" mapstructure:"playhead_clock_rate"`
+	// PlayheadClockRate is a YAML-only fallback copied onto mounts that omit
+	// their own playhead_clock_rate. Prefer setting the rate per stream.
+	PlayheadClockRate float64 `json:"-" yaml:"playhead_clock_rate" mapstructure:"playhead_clock_rate"`
+	// streamOrder is audio_streams map keys in YAML document order. When no
+	// mount is marked default, the first name here becomes the default.
+	streamOrder []string
 }
 
 // Artwork is the artwork for the station. This struct also controls the songs' artwork.
@@ -57,9 +69,16 @@ type Artwork struct {
 	FallbackPath string `json:"-" yaml:"fallback_path" mapstructure:"fallback_path"`
 }
 
-// AudioStream is the encoded listener output. Omitted fields default to
+// AudioStream is one encoded listener mount. Omitted codec fields default to
 // MP3, 192 kbps, and 44100 Hz.
 type AudioStream struct {
+	// Name is the audio_streams map key and the ?stream= selector. It is
+	// filled from YAML keys and is not written back as a nested field.
+	Name string `json:"name" yaml:"-" mapstructure:"-"`
+	// DisplayName is the listener-facing label for this mount.
+	DisplayName string `json:"display_name" yaml:"display_name" mapstructure:"display_name"`
+	// Default is true when GET /listen without ?stream= uses this mount.
+	Default bool `json:"default,omitempty" yaml:"default" mapstructure:"default"`
 	// Format is the listener codec and muxer (AAC, MP3, or OPUS). Empty is MP3.
 	Format atypes.Format `json:"format" yaml:"format" mapstructure:"format"`
 	// Bitrate is the target encode rate in kilobits per second. Empty is 192.
@@ -67,6 +86,96 @@ type AudioStream struct {
 	// SampleRate is the encode rate in hertz. Empty is 44100. Opus is coerced
 	// to 48000 because libopus cannot encode 44100.
 	SampleRate atypes.SampleRate `json:"sample_rate" yaml:"sample_rate" mapstructure:"sample_rate"`
+	// PlayheadClockRate multiplies this mount's outbound kbps relative to
+	// wall time. 1.0 sends the configured bitrate each wall second.
+	PlayheadClockRate float64 `json:"playhead_clock_rate" yaml:"playhead_clock_rate" mapstructure:"playhead_clock_rate"`
+}
+
+// DefaultAudioStream returns the mount used when ?stream= is omitted.
+func (m *Manifest) DefaultAudioStream() *AudioStream {
+	if m == nil {
+		return nil
+	}
+	for _, name := range m.orderedStreamNames() {
+		if stream := m.AudioStreams[name]; stream != nil && stream.Default {
+			return stream
+		}
+	}
+	if m.AudioStream != nil {
+		return m.AudioStream
+	}
+	names := m.orderedStreamNames()
+	if len(names) == 0 {
+		return nil
+	}
+	return m.AudioStreams[names[0]]
+}
+
+// DefaultStreamName is the audio_streams key used when ?stream= is omitted.
+func (m *Manifest) DefaultStreamName() string {
+	if stream := m.DefaultAudioStream(); stream != nil {
+		return stream.Name
+	}
+	return ""
+}
+
+// AudioStreamNamed returns the mount registered under name.
+func (m *Manifest) AudioStreamNamed(name string) (*AudioStream, bool) {
+	if m == nil || name == "" || len(m.AudioStreams) == 0 {
+		return nil, false
+	}
+	stream, ok := m.AudioStreams[name]
+	return stream, ok && stream != nil
+}
+
+// AudioStreamNames returns mount keys with the default mount first, then the
+// remaining keys in YAML map order.
+func (m *Manifest) AudioStreamNames() []string {
+	order := m.orderedStreamNames()
+	if len(order) == 0 {
+		return nil
+	}
+	defaultName := m.DefaultStreamName()
+	names := make([]string, 0, len(order))
+	if defaultName != "" {
+		names = append(names, defaultName)
+	}
+	for _, name := range order {
+		if name == defaultName {
+			continue
+		}
+		names = append(names, name)
+	}
+	return names
+}
+
+// orderedStreamNames returns audio_streams keys in YAML order, then any
+// leftover keys sorted so a map-only load stays deterministic.
+func (m *Manifest) orderedStreamNames() []string {
+	if m == nil || len(m.AudioStreams) == 0 {
+		return nil
+	}
+	seen := make(map[string]struct{}, len(m.AudioStreams))
+	names := make([]string, 0, len(m.AudioStreams))
+	for _, name := range m.streamOrder {
+		if _, ok := m.AudioStreams[name]; !ok {
+			continue
+		}
+		if _, dup := seen[name]; dup {
+			continue
+		}
+		seen[name] = struct{}{}
+		names = append(names, name)
+	}
+	leftover := make([]string, 0)
+	for name := range m.AudioStreams {
+		if _, ok := seen[name]; ok {
+			continue
+		}
+		leftover = append(leftover, name)
+	}
+	sort.Strings(leftover)
+	return append(names, leftover...)
 }
 
 // Queues contains the song queue information for the station.
@@ -79,7 +188,7 @@ type Queues struct {
 
 // LoadManifest loads a manifest from a map structure.
 func LoadManifest(data MapStructure) (*Manifest, error) {
-	return loadManifest(data, "")
+	return loadManifest(data, "", nil)
 }
 
 // LoadManifestFromYaml loads a manifest from a YAML file.
@@ -96,11 +205,11 @@ func LoadManifestFromYaml(path string) (*Manifest, error) {
 		return nil, err
 	}
 
-	return loadManifest(structure, filepath.Dir(path))
+	return loadManifest(structure, filepath.Dir(path), audioStreamsYAMLOrder(data))
 }
 
 // loadManifest loads a manifest from a map structure.
-func loadManifest(data MapStructure, baseDir string) (*Manifest, error) {
+func loadManifest(data MapStructure, baseDir string, streamOrder []string) (*Manifest, error) {
 	// Create a new manifest and decode the map structure into it.
 	manifest := &Manifest{}
 	decoder, err := mapstructure.NewDecoder(&mapstructure.DecoderConfig{
@@ -113,6 +222,7 @@ func loadManifest(data MapStructure, baseDir string) (*Manifest, error) {
 	if err := decoder.Decode(data); err != nil {
 		return nil, err
 	}
+	manifest.streamOrder = streamOrder
 
 	// Resolve the fallback path if it is relative.
 	if manifest.Artwork != nil && manifest.Artwork.FallbackPath != "" &&
@@ -166,25 +276,8 @@ func applyDefaults(manifest *Manifest) error {
 		manifest.Queues.NextQueueSize = 10
 	}
 
-	if manifest.PlayheadClockRate < 0 {
-		return fmt.Errorf("station: playhead_clock_rate must be positive")
-	}
-	if manifest.PlayheadClockRate == 0 {
-		manifest.PlayheadClockRate = defaultPlayheadClockRate
-	}
-
-	// Fill omitted audio_stream fields with MP3 / 192 kbps / 44100 Hz.
-	// AudioStream is required so the nil check is mainly for correctness.
-	if manifest.AudioStream != nil {
-		if manifest.AudioStream.Format == "" {
-			manifest.AudioStream.Format = atypes.DefaultFormat
-		}
-		if manifest.AudioStream.Bitrate == "" {
-			manifest.AudioStream.Bitrate = atypes.DefaultBitrate
-		}
-		if manifest.AudioStream.SampleRate == "" {
-			manifest.AudioStream.SampleRate = atypes.DefaultSampleRate
-		}
+	if err := normalizeAudioStreams(manifest); err != nil {
+		return err
 	}
 
 	// Apply the defaults for the artwork.
@@ -242,5 +335,148 @@ func applyDefaults(manifest *Manifest) error {
 
 	}
 
+	return nil
+}
+
+// normalizeAudioStreams migrates a singular audio_stream block, fills codec
+// defaults, and selects exactly one default mount.
+func normalizeAudioStreams(manifest *Manifest) error {
+	if manifest == nil {
+		return fmt.Errorf("station: nil manifest")
+	}
+
+	if manifest.PlayheadClockRate < 0 {
+		return fmt.Errorf("station: playhead_clock_rate must be positive")
+	}
+
+	if len(manifest.AudioStreams) == 0 {
+		if manifest.AudioStream == nil {
+			return fmt.Errorf("station: audio_streams is required")
+		}
+		if manifest.AudioStream.Name == "" {
+			manifest.AudioStream.Name = legacyAudioStreamName
+		}
+		manifest.AudioStream.Default = true
+		manifest.AudioStreams = map[string]*AudioStream{
+			manifest.AudioStream.Name: manifest.AudioStream,
+		}
+	} else if manifest.AudioStream != nil {
+		return fmt.Errorf("station: set audio_streams or audio_stream, not both")
+	}
+
+	var defaultNames []string
+	for name, stream := range manifest.AudioStreams {
+		if name == "" {
+			return fmt.Errorf("station: audio stream name must not be empty")
+		}
+		if stream == nil {
+			return fmt.Errorf("station: audio stream %q is empty", name)
+		}
+		stream.Name = name
+		if err := applyAudioStreamDefaults(stream, manifest.PlayheadClockRate); err != nil {
+			return fmt.Errorf("station: audio stream %q: %w", name, err)
+		}
+		if stream.Default {
+			defaultNames = append(defaultNames, name)
+		}
+	}
+
+	names := manifest.orderedStreamNames()
+	switch len(defaultNames) {
+	case 0:
+		if len(names) == 0 {
+			return fmt.Errorf("station: audio_streams is required")
+		}
+		manifest.AudioStreams[names[0]].Default = true
+	case 1:
+		// One YAML default is the listen URL when ?stream= is omitted.
+	default:
+		sort.Strings(defaultNames)
+		return fmt.Errorf("station: multiple default audio streams: %s", strings.Join(defaultNames, ", "))
+	}
+
+	manifest.AudioStream = manifest.DefaultAudioStream()
+	return nil
+}
+
+// applyAudioStreamDefaults fills omitted codec, label, and clock-rate fields.
+func applyAudioStreamDefaults(stream *AudioStream, stationClockRate float64) error {
+	if stream == nil {
+		return fmt.Errorf("empty stream")
+	}
+	if stream.Format == "" {
+		stream.Format = atypes.DefaultFormat
+	}
+	if stream.Bitrate == "" {
+		stream.Bitrate = atypes.DefaultBitrate
+	}
+	if stream.SampleRate == "" {
+		stream.SampleRate = atypes.DefaultSampleRate
+	}
+	if stream.DisplayName == "" {
+		stream.DisplayName = stream.Name
+	}
+	if stream.PlayheadClockRate < 0 {
+		return fmt.Errorf("playhead_clock_rate must be positive")
+	}
+	if stream.PlayheadClockRate == 0 {
+		if stationClockRate > 0 {
+			stream.PlayheadClockRate = stationClockRate
+		} else {
+			stream.PlayheadClockRate = defaultPlayheadClockRate
+		}
+	}
+	return nil
+}
+
+// audioStreamsYAMLOrder returns audio_streams keys in document order.
+func audioStreamsYAMLOrder(data []byte) []string {
+	var root yaml.Node
+	if err := yaml.Unmarshal(data, &root); err != nil {
+		return nil
+	}
+	mapping := yamlMapping(&root)
+	if mapping == nil {
+		return nil
+	}
+	streams := yamlMapValue(mapping, "audio_streams")
+	if streams == nil || streams.Kind != yaml.MappingNode {
+		return nil
+	}
+	names := make([]string, 0, len(streams.Content)/2)
+	for i := 0; i+1 < len(streams.Content); i += 2 {
+		name := streams.Content[i].Value
+		if name == "" {
+			continue
+		}
+		names = append(names, name)
+	}
+	return names
+}
+
+// yamlMapping returns the root mapping node of a YAML document.
+func yamlMapping(node *yaml.Node) *yaml.Node {
+	if node == nil {
+		return nil
+	}
+	if node.Kind == yaml.DocumentNode && len(node.Content) > 0 {
+		node = node.Content[0]
+	}
+	if node.Kind != yaml.MappingNode {
+		return nil
+	}
+	return node
+}
+
+// yamlMapValue returns the value node for key in a YAML mapping.
+func yamlMapValue(mapping *yaml.Node, key string) *yaml.Node {
+	if mapping == nil {
+		return nil
+	}
+	for i := 0; i+1 < len(mapping.Content); i += 2 {
+		if mapping.Content[i].Value == key {
+			return mapping.Content[i+1]
+		}
+	}
 	return nil
 }

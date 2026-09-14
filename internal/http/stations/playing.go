@@ -39,8 +39,13 @@ type PlayingResponse struct {
 	ServerUptime int64 `json:"server_uptime"`
 	// Playing is true when the shared playhead is advancing.
 	Playing bool `json:"playing"`
-	// Listeners is how many HTTP /listen bodies are open.
+	// Listeners is how many HTTP /listen bodies are open. Without ?stream=
+	// this is the station total; with ?stream= it is that mount only.
 	Listeners int `json:"listeners"`
+	// Stream is the audio_streams key when the client passed ?stream=.
+	Stream string `json:"stream,omitempty"`
+	// StreamListeners is the /listen count keyed by audio_streams name.
+	StreamListeners map[string]int `json:"stream_listeners,omitempty"`
 	// SongEpoch increments each time a new song is rewound onto the playhead.
 	SongEpoch uint64 `json:"song_epoch"`
 	// StartedAt is when position 0 of the current song occurred on the
@@ -73,7 +78,8 @@ type PlayingQueue struct {
 }
 
 // NewPlayingResponse builds a now-playing snapshot from station state.
-func NewPlayingResponse(current *station.Station) PlayingResponse {
+// streamName selects a mount for listener counts; empty uses the station total.
+func NewPlayingResponse(current *station.Station, streamName string) PlayingResponse {
 	resp := PlayingResponse{
 		ServerTime:   time.Now().UTC(),
 		ServerUptime: time.Since(serverStartedAt).Milliseconds(),
@@ -125,8 +131,19 @@ func NewPlayingResponse(current *station.Station) PlayingResponse {
 			resp.PositionStr = formatMillisDuration(position)
 		}
 	}
-	if current.Stream != nil {
-		resp.Listeners = current.Stream.ClientCount()
+	resp.StreamListeners = current.StreamListenerCounts()
+	if streamName == "" && current.Manifest != nil {
+		streamName = current.Manifest.DefaultStreamName()
+	}
+	if streamName != "" {
+		resp.Stream = streamName
+		if httpStream, ok := current.HTTPStream(streamName); ok {
+			resp.Listeners = httpStream.ClientCount()
+		} else {
+			resp.Listeners = 0
+		}
+	} else {
+		resp.Listeners = current.ListenerCount()
 	}
 
 	resp.Current = copySong(songs.Current)
@@ -147,9 +164,15 @@ func (h *Handler) ServePlaying(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	streamName, err := requestedStreamName(r, current)
+	if err != nil {
+		http.Error(w, errUnknownStream.Error(), http.StatusBadRequest)
+		return
+	}
+
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
-	if err := json.NewEncoder(w).Encode(NewPlayingResponse(current)); err != nil {
+	if err := json.NewEncoder(w).Encode(NewPlayingResponse(current, streamName)); err != nil {
 		http.Error(w, "failed to encode now playing", http.StatusInternalServerError)
 	}
 }

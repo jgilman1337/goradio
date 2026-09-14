@@ -99,6 +99,34 @@ func TestTranscodeKwArgsUsesSSAndTo(t *testing.T) {
 	}
 }
 
+// TestTranscodeKwArgsAddsStartOffsetIntoAudibleWindow seeks late-joining
+// mounts to the shared playhead inside the silence-trimmed region.
+func TestTranscodeKwArgsAddsStartOffsetIntoAudibleWindow(t *testing.T) {
+	source := &Metadata{
+		Path:     "track.mp3",
+		Duration: 180 * time.Second,
+		Silence: &Silence{
+			SilenceStart: time.Second,
+			SilenceEnd:   170 * time.Second,
+		},
+	}
+	kwargs, err := transcodeKwArgs(source, TranscodeOptions{
+		Format:      atypes.FormatMP3,
+		Bitrate:     atypes.Bitrate128,
+		SampleRate:  atypes.SampleRate44100,
+		StartOffset: 30 * time.Second,
+	})
+	if err != nil {
+		t.Fatalf("transcodeKwArgs: %v", err)
+	}
+	if kwargs["ss"] != "31.000000" {
+		t.Fatalf("ss = %v, want 31.000000 (silence start + playhead)", kwargs["ss"])
+	}
+	if kwargs["to"] != "170.000000" {
+		t.Fatalf("to = %v, want 170.000000", kwargs["to"])
+	}
+}
+
 // TestTranscodeKwArgsUsesCBRForAllFormats locks MP3, AAC, and Opus to
 // constant bitrate so listener bytes match the configured kbps.
 func TestTranscodeKwArgsUsesCBRForAllFormats(t *testing.T) {

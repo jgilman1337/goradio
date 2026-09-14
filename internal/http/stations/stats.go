@@ -247,26 +247,39 @@ func (h *Handler) stationByID(w http.ResponseWriter, r *http.Request) (*station.
 
 // icecastSnapshot copies station state into the Icecast/SHOUTcast view.
 func icecastSnapshot(current *station.Station, r *http.Request) icecastView {
+	streamName := ""
+	if r != nil {
+		streamName = r.URL.Query().Get(StreamQuery)
+	}
 	view := icecastView{
 		MaxListeners: 0,
 		Status:       1,
-		ListenURL:    listenURL(r, current.ID),
+		ListenURL:    listenURL(r, current.ID, streamName),
 	}
+	cfg := snapshotAudioStream(current, streamName)
 	if current.Manifest != nil {
 		view.Name = current.Manifest.DisplayName
 		view.Description = current.Manifest.Description
 		view.Genre = current.Manifest.Genre
-		if current.Manifest.AudioStream != nil {
-			view.ContentType = current.Manifest.AudioStream.Format.MimeType()
-			view.Bitrate = current.Manifest.AudioStream.Bitrate.Bitrate2Int()
-			view.SampleRate = current.Manifest.AudioStream.SampleRate.SampleRate2Int()
+	}
+	if cfg != nil {
+		view.ContentType = cfg.Format.MimeType()
+		view.Bitrate = cfg.Bitrate.Bitrate2Int()
+		view.SampleRate = cfg.SampleRate.SampleRate2Int()
+		if streamName != "" && cfg.DisplayName != "" && current.Manifest != nil {
+			view.Name = current.Manifest.DisplayName + " (" + cfg.DisplayName + ")"
 		}
 	}
-	if current.Stream != nil {
-		view.Listeners = current.Stream.ClientCount()
-		view.PeakListeners = current.Stream.PeakClientCount()
+	if streamName != "" {
+		if httpStream, ok := current.HTTPStream(streamName); ok {
+			view.Listeners = httpStream.ClientCount()
+			view.PeakListeners = httpStream.PeakClientCount()
+		}
+	} else {
+		view.Listeners = current.ListenerCount()
+		view.PeakListeners = current.PeakListenerCount()
 	}
-	playing := NewPlayingResponse(current)
+	playing := NewPlayingResponse(current, streamName)
 	if !playing.Playing {
 		view.Status = 0
 	}
@@ -293,16 +306,39 @@ func icecastSnapshot(current *station.Station, r *http.Request) icecastView {
 	return view
 }
 
-// listenURL builds the absolute /listen URL for stationID.
-func listenURL(r *http.Request, stationID string) string {
+// snapshotAudioStream is the mount described by stats: ?stream= or default.
+func snapshotAudioStream(current *station.Station, formatName string) *station.AudioStream {
+	if current == nil || current.Manifest == nil {
+		return nil
+	}
+	if formatName != "" {
+		if cfg, ok := current.Manifest.AudioStreamNamed(formatName); ok {
+			return cfg
+		}
+	}
+	return current.Manifest.DefaultAudioStream()
+}
+
+// listenURL builds the absolute /listen URL for stationID and optional mount.
+func listenURL(r *http.Request, stationID, streamName string) string {
 	scheme := "http"
-	if r.TLS != nil {
-		scheme = "https"
+	if r != nil {
+		if r.TLS != nil {
+			scheme = "https"
+		}
+		if proto := r.Header.Get("X-Forwarded-Proto"); proto != "" {
+			scheme = proto
+		}
 	}
-	if proto := r.Header.Get("X-Forwarded-Proto"); proto != "" {
-		scheme = proto
+	host := ""
+	if r != nil {
+		host = r.Host
 	}
-	return scheme + "://" + r.Host + Prefix + "/" + stationID + "/listen"
+	url := scheme + "://" + host + Prefix + "/" + stationID + "/listen"
+	if streamName != "" {
+		url += "?" + StreamQuery + "=" + streamName
+	}
+	return url
 }
 
 // writeXML writes a SHOUTCASTSERVER document with an XML declaration.

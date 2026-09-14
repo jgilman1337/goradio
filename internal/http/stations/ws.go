@@ -60,6 +60,12 @@ func (h *Handler) ServePlayingWS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	streamName, err := requestedStreamName(r, current)
+	if err != nil {
+		http.Error(w, errUnknownStream.Error(), http.StatusBadRequest)
+		return
+	}
+
 	// Hijack the HTTP request into a websocket. Upgrade already wrote the
 	// handshake response, so later errors can only close the socket.
 	conn, err := playingUpgrader.Upgrade(w, r, nil)
@@ -81,7 +87,7 @@ func (h *Handler) ServePlayingWS(w http.ResponseWriter, r *http.Request) {
 	defer unsub()
 
 	// Send the same payload GET /playing would, so the UI can render immediately.
-	if err := writePlaying(conn, current); err != nil {
+	if err := writePlaying(conn, current, streamName); err != nil {
 		// The client left before the first snapshot; skip the write loop.
 		return
 	}
@@ -133,7 +139,7 @@ func (h *Handler) ServePlayingWS(w http.ResponseWriter, r *http.Request) {
 			}
 			// Speaker-side EOF: reply with the clock as it is now, not the
 			// snapshot from when the previous encode started.
-			if err := writePlaying(conn, current); err != nil {
+			if err := writePlaying(conn, current, streamName); err != nil {
 				// Write failed; the socket is gone.
 				return
 			}
@@ -143,7 +149,7 @@ func (h *Handler) ServePlayingWS(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			// Push a fresh snapshot on song/pause/resume/queue change.
-			if err := writePlaying(conn, current); err != nil {
+			if err := writePlaying(conn, current, streamName); err != nil {
 				// Write failed; the socket is gone.
 				return
 			}
@@ -158,7 +164,7 @@ func (h *Handler) ServePlayingWS(w http.ResponseWriter, r *http.Request) {
 }
 
 // writePlaying encodes the current now-playing snapshot as a JSON text frame.
-func writePlaying(conn *websocket.Conn, current *station.Station) error {
+func writePlaying(conn *websocket.Conn, current *station.Station, streamName string) error {
 	_ = conn.SetWriteDeadline(time.Now().Add(wsWriteTimeout))
-	return conn.WriteJSON(NewPlayingResponse(current))
+	return conn.WriteJSON(NewPlayingResponse(current, streamName))
 }

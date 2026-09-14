@@ -170,6 +170,34 @@ func TestServePlayingUnknownStation(t *testing.T) {
 	}
 }
 
+// TestServePlayingUnknownStreamRejectsMissingMount returns 400 for ?stream=.
+func TestServePlayingUnknownStreamRejectsMissingMount(t *testing.T) {
+	store := station.NewStore()
+	const stationID = "playing-stream-test"
+	t.Cleanup(func() { store.Remove(stationID) })
+
+	current := station.NewStationBuilderWithID(stationID).Build()
+	current.Manifest = &station.Manifest{
+		ID: stationID,
+		AudioStreams: map[string]*station.AudioStream{
+			"opus_192": {Name: "opus_192", Default: true},
+		},
+		AudioStream: &station.AudioStream{Name: "opus_192", Default: true},
+	}
+	if !store.Add(current) {
+		t.Fatal("store rejected test station")
+	}
+
+	router := chi.NewRouter()
+	stations.New(store, nil).RegisterRoutes(router)
+	req := httptest.NewRequest(http.MethodGet, "/stations/"+stationID+"/playing?stream=nope", nil)
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, want 400", rec.Code)
+	}
+}
+
 // TestServePlayingDurationStaysFlatWithoutPublishedAudio keeps a
 // publish-driven playhead at zero until Advance commits encoded audio.
 func TestServePlayingDurationStaysFlatWithoutPublishedAudio(t *testing.T) {

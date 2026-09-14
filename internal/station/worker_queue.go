@@ -7,7 +7,6 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/jgilman1337/goradio/internal/player"
 	"github.com/jgilman1337/goradio/internal/queue"
 	"github.com/jgilman1337/goradio/pkg/stream"
 )
@@ -15,23 +14,28 @@ import (
 // queuePollInterval is how often idle queue workers re-check for work.
 const queuePollInterval = 100 * time.Millisecond
 
-// Start launches the station's queue and stream workers.
+// Start launches the station's queue and per-mount stream workers.
 func (s *Station) Start() {
 	// A station without stream settings cannot encode; leave workers unstarted.
-	if s.Manifest == nil || s.Manifest.AudioStream == nil {
+	if s.Manifest == nil || s.Manifest.DefaultAudioStream() == nil {
 		return
 	}
 
 	s.startOnce.Do(func() {
-		// Build queue and HTTP stream once so all workers share them.
+		// Build queue and HTTP mounts once so all workers share them.
 		s.Queue = NewQueueFromManifest(s.Manifest)
-		s.Stream = newHTTPStream(s.Manifest, s.Playhead, s.Logger)
+		s.mounts = s.newMounts()
+		if len(s.mounts) > 0 {
+			s.Stream = s.mounts[0].stream
+		}
 		s.stop = make(chan struct{})
 
-		s.wg.Add(3)
+		s.wg.Add(2 + len(s.mounts))
 		go s.runQueueFiller()
 		go s.runQueueWorker()
-		go s.runStreamWorker()
+		for _, m := range s.mounts {
+			go s.runStreamWorker(m)
+		}
 	})
 }
 
@@ -44,7 +48,12 @@ func (s *Station) Stop() {
 		}
 	})
 	s.wg.Wait()
-	if s.Stream != nil {
+	for _, m := range s.mounts {
+		if m != nil && m.stream != nil {
+			m.stream.Close()
+		}
+	}
+	if s.Stream != nil && len(s.mounts) == 0 {
 		s.Stream.Close()
 	}
 	// Drop websocket subscribers after workers stop so they cannot race
@@ -148,18 +157,47 @@ func (s *Station) maintainQueue(logger *slog.Logger) {
 	logger.Info("now playing", "song", s.Queue.CurrentSongPath())
 }
 
+// newMounts builds one HTTP fan-out per audio_streams entry.
+func (s *Station) newMounts() []*mount {
+	if s == nil || s.Manifest == nil {
+		return nil
+	}
+	names := s.Manifest.AudioStreamNames()
+	mounts := make([]*mount, 0, len(names))
+	for _, name := range names {
+		cfg, ok := s.Manifest.AudioStreamNamed(name)
+		if !ok {
+			continue
+		}
+		mounts = append(mounts, &mount{
+			name:   name,
+			config: cfg,
+			stream: newHTTPStream(s, cfg),
+		})
+	}
+	return mounts
+}
+
 // newHTTPStream builds the listener-facing stream with Icecast-style headers.
-func newHTTPStream(manifest *Manifest, playhead *player.Playhead, logger *slog.Logger) *stream.HTTPStream {
-	bitrate := manifest.AudioStream.Bitrate.Bitrate2Int()
-	sampleRate := manifest.AudioStream.SampleRate.SampleRate2Int()
+func newHTTPStream(station *Station, cfg *AudioStream) *stream.HTTPStream {
+	if station == nil || cfg == nil {
+		return stream.NewHTTPStream(stream.HTTPConfig{BitrateKbps: 192})
+	}
+	manifest := station.Manifest
+	bitrate := cfg.Bitrate.Bitrate2Int()
+	sampleRate := cfg.SampleRate.SampleRate2Int()
+	name := manifest.DisplayName
+	if cfg.DisplayName != "" && cfg.DisplayName != legacyAudioStreamName {
+		name = manifest.DisplayName + " (" + cfg.DisplayName + ")"
+	}
 	headers := map[string]string{
-		"Content-Type":   manifest.AudioStream.Format.MimeType(),
+		"Content-Type":   cfg.Format.MimeType(),
 		"Connection":     "Close",
 		"Cache-Control":  "no-cache, no-store",
 		"Expires":        "0",
 		"Pragma":         "no-cache",
 		"Server":         "goradio 1.0.0-indev",
-		"icy-name":       manifest.DisplayName,
+		"icy-name":       name,
 		"icy-genre":      manifest.Genre,
 		"icy-br":         strconv.Itoa(bitrate),
 		"icy-pub":        "0",
@@ -168,22 +206,32 @@ func newHTTPStream(manifest *Manifest, playhead *player.Playhead, logger *slog.L
 	if manifest.Description != "" {
 		headers["icy-description"] = manifest.Description
 	}
+	playhead := station.Playhead
+	logger := station.Logger
 	return stream.NewHTTPStream(stream.HTTPConfig{
 		BitrateKbps:   bitrate,
-		Format:        manifest.AudioStream.Format,
+		Format:        cfg.Format,
 		QueueDuration: 2 * time.Second,
 		Headers:       headers,
 		OnClientCountChange: func(previous, current int) {
-			// Log every listener count transition at debug level.
-			logger.Debug("listener count changed", "previous", previous, "current", current)
+			if logger != nil {
+				logger.Debug("listener count changed",
+					"stream", cfg.Name,
+					"previous", previous,
+					"current", current,
+					"station_total", station.ListenerCount(),
+				)
+			}
 			// Register only zero-to-one and one-to-zero transitions with the
-			// shared playhead; additional listeners do not alter playback.
-			if previous == 0 && current == 1 {
+			// shared playhead; additional listeners on this mount do not
+			// alter playback. Other mounts keep the playhead running.
+			if previous == 0 && current == 1 && playhead != nil {
 				playhead.AddListener()
 			}
-			if previous == 1 && current == 0 {
+			if previous == 1 && current == 0 && playhead != nil {
 				playhead.RemoveListener()
 			}
+			station.noteListenerTotal()
 		},
 	})
 }

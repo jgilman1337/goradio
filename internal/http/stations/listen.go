@@ -7,17 +7,22 @@ import (
 	"github.com/jgilman1337/goradio/pkg/stream"
 )
 
-// GetStream returns the HTTP stream for stationID when the station is running.
+// GetStream returns the default HTTP stream for stationID when the station is running.
 func (h *Handler) GetStream(stationID string) (*stream.HTTPStream, bool) {
-	current, ok := h.store.Get(stationID)
-	if !ok || current.Stream == nil {
-		// Unknown ID or a station that has not started encoding.
-		return nil, false
-	}
-	return current.Stream, true
+	return h.GetNamedStream(stationID, "")
 }
 
-// Publish sends encoded audio to all clients connected to stationID.
+// GetNamedStream returns the mount named stream, or the default mount when
+// stream is empty.
+func (h *Handler) GetNamedStream(stationID, streamName string) (*stream.HTTPStream, bool) {
+	current, ok := h.store.Get(stationID)
+	if !ok {
+		return nil, false
+	}
+	return current.HTTPStream(streamName)
+}
+
+// Publish sends encoded audio to all clients connected to stationID's default mount.
 // It returns false when the station is unknown or has no stream configuration.
 func (h *Handler) Publish(stationID string, audio []byte) bool {
 	audioStream, ok := h.GetStream(stationID)
@@ -30,7 +35,7 @@ func (h *Handler) Publish(stationID string, audio []byte) bool {
 	return true
 }
 
-// ServeListen selects a station by URL ID and streams its audio.
+// ServeListen selects a station by URL ID and streams the requested mount.
 func (h *Handler) ServeListen(w http.ResponseWriter, r *http.Request) {
 	// CORS preflight requests must never become audio listeners.
 	if r.Method == http.MethodOptions {
@@ -45,21 +50,25 @@ func (h *Handler) ServeListen(w http.ResponseWriter, r *http.Request) {
 		stationID = stationIDFromPath(r.URL.Path)
 	}
 
-	// Unknown stations are 404, same as info and playing.
-	if _, ok := h.store.Get(stationID); !ok {
+	current, ok := h.store.Get(stationID)
+	if !ok {
 		http.NotFound(w, r)
 		return
 	}
 
-	// Get the audio stream from the store.
-	audioStream, ok := h.GetStream(stationID)
+	streamName, err := requestedStreamName(r, current)
+	if err != nil {
+		http.Error(w, errUnknownStream.Error(), http.StatusBadRequest)
+		return
+	}
+
+	audioStream, ok := current.HTTPStream(streamName)
 	if !ok {
 		// The station exists but workers have not attached an HTTP stream yet.
 		http.Error(w, "station stream is not configured", http.StatusServiceUnavailable)
 		return
 	}
 
-	// Serve the audio stream.
-	h.logger.Debug("serving station stream", "station", stationID)
+	h.logger.Debug("serving station stream", "station", stationID, "stream", streamName)
 	audioStream.ServeHTTP(w, r)
 }

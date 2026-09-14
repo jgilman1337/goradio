@@ -8,10 +8,10 @@
 //
 // The intended audio pipeline is:
 //
-//	source and encoder -> one station format -> HTTPStream -> N client queues
+//	source and encoder -> one HTTPStream per station mount -> N client queues
 //
-// The station should have one encoded output format. The default is MP3 at
-// 192 kbps and 44100 Hz. HTTPStream does not encode or change formats; it
+// A station may have several mounts (Icecast-style audio_streams). Each
+// HTTPStream is one mount: it does not encode or change formats; it
 // distributes the already-encoded bytes it receives through Publish.
 //
 // HTTPStream's queues are transport buffers, not track history. They preserve

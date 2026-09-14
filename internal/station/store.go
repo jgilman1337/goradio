@@ -6,10 +6,10 @@
 // per-client delivery buffers, while station history is a track-oriented
 // circular history with its own retention policy.
 //
-// Each station has one output format. The default is MP3 at 192 kbps and
-// 44100 Hz; a manifest may choose AAC or Opus and another listed bitrate.
-// The station encoder produces that stream once, and HTTP fans the bytes out
-// to N clients rather than encoding separately for every listener.
+// Each station has one shared playhead and one or more encoded mounts
+// (audio_streams). The default mount is MP3 at 192 kbps and 44100 Hz.
+// A mount encodes only while it has HTTP listeners; the playhead still
+// advances when any mount has listeners so every format hears the same song.
 package station
 
 import (

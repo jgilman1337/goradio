@@ -20,12 +20,20 @@ python3 -m http.server 8765 --directory demo/now_playing
 
 Open [http://127.0.0.1:8765/bare-minimum-demo.html](http://127.0.0.1:8765/bare-minimum-demo.html).
 
-A station that omits `audio_stream` fields encodes **MP3 at 192 kbps / 44100 Hz**.
-Demo YAML may override that (for example Opus or AAC) to exercise other codecs.
+A station that omits codec fields on a mount encodes **MP3 at 192 kbps / 44100 Hz**.
+Stations may declare several Icecast-style mounts under `audio_streams`. Clients
+select one with `?stream=<name>` on `/listen` and `/playing`. Omitting `?stream=`
+uses the mount marked `default: true`, or the first `audio_streams` map entry
+when none is marked default.
 
 Default stream URL in the demo:
 
-`http://localhost:9999/stations/lithu/listen`
+`http://localhost:9999/stations/lithu/listen` (Opus) or
+`http://localhost:9999/stations/lithu/listen?stream=mp3_192`
+
+Related API (derived from the listen URL):
+
+`GET http://localhost:9999/stations/lithu/playing?stream=mp3_192`
 
 Related API (derived from the listen URL):
 
