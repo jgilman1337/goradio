@@ -128,24 +128,22 @@ func (s *Station) runStreamWorker() {
 		}
 
 		// Fill a bitrate-sized chunk so the HTTP queue still counts ~1s
-		// items. FFmpeg encodes as fast as the CPU allows; every ReadFull is
-		// clocked at the configured kbps byte rate before the next read,
-		// regardless of output format or whether Opus headers were peeled off.
+		// items. FFmpeg encodes as fast as the CPU allows. Pace only after
+		// bytes reach listeners at the configured kbps wire rate, matching
+		// MP3/AAC. Opus may hold incomplete Ogg pages across reads without
+		// publishing; pacing those reads would stall the stream.
 		n, err := io.ReadFull(source, buffer)
 		if n > 0 {
-			ok, parsed, _ := s.publishEncoded(buffer[:n], opusHeaders, &clock)
-			// Pace every encoder read at the nominal byte rate, matching MP3/AAC.
-			// Opus may hold incomplete Ogg pages without publishing; skipping
-			// the wait on those reads bursts audio ahead of realtime.
-			wirePace := publishPaceForFormat(
-				s.Manifest.AudioStream.Format,
-				parsed,
-				n,
-				s.Stream.ChunkSize(),
-			)
-			wirePace = scaleWirePace(wirePace, s.playheadClockRate())
+			ok, parsed, publishedBytes := s.publishEncoded(buffer[:n], opusHeaders, &clock)
 			if ok {
 				published = true
+				wirePace := publishPaceForFormat(
+					s.Manifest.AudioStream.Format,
+					parsed,
+					publishedBytes,
+					s.Stream.ChunkSize(),
+				)
+				wirePace = scaleWirePace(wirePace, s.playheadClockRate())
 				if parsed > 0 {
 					if s.Playhead != nil {
 						s.Playhead.AdvancePublished(parsed, wirePace)
@@ -153,8 +151,8 @@ func (s *Station) runStreamWorker() {
 					}
 					clock.add(parsed)
 				}
+				s.paceAfterPublish(&clock, wirePace)
 			}
-			s.paceAfterPublish(&clock, wirePace)
 		}
 		if err == io.EOF || errors.Is(err, io.ErrUnexpectedEOF) {
 			if !published {
