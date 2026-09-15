@@ -92,11 +92,12 @@ func (m *ListenerMetadata) UnmarshalSong(song *Song) {
 }
 
 // MarshalIcy serializes the canonical metadata as a complete ICY payload.
-// DURATION is omitted so Icecast clients do not treat /listen as a finite file.
+// DURATION stays in ICY so players can show song length; it is sidecar text
+// and does not make HTML5 treat /listen as a finite file. TLEN, Xing, and
+// OpusTags DURATION stay off the live audio body.
 func (m ListenerMetadata) MarshalIcy(firstFrame bool) string {
 	fields := m.marshalMap(firstFrame)
 	delete(fields, "METADATA_BLOCK_PICTURE")
-	delete(fields, "DURATION")
 	keys := metadataKeys(fields)
 	parts := make([]string, 0, len(keys))
 	for _, key := range keys {

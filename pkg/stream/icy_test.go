@@ -24,13 +24,13 @@ func TestFormatICYMetadataOmitsPositionAfterFirstFrame(t *testing.T) {
 	}
 }
 
-// TestFormatICYMetadataOmitsDuration keeps ICY DURATION off the live body so
-// IcecastMetadataPlayer does not treat /listen as a finite file.
-func TestFormatICYMetadataOmitsDuration(t *testing.T) {
+// TestFormatICYMetadataIncludesDuration puts playable length on the ICY
+// sidecar so UIs can size the progress bar without reading TLEN from MPEG.
+func TestFormatICYMetadataIncludesDuration(t *testing.T) {
 	song := &ffmpeg.Metadata{Title: "Track", Artist: "Artist", Duration: 180 * time.Second}
 	got := FormatICYMetadata(song, 0, true)
-	if strings.Contains(got, "DURATION=") {
-		t.Fatalf("ICY payload = %q, want DURATION omitted", got)
+	if !strings.Contains(got, "DURATION='180000'") {
+		t.Fatalf("ICY payload = %q, want DURATION='180000'", got)
 	}
 }
 
