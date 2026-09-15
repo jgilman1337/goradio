@@ -19,9 +19,9 @@ func EncodeID3v2(source *ffmpeg.Metadata, position int64) []byte {
 	return encodeID3v2(source, position, true)
 }
 
-// EncodeID3v2Live writes the same tag as EncodeID3v2 without TLEN or a
-// DURATION frame. Progressive HTTP players treat TLEN as the length of
-// the whole Icecast body and stop at the first song.
+// EncodeID3v2Live writes the same tag as EncodeID3v2 without TLEN, DURATION,
+// or APIC. Progressive HTTP players treat a cover-art tag plus a short MPEG
+// burst as a complete file and stop at the first song.
 func EncodeID3v2Live(source *ffmpeg.Metadata, position int64) []byte {
 	return encodeID3v2(source, position, false)
 }
@@ -36,7 +36,9 @@ func encodeID3v2(source *ffmpeg.Metadata, position int64, includeDuration bool) 
 	tag := id3v2.NewEmptyTag()
 	tag.SetVersion(4)
 	marshalID3Fields(tag, metadata, position >= 0, includeDuration)
-	if metadata.artwork != nil && len(metadata.artwork.Data) > 0 {
+	// Live Icecast intros must not embed cover art. A 200KB APIC plus a
+	// leftover MPEG burst looks like a complete file and HTML5 fires ended.
+	if includeDuration && metadata.artwork != nil && len(metadata.artwork.Data) > 0 {
 		mime := metadata.artwork.MimeType
 		if mime == "" {
 			mime = http.DetectContentType(metadata.artwork.Data)

@@ -5,6 +5,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/jgilman1337/goradio/pkg/ffmpeg"
 )
@@ -20,6 +21,16 @@ func TestFormatICYMetadataOmitsPositionAfterFirstFrame(t *testing.T) {
 	next := FormatICYMetadata(song, 130000, false)
 	if strings.Contains(next, "POSITION=") {
 		t.Fatalf("recurring metadata = %q, want POSITION omitted", next)
+	}
+}
+
+// TestFormatICYMetadataOmitsDuration keeps ICY DURATION off the live body so
+// IcecastMetadataPlayer does not treat /listen as a finite file.
+func TestFormatICYMetadataOmitsDuration(t *testing.T) {
+	song := &ffmpeg.Metadata{Title: "Track", Artist: "Artist", Duration: 180 * time.Second}
+	got := FormatICYMetadata(song, 0, true)
+	if strings.Contains(got, "DURATION=") {
+		t.Fatalf("ICY payload = %q, want DURATION omitted", got)
 	}
 }
 

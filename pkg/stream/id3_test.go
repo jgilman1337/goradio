@@ -147,6 +147,27 @@ func TestEncodeID3v2IncludesFrontCover(t *testing.T) {
 	}
 }
 
+// TestEncodeID3v2LiveOmitsCover keeps APIC off Icecast intros so a leftover
+// MPEG burst plus cover art cannot look like a finished file.
+func TestEncodeID3v2LiveOmitsCover(t *testing.T) {
+	pic := tinyJPEG(t)
+	raw := EncodeID3v2Live(&ffmpeg.Metadata{
+		Title:    "O, Meile",
+		Artwork:  &ffmpeg.Artwork{Data: pic, MimeType: "image/jpeg"},
+		Duration: time.Minute,
+	}, 0)
+	if len(raw) == 0 {
+		t.Fatal("expected live ID3 tag bytes")
+	}
+	tag, err := id3v2.ParseReader(bytes.NewReader(raw), id3v2.Options{Parse: true})
+	if err != nil {
+		t.Fatalf("ParseReader: %v", err)
+	}
+	if _, ok := tag.GetLastFrame("APIC").(id3v2.PictureFrame); ok {
+		t.Fatal("live ID3 must omit APIC")
+	}
+}
+
 // TestOpusEndOfStreamUsesOggEncoder verifies EndOfStream emits an EOS page
 // with the serial collected from Feed.
 func TestOpusEndOfStreamUsesOggEncoder(t *testing.T) {

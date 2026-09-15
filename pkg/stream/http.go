@@ -16,8 +16,8 @@
 //
 // HTTPStream's queues are transport buffers, not track history. They preserve
 // a short sequence of encoded audio for each client independently. When a
-// client's queue fills, that client is disconnected instead of having
-// arbitrary encoded bytes overwritten. Track metadata and completed-song
+// client's queue fills, unplayed catch-up is dropped so the HTTP body stays
+// open at the live edge. Track metadata and completed-song
 // history belong to the station layer and should use their own data model.
 //
 // Late joiners are handled the way Icecast does, because FFmpeg only writes
@@ -183,6 +183,10 @@ type HTTPStream struct {
 	// calls. Live MP3 must not send those bytes; browsers treat a tag-only
 	// body as a finished file.
 	id3Pending []byte
+	// encoding is true while FFmpeg is producing chunks. Late-join replay
+	// is suppressed when false so a leftover MP3/AAC/Opus fragment cannot
+	// look like a finished file.
+	encoding bool
 	// playheadMS is the station encoder clock, updated as audio is published.
 	playheadMS atomic.Int64
 	// peakClients is the high-water mark of simultaneous /listen bodies.
@@ -328,7 +332,8 @@ func (s *HTTPStream) SetPlayheadMS(positionMS int64) {
 //
 // Each client receives an independent copy because callers may reuse their
 // input buffer. Publish does not block on a client whose queue is full; that
-// client is disconnected instead. Publishing when there are no clients is a
+// client is jumped to the live edge by dropping unplayed catch-up instead of
+// closing the HTTP body. Publishing when there are no clients is a
 // no-op. Codec headers from SetPreamble and, for MP3 and AAC, the latest
 // encoded chunk are replayed to a client that connects later.
 func (s *HTTPStream) Publish(audio []byte) {
@@ -351,9 +356,17 @@ func (s *HTTPStream) Publish(audio []byte) {
 	}
 	chunk := append([]byte(nil), audio...)
 	s.rememberBurstLocked(chunk)
+	s.encoding = true
 
 	previous := s.clients.Count()
 	for item := range s.clients.IterBuffered() {
+		if item.Val.Push(chunk) {
+			continue
+		}
+		// A full queue used to Close the HTTP body, which HTML5 treats as
+		// ended. Drop unplayed catch-up instead so the listener stays on
+		// the live edge (MP3, AAC, and Opus).
+		item.Val.DropPending()
 		if !item.Val.Push(chunk) {
 			item.Val.Close()
 			s.clients.Remove(item.Key)
@@ -380,6 +393,7 @@ func (s *HTTPStream) SetPreamble(p []byte) {
 		s.burst = nil
 		s.recent = nil
 		s.id3Pending = nil
+		s.encoding = false
 		return
 	}
 
@@ -387,6 +401,23 @@ func (s *HTTPStream) SetPreamble(p []byte) {
 	s.burst = nil
 	s.recent = nil
 	s.id3Pending = nil
+	s.encoding = false
+}
+
+// ClearBurst drops late-join replay without touching connected clients.
+// The stream worker calls this when FFmpeg stops after PauseAfter so the
+// next /listen cannot send a leftover chunk (plus a cover-art ID3 tag)
+// that HTML5 treats as a finished file.
+func (s *HTTPStream) ClearBurst() {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.burst = nil
+	s.recent = nil
+	s.id3Pending = nil
+	s.encoding = false
 }
 
 // FlushClientQueues drops pending audio from every connected listener so a
@@ -520,10 +551,9 @@ func (s *HTTPStream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	s.mu.Unlock()
 	s.notifyClientCount(previous, count)
 
-	// MP3/AAC intros without MPEG/ADTS frames look like a finished file.
-	// Wait for Publish before headers so a 30ms retry cannot complete on ID3.
-	needFrames := s.format == atypes.FormatMP3 || s.format == atypes.FormatAAC
-	if len(intro) == 0 && needFrames {
+	// Headers-only or leftover intros look like a finished file for MP3,
+	// AAC, and Opus. Wait for Publish before writing the HTTP body.
+	if len(intro) == 0 {
 		audio, received := client.Receive(r.Context())
 		if !received {
 			return
@@ -642,6 +672,9 @@ func (s *HTTPStream) rememberBurstLocked(chunk []byte) {
 		if s.format == atypes.FormatAAC {
 			chunk = alignAACFrame(chunk)
 		}
+		if s.format == atypes.FormatMP3 {
+			chunk = alignMPEGFrame(chunk)
+		}
 		s.burst = chunk
 	}
 }
@@ -658,27 +691,47 @@ func alignAACFrame(chunk []byte) []byte {
 	return chunk
 }
 
+// alignMPEGFrame drops leading bytes before the first MP3 frame sync.
+func alignMPEGFrame(chunk []byte) []byte {
+	for i := 0; i+1 < len(chunk); i++ {
+		if chunk[i] == 0xff && chunk[i+1]&0xe0 == 0xe0 {
+			return chunk[i:]
+		}
+	}
+	return chunk
+}
+
 // hasFramedAudioLocked reports whether p starts with a decoder-ready frame.
 // The caller must hold mu.
 func hasFramedAudioLocked(format atypes.Format, p []byte) bool {
-	if len(p) == 0 {
+	if len(p) < 2 {
 		return false
 	}
-	if format == atypes.FormatAAC {
-		return len(p) >= 2 && p[0] == 0xff && p[1]&0xf6 == 0xf0
+	switch format {
+	case atypes.FormatAAC:
+		return p[0] == 0xff && p[1]&0xf6 == 0xf0
+	case atypes.FormatMP3:
+		return p[0] == 0xff && p[1]&0xe0 == 0xe0
+	default:
+		return len(p) > 0
 	}
-	return true
 }
 
 // snapshotIntroLocked returns bytes a new client should hear immediately,
 // plus any Opus audio that still needs a fresh-page join. The caller must
 // hold mu.
 func (s *HTTPStream) snapshotIntroLocked() (intro, pending []byte, alignOgg bool) {
+	if !s.encoding {
+		// Encoder is stopped or opening. A leftover burst looks finished.
+		return nil, nil, false
+	}
 	positionMS := s.playheadMS.Load()
 	if len(s.preamble) > 0 {
 		intro = append([]byte(nil), s.preamble...)
 		if s.format == atypes.FormatOPUS {
-			intro = StampOpusTags(intro, positionMS, playableDurationMS(s.listenSong))
+			// Live OpusTags must not carry DURATION; HTML5/ICY players
+			// treat it as the length of the whole /listen body.
+			intro = StampOpusTags(intro, positionMS, 0)
 			var body []byte
 			for _, chunk := range s.recent {
 				body = append(body, chunk...)
@@ -688,15 +741,17 @@ func (s *HTTPStream) snapshotIntroLocked() (intro, pending []byte, alignOgg bool
 				// Burst already starts on a fresh page; send it with headers.
 				return append(intro, out...), nil, false
 			}
-			if !done {
+			if !done && len(body) > 0 {
 				// Hold a truncated page until ServeHTTP sees more audio.
 				return intro, body, true
 			}
-			return intro, nil, true
+			// Headers without audio look like a finished Ogg file.
+			return nil, nil, false
 		}
 		frames := s.burst
 		if s.format == atypes.FormatMP3 {
 			frames, _ = stripLeadingID3(frames)
+			frames = alignMPEGFrame(frames)
 		}
 		if s.burstOnConnectLocked() && !hasFramedAudioLocked(s.format, frames) {
 			// ID3-only or empty intros look like a finished file.
@@ -716,6 +771,7 @@ func (s *HTTPStream) snapshotIntroLocked() (intro, pending []byte, alignOgg bool
 		frames := s.burst
 		if s.format == atypes.FormatMP3 {
 			frames, _ = stripLeadingID3(frames)
+			frames = alignMPEGFrame(frames)
 		}
 		if !hasFramedAudioLocked(s.format, frames) {
 			return nil, nil, false
@@ -732,19 +788,6 @@ func (s *HTTPStream) snapshotIntroLocked() (intro, pending []byte, alignOgg bool
 		return intro, nil, false
 	}
 	return nil, nil, s.format == atypes.FormatOPUS
-}
-
-// playableDurationMS is the audible length in milliseconds after leading
-// and trailing silence. Zero means DURATION should not be written.
-func playableDurationMS(song *ffmpeg.Metadata) int64 {
-	if song == nil {
-		return 0
-	}
-	length := song.PlayableDuration()
-	if length <= 0 {
-		return 0
-	}
-	return length.Milliseconds()
 }
 
 // wantsICY reports whether the client asked for Icecast in-band metadata.

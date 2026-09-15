@@ -57,7 +57,7 @@ func (s *Station) runStreamWorker(m *mount) {
 			liveDriver := s.liveClockDriverName()
 			stationPlaying := s.Playhead != nil && s.Playhead.Playing()
 			if source != nil && (!stationPlaying || (liveDriver != "" && liveDriver != m.name)) {
-				source.Close()
+				stopEncoder(source, httpStream)
 				source = nil
 				currentPath = ""
 				published = false
@@ -77,6 +77,7 @@ func (s *Station) runStreamWorker(m *mount) {
 
 		// Do not consume FFmpeg while the shared playhead is paused.
 		if !s.Playhead.Playing() {
+			httpStream.ClearBurst()
 			time.Sleep(streamPollInterval)
 			continue
 		}
@@ -97,6 +98,7 @@ func (s *Station) runStreamWorker(m *mount) {
 			if s.drivesPlayhead(m) {
 				s.skipUnplayable(nil, errors.New("empty audio path"), path)
 			}
+			stopEncoder(source, httpStream)
 			source = nil
 			currentPath = ""
 			published = false
@@ -106,6 +108,7 @@ func (s *Station) runStreamWorker(m *mount) {
 		}
 
 		if encoderEOF && path == currentPath {
+			httpStream.ClearBurst()
 			time.Sleep(streamPollInterval)
 			continue
 		}
@@ -113,7 +116,7 @@ func (s *Station) runStreamWorker(m *mount) {
 		if path != currentPath {
 			if source != nil {
 				// Close the previous encode before opening the next song.
-				source.Close()
+				stopEncoder(source, httpStream)
 				source = nil
 			}
 
@@ -125,6 +128,7 @@ func (s *Station) runStreamWorker(m *mount) {
 				}
 			}
 			if playable := song.PlayableDuration(); playable > 0 && startOffset >= playable {
+				httpStream.ClearBurst()
 				time.Sleep(streamPollInterval)
 				continue
 			}
@@ -136,6 +140,8 @@ func (s *Station) runStreamWorker(m *mount) {
 				} else {
 					time.Sleep(streamPollInterval)
 				}
+				stopEncoder(source, httpStream)
+				source = nil
 				currentPath = ""
 				published = false
 				encoderEOF = false
@@ -218,16 +224,15 @@ func (s *Station) runStreamWorker(m *mount) {
 			if !published {
 				if s.drivesPlayhead(m) {
 					s.skipUnplayable(source, errors.New("ffmpeg produced no audio"), currentPath)
+					httpStream.ClearBurst()
 					source = nil
 					currentPath = ""
 					published = false
 					encoderEOF = false
 					clock.reset()
 				} else {
-					if source != nil {
-						source.Close()
-						source = nil
-					}
+					stopEncoder(source, httpStream)
+					source = nil
 					encoderEOF = true
 				}
 			} else if s.drivesPlayhead(m) {
@@ -236,16 +241,15 @@ func (s *Station) runStreamWorker(m *mount) {
 				// boundaries use a new BOS page on the same HTTP body; EOS would
 				// stop HTML5 and other continuous listeners between tracks.
 				s.finishCurrentSong(source, currentPath)
+				httpStream.ClearBurst()
 				source = nil
 				currentPath = ""
 				published = false
 				encoderEOF = false
 				clock.reset()
 			} else {
-				if source != nil {
-					source.Close()
-					source = nil
-				}
+				stopEncoder(source, httpStream)
+				source = nil
 				encoderEOF = true
 			}
 			continue
@@ -253,16 +257,15 @@ func (s *Station) runStreamWorker(m *mount) {
 		if err != nil {
 			if s.drivesPlayhead(m) {
 				s.skipUnplayable(source, err, currentPath)
+				httpStream.ClearBurst()
 				source = nil
 				currentPath = ""
 				published = false
 				encoderEOF = false
 				clock.reset()
 			} else {
-				if source != nil {
-					source.Close()
-					source = nil
-				}
+				stopEncoder(source, httpStream)
+				source = nil
 				encoderEOF = true
 				time.Sleep(streamPollInterval)
 			}
@@ -392,4 +395,15 @@ func songPath(song *ffmpeg.Metadata) string {
 		return song.Path
 	}
 	return song.Filename
+}
+
+// stopEncoder closes FFmpeg and drops late-join replay so MP3, AAC, and
+// Opus /listen bodies cannot start with a leftover fragment.
+func stopEncoder(source io.Closer, httpStream *stream.HTTPStream) {
+	if source != nil {
+		_ = source.Close()
+	}
+	if httpStream != nil {
+		httpStream.ClearBurst()
+	}
 }

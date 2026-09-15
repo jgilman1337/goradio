@@ -284,7 +284,8 @@ func dropOpusComment(comment []byte) bool {
 	case "ENCODER", "ENCODER_OPTIONS", "ENCODED_BY", "ENCODING", "VENDOR",
 		"VENDOR_STRING", "VENDOR_ID", "LANGUAGE", "HANDLER_NAME",
 		"MAJOR_BRAND", "MINOR_VERSION", "COMPATIBLE_BRANDS", "CREATION_TIME",
-		"COMPILATION", "GAPLESS_PLAYBACK", "RATING", "MEDIA_TYPE", "TOOL":
+		"COMPILATION", "GAPLESS_PLAYBACK", "RATING", "MEDIA_TYPE", "TOOL",
+		"DURATION":
 		return true
 	}
 	return strings.HasPrefix(name, "SORT_") || isLavfComment(name, comment)

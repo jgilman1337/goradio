@@ -15,6 +15,10 @@ import (
 	"github.com/mccoyst/ogg"
 )
 
+// mpegFrame is a minimal MPEG-1 Layer III header so live-intro tests
+// satisfy hasFramedAudioLocked.
+var mpegFrame = []byte{0xff, 0xfb, 0x90, 0x64, 0x00, 0x00, 0x00, 0x00}
+
 // errRead is a sentinel from a background listener that captured bytes
 // instead of a transport error.
 type errRead struct {
@@ -34,10 +38,11 @@ func TestHTTPStreamSendsOpusPreambleFirst(t *testing.T) {
 	s := NewHTTPStream(HTTPConfig{BitrateKbps: 128, Format: atypes.FormatOPUS})
 	defer s.Close()
 	s.SetPreamble([]byte("HEAD"))
+	s.Publish([]byte("!"))
 
-	body := readStreamPrefix(t, s, 4)
-	if string(body) != "HEAD" {
-		t.Fatalf("prefix = %q, want HEAD", body)
+	body := readStreamPrefix(t, s, 5)
+	if string(body) != "HEAD!" {
+		t.Fatalf("prefix = %q, want HEAD!", body)
 	}
 }
 
@@ -50,7 +55,7 @@ func TestHTTPStreamStampsID3PositionForLateJoiner(t *testing.T) {
 	s.SetListenSong(song)
 	s.SetPreamble(EncodeID3v2(song, 0))
 	s.SetPlayheadMS(45000)
-	s.Publish([]byte("FRAME"))
+	s.Publish(mpegFrame)
 
 	s.mu.Lock()
 	intro, _, _ := s.snapshotIntroLocked()
@@ -58,7 +63,7 @@ func TestHTTPStreamStampsID3PositionForLateJoiner(t *testing.T) {
 	if !bytes.Contains(intro, []byte("POSITION")) || !bytes.Contains(intro, []byte("45000")) {
 		t.Fatalf("late-join ID3 missing POSITION: %q", intro)
 	}
-	if !bytes.Contains(intro, []byte("FRAME")) {
+	if !bytes.Contains(intro, mpegFrame) {
 		t.Fatal("late-join intro omitted current MP3 burst")
 	}
 }
@@ -78,7 +83,7 @@ func TestHTTPStreamLiveID3OmitsDurationForMP3(t *testing.T) {
 	s.SetListenSong(song)
 	s.SetPreamble(EncodeID3v2Live(song, 0))
 	s.SetPlayheadMS(1000)
-	s.Publish([]byte("FRAME"))
+	s.Publish(mpegFrame)
 	s.mu.Lock()
 	intro, _, _ := s.snapshotIntroLocked()
 	s.mu.Unlock()
@@ -104,6 +109,69 @@ func TestHTTPStreamMP3HoldsBodyUntilAudioFrames(t *testing.T) {
 	s.mu.Unlock()
 	if len(intro) != 0 {
 		t.Fatalf("ID3-only intro = %d bytes, want hold until Publish", len(intro))
+	}
+}
+
+// TestHTTPStreamClearBurstDropsStaleMP3Intro verifies PauseAfter encoder
+// stop cannot leave a leftover chunk for the next /listen.
+func TestHTTPStreamClearBurstDropsStaleMP3Intro(t *testing.T) {
+	s := NewHTTPStream(HTTPConfig{BitrateKbps: 128, Format: atypes.FormatMP3})
+	defer s.Close()
+	frames := []byte{0xff, 0xfb, 0x90, 0x64, 0x00, 0x00, 0x00, 0x00}
+	s.Publish(frames)
+	s.ClearBurst()
+	s.mu.Lock()
+	intro, _, _ := s.snapshotIntroLocked()
+	s.mu.Unlock()
+	if len(intro) != 0 {
+		t.Fatalf("cleared intro = %d bytes, want hold until the next Publish", len(intro))
+	}
+}
+
+// TestHTTPStreamClearBurstDropsStaleAACAndOpusIntros is the same leftover-file
+// hazard for the other live codecs.
+func TestHTTPStreamClearBurstDropsStaleAACAndOpusIntros(t *testing.T) {
+	adts := []byte{0xff, 0xf1, 0x50, 0x80, 0x01, 0xff, 0xfc, 0x00}
+	t.Run("aac", func(t *testing.T) {
+		s := NewHTTPStream(HTTPConfig{BitrateKbps: 128, Format: atypes.FormatAAC})
+		defer s.Close()
+		s.Publish(adts)
+		s.ClearBurst()
+		s.mu.Lock()
+		intro, _, _ := s.snapshotIntroLocked()
+		s.mu.Unlock()
+		if len(intro) != 0 {
+			t.Fatalf("aac intro = %d bytes after ClearBurst", len(intro))
+		}
+	})
+	t.Run("opus", func(t *testing.T) {
+		s := NewHTTPStream(HTTPConfig{BitrateKbps: 128, Format: atypes.FormatOPUS})
+		defer s.Close()
+		s.SetPreamble([]byte("HEAD"))
+		s.Publish([]byte("page"))
+		s.ClearBurst()
+		s.mu.Lock()
+		intro, _, _ := s.snapshotIntroLocked()
+		s.mu.Unlock()
+		if len(intro) != 0 {
+			t.Fatalf("opus intro = %d bytes after ClearBurst", len(intro))
+		}
+	})
+}
+
+// TestHTTPStreamOverflowKeepsClient drops unplayed catch-up instead of
+// closing the HTTP body, which HTML5 would treat as ended.
+func TestHTTPStreamOverflowKeepsClient(t *testing.T) {
+	s := NewHTTPStream(HTTPConfig{BitrateKbps: 128, Format: atypes.FormatMP3})
+	defer s.Close()
+	client := NewQueue(1, Callbacks[[]byte]{
+		OnEnqueue: func(audio []byte) []byte { return append([]byte(nil), audio...) },
+	})
+	s.clients.Set("slow", client)
+	s.Publish(mpegFrame)
+	s.Publish(append(append([]byte(nil), mpegFrame...), 0x01))
+	if _, ok := s.clients.Get("slow"); !ok {
+		t.Fatal("overflow disconnected the listener")
 	}
 }
 
@@ -173,6 +241,7 @@ func TestHTTPStreamStampsOpusPositionForLateJoiner(t *testing.T) {
 		},
 	})
 	s.SetPlayheadMS(125000)
+	s.Publish(makeOggPage(0, 960, 9, 2, []byte("audio")))
 
 	s.mu.Lock()
 	intro, _, _ := s.snapshotIntroLocked()
@@ -180,8 +249,8 @@ func TestHTTPStreamStampsOpusPositionForLateJoiner(t *testing.T) {
 	if !bytes.Contains(intro, []byte("POSITION=125000")) {
 		t.Fatalf("late-join OpusTags missing POSITION: %q", intro)
 	}
-	if !bytes.Contains(intro, []byte("DURATION=48000")) {
-		t.Fatalf("late-join OpusTags missing DURATION: %q", intro)
+	if bytes.Contains(intro, []byte("DURATION=")) {
+		t.Fatalf("live Opus intro must omit DURATION: %q", intro)
 	}
 }
 
@@ -229,12 +298,12 @@ func TestHTTPStreamOpusStartsOnFreshPageAcrossChunks(t *testing.T) {
 func TestHTTPStreamBurstsLatestMP3Chunk(t *testing.T) {
 	s := NewHTTPStream(HTTPConfig{BitrateKbps: 128, Format: atypes.FormatMP3})
 	defer s.Close()
-	s.Publish([]byte("old"))
-	s.Publish([]byte("FRAME"))
+	s.Publish(append([]byte(nil), mpegFrame...))
+	s.Publish(append([]byte{0xff, 0xfb}, mpegFrame[2:]...))
 
-	body := readStreamPrefix(t, s, 5)
-	if string(body) != "FRAME" {
-		t.Fatalf("prefix = %q, want FRAME", body)
+	body := readStreamPrefix(t, s, 8)
+	if !bytes.HasPrefix(body, []byte{0xff, 0xfb}) {
+		t.Fatalf("prefix = %q, want MPEG sync", body)
 	}
 }
 

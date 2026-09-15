@@ -92,9 +92,11 @@ func (m *ListenerMetadata) UnmarshalSong(song *Song) {
 }
 
 // MarshalIcy serializes the canonical metadata as a complete ICY payload.
+// DURATION is omitted so Icecast clients do not treat /listen as a finite file.
 func (m ListenerMetadata) MarshalIcy(firstFrame bool) string {
 	fields := m.marshalMap(firstFrame)
 	delete(fields, "METADATA_BLOCK_PICTURE")
+	delete(fields, "DURATION")
 	keys := metadataKeys(fields)
 	parts := make([]string, 0, len(keys))
 	for _, key := range keys {
@@ -118,9 +120,11 @@ func (m ListenerMetadata) MarshalId3(firstFrame bool) []byte {
 
 // MarshalOpus serializes canonical metadata into OpusTags KEY=value comments.
 // The Ogg codec framing is applied separately by the stream layer.
+// DURATION is omitted on the live body the same way live ID3 omits TLEN.
 func (m ListenerMetadata) MarshalOpus(firstFrame bool) []string {
 	fields := m.marshalMap(firstFrame)
 	delete(fields, "METADATA_BLOCK_PICTURE")
+	delete(fields, "DURATION")
 	keys := metadataKeys(fields)
 	comments := make([]string, 0, len(keys))
 	for _, key := range keys {
