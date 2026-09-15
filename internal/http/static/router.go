@@ -2,14 +2,15 @@
 package static
 
 import (
+	"io/fs"
 	"log/slog"
 	"net/http"
-	"os"
 	"path/filepath"
 	"strings"
 
 	"github.com/go-chi/chi/v5"
 	loggerpkg "github.com/jgilman1337/goradio/internal/logger"
+	publicassets "github.com/jgilman1337/goradio/public"
 )
 
 const (
@@ -19,7 +20,7 @@ const (
 	// filePattern matches every path below Prefix.
 	filePattern = "/*"
 
-	// DefaultRoot is the directory containing public assets.
+	// DefaultRoot is the optional directory for user-provided UI files.
 	DefaultRoot = "public"
 )
 
@@ -30,51 +31,29 @@ var (
 		"node_modules": {},
 		".git":         {},
 	}
-
-	// defaultBlacklistSuffixes contains file suffixes that are never served.
-	defaultBlacklistSuffixes = []string{
-		".html",
-		".htm",
-		".tmpl",
-		".gotmpl",
-	}
 )
 
 // Handler serves files below a configured public directory.
 type Handler struct {
-	// root is the cleaned absolute directory from which files are served.
-	root string
-
 	// logger records denied static file requests.
 	logger *slog.Logger
 
 	// blacklist contains denied path components.
 	blacklist map[string]struct{}
 
-	// blacklistSuffixes contains denied file suffixes.
-	blacklistSuffixes []string
+	// embeddedFiles serves the built player and fallback UI.
+	embeddedFiles http.FileSystem
 
-	// files serves files after the handler has applied its path checks.
-	files http.Handler
+	// userFiles serves user-provided HTML and CSS overrides.
+	userFiles http.FileSystem
 }
 
-// New creates a static file handler for the public directory.
+// New creates a static file handler for the embedded production UI.
 func New(logger *slog.Logger) *Handler {
 	// Use the process logger when the caller does not provide one.
 	if logger == nil {
 		logger = loggerpkg.Get()
 	}
-
-	// Resolve the conventional public directory relative to the process
-	// working directory.
-	root := DefaultRoot
-	// Make the root stable so URL paths cannot escape it through relative
-	// filesystem resolution.
-	absoluteRoot, err := filepath.Abs(root)
-	if err != nil {
-		absoluteRoot = filepath.Clean(root)
-	}
-	absoluteRoot = filepath.Clean(absoluteRoot)
 
 	// Copy the default map so callers cannot mutate package configuration
 	// through a handler.
@@ -83,16 +62,21 @@ func New(logger *slog.Logger) *Handler {
 		blacklist[entry] = struct{}{}
 	}
 
+	embeddedRoot, err := fs.Sub(publicassets.EmbeddedAssets, "dist")
+	if err != nil {
+		logger.Error("unable to open embedded public assets", "error", err)
+		embeddedRoot = publicassets.EmbeddedAssets
+	}
+
 	return &Handler{
-		root:              absoluteRoot,
-		logger:            logger,
-		blacklist:         blacklist,
-		blacklistSuffixes: append([]string(nil), defaultBlacklistSuffixes...),
-		files:             http.FileServer(http.Dir(absoluteRoot)),
+		logger:        logger,
+		blacklist:     blacklist,
+		embeddedFiles: http.FS(embeddedRoot),
+		userFiles:     http.Dir(DefaultRoot),
 	}
 }
 
-// RegisterRoutes registers the static file route on router.
+// RegisterRoutes registers the player and static asset routes on router.
 func (h *Handler) RegisterRoutes(router chi.Router) {
 	router.Route(Prefix, func(r chi.Router) {
 		r.Handle(filePattern, h)
@@ -103,8 +87,11 @@ func (h *Handler) RegisterRoutes(router chi.Router) {
 func (h *Handler) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 	// Normalize the URL path before mapping it to the filesystem.
 	requestPath := strings.TrimPrefix(request.URL.Path, Prefix)
-	requestPath = filepath.Clean(filepath.FromSlash(requestPath))
-	requestPath = strings.TrimPrefix(requestPath, string(filepath.Separator))
+	requestPath = strings.TrimPrefix(requestPath, "/")
+	if requestPath == "" {
+		// Serve the application entry point for the static root.
+		requestPath = "src/pages/station/player/index.html"
+	}
 
 	// Reject malformed, blacklisted, missing, symlinked, and directory paths.
 	if h.isDenied(requestPath) {
@@ -116,37 +103,56 @@ func (h *Handler) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 	// FileServer provides range requests, content types, and conditional
 	// requests after the path has passed the checks above.
 	request.URL.Path = "/" + requestPath
-	h.files.ServeHTTP(writer, request)
+	http.FileServer(h.filesFor(requestPath)).ServeHTTP(writer, request)
 }
 
-// isDenied reports whether path must not be served.
+// isDenied reports whether path is malformed or contains a blacklisted
+// component.
 func (h *Handler) isDenied(path string) bool {
-	// Reject paths that could escape the configured root or match the
-	// configured blacklist before touching the filesystem.
-	if path == ".." || strings.HasPrefix(path, ".."+string(filepath.Separator)) || h.isBlacklisted(path) {
-		return true
-	}
-
-	// Resolve symlinks before serving so a public symlink cannot expose a file
-	// outside the configured root.
-	fullPath := filepath.Join(h.root, path)
-	realPath, err := filepath.EvalSymlinks(fullPath)
-	if err != nil || !withinRoot(h.root, realPath) {
-		return true
-	}
-
-	// Do not expose directory listings. Public assets must be requested as
-	// files, and this also prevents a directory from revealing blacklisted
-	// names.
-	info, err := os.Stat(realPath)
-	return err != nil || info.IsDir()
+	// Reject paths that could escape either filesystem or match the configured
+	// blacklist before touching either filesystem.
+	return !fs.ValidPath(path) || h.isBlacklisted(path)
 }
 
-// isBlacklisted reports whether path contains a denied component or suffix.
+// filesFor selects the filesystem allowed to serve path.
+func (h *Handler) filesFor(path string) http.FileSystem {
+	// User HTML and CSS can override the embedded UI shell and styles.
+	extension := strings.ToLower(filepath.Ext(path))
+	if extension == ".html" || extension == ".htm" || extension == ".css" {
+		if fileExists(h.userFiles, path) {
+			return h.userFiles
+		}
+	}
+
+	// Embedded files always win for matching paths, which prevents a user file
+	// from replacing the player JavaScript or its bundled runtime dependencies.
+	if fileExists(h.embeddedFiles, path) {
+		return h.embeddedFiles
+	}
+
+	// Allow additional user assets, such as custom images or JavaScript.
+	return h.userFiles
+}
+
+// fileExists reports whether path is a regular file in files.
+func fileExists(files http.FileSystem, path string) bool {
+	// Open through http.FileSystem so both http.FS and http.Dir share the same
+	// selection logic.
+	file, err := files.Open("/" + path)
+	if err != nil {
+		return false
+	}
+	defer file.Close()
+
+	// Directories are never served because the handler does not expose listings.
+	info, err := file.Stat()
+	return err == nil && !info.IsDir()
+}
+
+// isBlacklisted reports whether path contains a denied component.
 func (h *Handler) isBlacklisted(path string) bool {
 	// Compare normalized path components and the complete relative path.
-	components := strings.Split(filepath.ToSlash(path), "/")
-	normalizedPath := filepath.ToSlash(path)
+	components := strings.Split(path, "/")
 	for _, component := range components {
 		// Map lookups make exact component checks constant time.
 		if _, blocked := h.blacklist[component]; blocked {
@@ -154,23 +160,5 @@ func (h *Handler) isBlacklisted(path string) bool {
 		}
 	}
 
-	// Suffix checks remain a short linear scan because they are pattern
-	// matches rather than exact keys.
-	for _, suffix := range h.blacklistSuffixes {
-		if strings.HasSuffix(normalizedPath, suffix) {
-			return true
-		}
-	}
-
 	return false
-}
-
-// withinRoot reports whether path is root itself or a descendant of root.
-func withinRoot(root, path string) bool {
-	// Rel avoids prefix confusion such as /public-old matching /public.
-	relative, err := filepath.Rel(root, path)
-	if err != nil {
-		return false
-	}
-	return relative == "." || (relative != ".." && !strings.HasPrefix(relative, ".."+string(filepath.Separator)))
 }

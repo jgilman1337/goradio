@@ -4,7 +4,7 @@ import eslintConfigPrettier from "eslint-config-prettier";
 
 export default [
 	{
-		ignores: ["**/node_modules/**", "**/*.min.js", "eslint.config.js"],
+		ignores: ["**/node_modules/**", "**/dist/**", "**/*.min.js", "eslint.config.js"],
 	},
 	js.configs.recommended,
 	{
@@ -12,7 +12,10 @@ export default [
 		languageOptions: {
 			ecmaVersion: "latest",
 			sourceType: "module",
-			globals: globals.browser,
+			globals: {
+				...globals.browser,
+				Bun: "readonly",
+			},
 		},
 	},
 	eslintConfigPrettier,

@@ -41,6 +41,8 @@ type Manifest struct {
 	Genre string `json:"genre" yaml:"genre" mapstructure:"genre"`
 	// RootDataDir is the root directory for the station's backing audio files.
 	RootDataDir string `json:"root_data_dir" yaml:"root_data_dir" mapstructure:"root_data_dir" validate:"required"`
+	// PlayerUi configures the optional station-specific player UI.
+	PlayerUi *PlayerUi `json:"player_ui,omitempty" yaml:"player_ui" mapstructure:"player_ui"`
 	// Artwork is station cover art and the fallback for songs without embedded art.
 	Artwork *Artwork `json:"artwork" yaml:"artwork" mapstructure:"artwork" validate:"required"`
 	// AudioStreams is the Icecast-style mounts for this station, keyed by
@@ -57,6 +59,14 @@ type Manifest struct {
 	// streamOrder is audio_streams map keys in YAML document order. When no
 	// mount is marked default, the first name here becomes the default.
 	streamOrder []string
+}
+
+// PlayerUi configures files served for a station-specific player.
+type PlayerUi struct {
+	// RootDir is the filesystem root containing the player UI files.
+	RootDir string `json:"root_dir" yaml:"root_dir" mapstructure:"root_dir" validate:"required"`
+	// IndexName is the entrypoint file served at the station player URL.
+	IndexName string `json:"index_name" yaml:"index_name" mapstructure:"index_name"`
 }
 
 // Artwork is the artwork for the station. This struct also controls the songs' artwork.
@@ -236,6 +246,12 @@ func loadManifest(data MapStructure, baseDir string, streamOrder []string) (*Man
 		baseDir != "" && !filepath.IsAbs(manifest.RootDataDir) {
 		manifest.RootDataDir = filepath.Join(baseDir, manifest.RootDataDir)
 	}
+	if manifest.PlayerUi != nil &&
+		manifest.PlayerUi.RootDir != "" &&
+		baseDir != "" &&
+		!filepath.IsAbs(manifest.PlayerUi.RootDir) {
+		manifest.PlayerUi.RootDir = filepath.Join(baseDir, manifest.PlayerUi.RootDir)
+	}
 
 	// Apply the defaults.
 	if err := applyDefaults(manifest); err != nil {
@@ -263,6 +279,9 @@ func applyDefaults(manifest *Manifest) error {
 	}
 	if manifest.Genre == "" {
 		manifest.Genre = "Unknown"
+	}
+	if manifest.PlayerUi != nil && manifest.PlayerUi.IndexName == "" {
+		manifest.PlayerUi.IndexName = "index.html"
 	}
 
 	// Apply the defaults for the queues.

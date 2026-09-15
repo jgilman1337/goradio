@@ -105,7 +105,11 @@ func (h *Handler) Close() {
 // RegisterRoutes registers the common station routes on router.
 func (h *Handler) RegisterRoutes(router chi.Router) {
 	router.Get(ListPath, h.ServeList)
+	router.Get(PlayerPath, ServePlayer)
+	router.Get(PlayerPath+"/", ServePlayer)
 	router.Route(Prefix, func(r chi.Router) {
+		r.Get(stationPlayerPath, h.ServeStationPlayer)
+		r.Get(stationPlayerStaticPath, h.ServeStationPlayerStatic)
 		r.Get(infoPattern, h.ServeInfo)
 		r.Get(playingPattern, h.ServePlaying)
 		// Websocket metadata uses GET + Upgrade, same path shape as playing.
