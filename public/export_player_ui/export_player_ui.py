@@ -41,6 +41,7 @@ PLAYER_UI_SOURCE_DIR = "src/components/player"
 
 # Frontend tooling files copied verbatim before patches run.
 ROOT_CONFIG_FILES = (
+	".gitignore",
 	".prettierignore",
 	".prettierrc",
 	"bun.lock",
