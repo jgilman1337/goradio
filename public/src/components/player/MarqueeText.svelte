@@ -21,10 +21,10 @@
 	/** Whether the text overflows the clip bounding box and should marquee. */
 	let overflowing = $state(false);
 
-	/** Active pause-scroll-pause animation, if the clip is overflowing. */
+	/** Active pause-then-scroll animation, if the clip is overflowing. */
 	let animation: Animation | undefined;
 
-	/** Last overflow signature so layout noise does not restart the 3s hold. */
+	/** Last overflow signature so layout noise does not restart the opening hold. */
 	let signature = "";
 
 	/**
@@ -64,13 +64,12 @@
 		signature = nextSignature;
 		const pauseForMS = QUEUE_MARQUEE_PAUSE_MS;
 		const moveMS = Math.max(1, Math.round((copy.offsetWidth / QUEUE_MARQUEE_SPEED_PX_PER_SECOND) * 1000));
-		const duration = pauseForMS * 2 + moveMS;
+		const duration = pauseForMS + moveMS;
 		animation = track.animate(
 			[
-				{ transform: "translateX(0%)" },
-				{ transform: "translateX(0%)", offset: pauseForMS / duration },
-				{ transform: "translateX(-50%)", offset: (pauseForMS + moveMS) / duration },
-				{ transform: "translateX(-50%)" },
+				{ transform: "translateX(0%)", offset: 0, easing: "linear" },
+				{ transform: "translateX(0%)", offset: pauseForMS / duration, easing: "linear" },
+				{ transform: "translateX(-50%)", offset: 1, easing: "linear" },
 			],
 			{ duration, easing: "linear", iterations: Infinity },
 		);
