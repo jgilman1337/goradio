@@ -17,6 +17,7 @@ From the repo root, `make build-frontend` does the same. Output lands in
 | File | Role |
 | --- | --- |
 | `dist/assets/index.js` | Custom element + Icecast runtime |
+| `dist/assets/player-sdk.js` | Standalone headless player SDK |
 | `dist/assets/index.css` | Default player styles |
 | `dist/assets/*` (hashed) | Codec and worker chunks loaded by `index.js` |
 
@@ -69,9 +70,11 @@ the stream.
 
 ## 2. Headless API in your own markup
 
-There is no separate headless file in `dist`. Import the playback core from
-this repo and let **your** bundler compile it. Only an `<audio>` element and a
-listen URL are required. Render the rest from `onPresentation`.
+The standalone headless SDK is available as
+`/static/assets/player-sdk.js`. It registers `GoradioPlayer` on
+`window.playerSDK` and can be loaded by custom station pages without copying
+or bundling SDK source. Only an `<audio>` element and a listen URL are
+required. Render the rest from `onPresentation`.
 
 ```html
 <audio id="audio"></audio>
@@ -85,8 +88,10 @@ listen URL are required. Render the rest from `onPresentation`.
 <button id="play" type="button">Play</button>
 ```
 
-```js
-import { GoradioPlayer } from "./path-to-goradio/public/src/core/player/main.ts";
+```html
+<script type="module" src="/static/assets/player-sdk.js"></script>
+<script type="module">
+const { GoradioPlayer } = window.playerSDK;
 
 const audio = document.querySelector("#audio");
 const art = document.querySelector("#art");
@@ -125,11 +130,13 @@ play.addEventListener("click", () => {
 	}
 	audio.pause();
 });
+</script>
 ```
 
 `onPresentation` is the snapshot for title, byline, artwork, buffering,
 progress, diagnostics, and the up-next queue. Types live in
-`src/core/player/types.ts` (`PlayerPresentation`, `PlayerOptions`).
+The SDK is compiled from `src/core/player/` and served by goradio at
+`/static/assets/player-sdk.js`.
 
 `startupBufferSeconds` is how much audio to collect before audible start.
 `startupBufferTimeoutSeconds` is how long to wait before starting with less.
@@ -152,10 +159,9 @@ src/components/player/    default Svelte presentation and <goradio-player>
 src/pages/station/player-svelte/  default page that registers the element
 ```
 
-Published npm names such as `@goradio/player-core` are the intended future
-boundary. They are not shipped yet. Today the core entry is
-`src/core/player/main.ts` and the packaged custom element is
-`dist/assets/index.js`.
+Custom station UIs can load `player-sdk.js` at runtime and keep the SDK
+completely outside their own source tree. The default custom element remains
+bundled in `dist/assets/index.js`.
 
 ## Development hot reload
 

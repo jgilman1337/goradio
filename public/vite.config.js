@@ -35,6 +35,10 @@ export default defineConfig(({ command }) => ({
 		outDir: resolve(import.meta.dirname, "dist"),
 		emptyOutDir: true,
 		rollupOptions: {
+			input: {
+				index: resolve(import.meta.dirname, "src/pages/station/player-svelte/index.html"),
+				"player-sdk": resolve(import.meta.dirname, "src/core/player/sdk-entry.ts"),
+			},
 			output: {
 				entryFileNames: "assets/[name].js",
 				assetFileNames: "assets/[name][extname]",
