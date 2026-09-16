@@ -4,6 +4,8 @@
 NAME := goradio
 BIN_DIR := ./build
 MAIN_DIR := ./cmd
+FRONTEND_DIR := ./public
+FRONTEND_DIST_DIR := $(FRONTEND_DIR)/dist
 
 ## ----
 ## DO NOT EDIT BELOW THIS LINE ##
@@ -22,17 +24,26 @@ else
 	MKDIR := mkdir -p $(BIN_DIR)
 endif
 
-# Builds the project. The server version is goradio.Version, loaded from the
-# embedded VERSION file in version.go — do not inject a second copy via ldflags.
+# Builds both the frontend and Go project. The server embeds the frontend
+# assets, so the frontend must be built before the Go binary.
 .PHONY: build
-build:
+build: build-frontend build-backend
+
+# Builds the frontend assets embedded by the Go server.
+.PHONY: build-frontend
+build-frontend:
+	cd $(FRONTEND_DIR) && bun run build
+
+# Builds the Go backend.
+.PHONY: build-backend
+build-backend:
 	@$(MKDIR)
 	$(GO) build -o $(BIN_DIR)/$(NAME)$(EXE) $(MAIN_DIR)
 
-# Cleans up build directories
+# Cleans up Go and frontend build directories.
 .PHONY: clean
 clean:
-	@$(RM) $(BIN_DIR)
+	@$(RM) $(BIN_DIR) $(FRONTEND_DIST_DIR)
 
 # Generates enums based on `//go:generate go-enum ...` directives.
 .PHONY: enum
