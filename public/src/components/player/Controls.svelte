@@ -1,31 +1,19 @@
 <script lang="ts">
-	import type { PlayerElements, PlayerState } from "@/components/player/types";
+	import type { PlayerState } from "@/components/player/types";
 
 	let {
 		state = "idle",
 		onToggle = () => {},
-		elements = {},
 	}: {
 		/** The current state of the player. */
 		state?: PlayerState;
 		/** The function to call when the play/pause button is clicked. */
 		onToggle?: () => void;
-		/** The DOM elements exposed to the runtime. */
-		elements?: PlayerElements;
 	} = $props();
-
-	/** Play/pause button exposed to the playback runtime. */
-	let playButton: HTMLButtonElement;
-
-	/** Publish the button element to the shared bindings. */
-	$effect(() => {
-		elements.playButton = playButton;
-	});
 </script>
 
-<!-- The runtime can update this button while reconnecting or buffering. -->
+<!-- Playback chrome follows PlayerState rather than attributes written by the session. -->
 <button
-	bind:this={playButton}
 	class="play-btn"
 	class:playing={state === "playing" || state === "buffering"}
 	type="button"

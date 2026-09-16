@@ -1,72 +1,86 @@
 <script lang="ts">
-	import type { PlayerElements } from "@/components/player/types";
+	import type { PlayerQueueItem, PlayerStreamMetadataRow } from "@/core/player/types";
+	import QueueTile from "@/components/player/QueueTile.svelte";
 
 	let {
-		elements = {},
+		listeningTime = "00:00.0",
+		lag = "0.0s",
+		buffer = "0.0s",
+		lagDebug = "",
+		metadataText = "",
+		streamMetadata = [],
+		queue = [],
+		extraQueueCount = 0,
 	}: {
-		/** The DOM elements exposed to the runtime. */
-		elements?: PlayerElements;
+		/** Total listening clock. */
+		listeningTime?: string;
+		/** Boundary lag label. */
+		lag?: string;
+		/** Buffered audio label. */
+		buffer?: string;
+		/** Diagnostic live-edge line. */
+		lagDebug?: string;
+		/** Formatted current metadata block. */
+		metadataText?: string;
+		/** Buffered-ahead metadata rows. */
+		streamMetadata?: PlayerStreamMetadataRow[];
+		/** Upcoming songs shown in the queue. */
+		queue?: PlayerQueueItem[];
+		/** Songs omitted from the queue strip. */
+		extraQueueCount?: number;
 	} = $props();
-
-	/** Total listening time display. */
-	let listeningTime!: HTMLDivElement;
-
-	/** Stream boundary lag display. */
-	let lagTime!: HTMLDivElement;
-
-	/** Buffered audio duration display. */
-	let bufferTime!: HTMLDivElement;
-
-	/** Optional diagnostic output display. */
-	let lagDebug!: HTMLDivElement;
-
-	/** Current raw metadata display. */
-	let metadata!: HTMLPreElement;
-
-	/** Buffered stream metadata table body. */
-	let streamMetadataQueue!: HTMLTableSectionElement;
-
-	/** Upcoming song queue container. */
-	let metadataQueue!: HTMLDivElement;
-
-	/** Publish metadata targets to the shared bindings. */
-	$effect(() => {
-		elements.listeningTime = listeningTime;
-		elements.lag = lagTime;
-		elements.buffer = bufferTime;
-		elements.lagDebug = lagDebug;
-		elements.metadata = metadata;
-		elements.streamMetadataQueue = streamMetadataQueue;
-		elements.metadataQueue = metadataQueue;
-	});
 </script>
 
-<!-- Diagnostics are kept collapsed until a listener requests them. -->
+<!-- Diagnostics and the upcoming queue render from the presentation snapshot. -->
 <div class="metadata-info">
 	<details class="metadata-details">
 		<summary>Stream metadata</summary>
 		<div class="current-time">
 			<div class="current-time-item">
 				<div class="current-time-label">Current Time</div>
-				<div bind:this={listeningTime} class="current-time-value">00:00.0</div>
+				<div class="current-time-value">{listeningTime}</div>
 			</div>
 			<div class="current-time-item">
 				<div class="current-time-label">Lag</div>
-				<div bind:this={lagTime} class="current-time-value">0.0s</div>
+				<div class="current-time-value">{lag}</div>
 			</div>
 			<div class="current-time-item">
 				<div class="current-time-label">Buffer</div>
-				<div bind:this={bufferTime} class="current-time-value">0.0s</div>
+				<div class="current-time-value">{buffer}</div>
 			</div>
 		</div>
-		<div bind:this={lagDebug} class="lag-debug"></div>
-		<pre bind:this={metadata} class="metadata"></pre>
+		<div class="lag-debug">{lagDebug}</div>
+		<pre class="metadata">{metadataText}</pre>
 		<table>
-			<tbody bind:this={streamMetadataQueue}></tbody>
+			<thead>
+				<tr>
+					<th class="time">Update Time</th>
+					<th>Buffered ahead</th>
+				</tr>
+			</thead>
+			<tbody>
+				{#each streamMetadata as row (row.time + row.metadata)}
+					<tr>
+						<td class="time">{row.time}</td>
+						<td>
+							<pre class="metadata">{row.metadata}</pre>
+						</td>
+					</tr>
+				{/each}
+			</tbody>
 		</table>
 	</details>
 	<div class="next-label">Up next</div>
-	<div bind:this={metadataQueue} class="next"></div>
+	<div class="next">
+		{#each queue as song (song.title + song.artworkSrc)}
+			<QueueTile title={song.title} artworkSrc={song.artworkSrc} />
+		{/each}
+		{#if extraQueueCount > 0}
+			<div class="slot">
+				<div class="tile tile-more">+ {extraQueueCount} more</div>
+			</div>
+		{/if}
+	</div>
 </div>
 
 <style>
@@ -157,13 +171,13 @@
 		overflow-x: auto;
 	}
 
-	:global(.slot) {
+	.slot {
 		display: flex;
 		flex-direction: column;
 		flex-shrink: 0;
 	}
 
-	:global(.tile) {
+	.tile {
 		width: 4.5rem;
 		aspect-ratio: 1;
 		border-radius: 0.35rem;
@@ -171,14 +185,7 @@
 		overflow: hidden;
 	}
 
-	:global(.tile img) {
-		display: block;
-		width: 100%;
-		height: 100%;
-		object-fit: cover;
-	}
-
-	:global(.tile-more) {
+	.tile-more {
 		display: flex;
 		align-items: center;
 		justify-content: center;
@@ -187,23 +194,5 @@
 		font-size: 0.75rem;
 		line-height: 1.25;
 		text-align: center;
-	}
-
-	:global(.tile-title) {
-		width: 4.5rem;
-		margin-top: 0.35rem;
-		overflow: hidden;
-		color: var(--player-muted);
-		font-size: 0.7rem;
-		white-space: nowrap;
-	}
-
-	:global(.tile-title-inner),
-	:global(.tile-title-copy) {
-		display: inline-block;
-	}
-
-	:global(.tile-title-copy) {
-		padding-right: 1.25rem;
 	}
 </style>

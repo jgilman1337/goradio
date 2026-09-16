@@ -17,8 +17,11 @@ import { cancelTimeout, scheduleAnimationFrame, scheduleTimeout, startAnimationL
 import type {
 	PlayerOptions,
 	PlayerPlaybackState,
+	PlayerPresentation,
+	PlayerQueueItem,
 	PlayerSession,
 	PlayerSnapshot,
+	PlayerStreamMetadataRow,
 	PlayerUpdate,
 	ServerSnapshot,
 } from "./types";
@@ -96,6 +99,23 @@ export function initGoradioPlayer(options: PlayerOptions = {}): PlayerSession {
 	let stationID: string | null = null;
 	let stationManifest: any = null;
 	let stationPlaying: any = null;
+	let displayPhase: "connecting" | "loading" | "reconnecting" | "click-to-play" | "ready" = "connecting";
+	let identityTitle = "Connecting…";
+	let identityByline = "";
+	let metadataText = "";
+	let artworkSrc = "";
+	let artworkHidden = true;
+	let bufferingCover = false;
+	let elapsedLabel = "--:--";
+	let durationLabel = "--:--";
+	let progressRatio = 0;
+	let listeningLabel = "00:00.0";
+	let lagLabel = "0.0s";
+	let bufferLabel = "0.0s";
+	let lagDebugText = "";
+	let queueItems: PlayerQueueItem[] = [];
+	let extraQueueCount = 0;
+	let streamMetadataRows: PlayerStreamMetadataRow[] = [];
 
 	// Use no-op DOM behavior for optional presentation elements. This keeps
 	// playback independent from artwork, metadata, queue, and control markup.
@@ -111,6 +131,7 @@ export function initGoradioPlayer(options: PlayerOptions = {}): PlayerSession {
 		querySelectorAll: () => [],
 		replaceChildren: () => {},
 		setAttribute: () => {},
+		src: "",
 		style: { width: "" },
 		textContent: "",
 	});
@@ -173,10 +194,8 @@ export function initGoradioPlayer(options: PlayerOptions = {}): PlayerSession {
 	/**
 	 * Reports whether the title is in a connection state.
 	 */
-	const displayIsTransitional = () => {
-		const title = titleElement.textContent;
-		return !title || title === "Connecting…" || title === "Reconnecting…" || title === "Loading…";
-	};
+	const displayIsTransitional = () =>
+		displayPhase === "connecting" || displayPhase === "reconnecting" || displayPhase === "loading";
 
 	/**
 	 * Aligns the displayed position with the station live edge.
@@ -255,8 +274,9 @@ export function initGoradioPlayer(options: PlayerOptions = {}): PlayerSession {
 			URL.revokeObjectURL(metadataArtworkURL);
 		}
 		metadataArtworkURL = URL.createObjectURL(new Blob([bytes], { type: mimeType || "image/jpeg" }));
-		metadataArtworkEl.src = metadataArtworkURL;
-		metadataArtworkEl.hidden = false;
+		artworkSrc = metadataArtworkURL;
+		artworkHidden = false;
+		syncPresentation();
 		if (key) {
 			displayedArtworkKey = key;
 		}
@@ -343,13 +363,19 @@ export function initGoradioPlayer(options: PlayerOptions = {}): PlayerSession {
 	 */
 	const renderPlayingQueue = (snapshot: PlayerSnapshot | null | undefined) => {
 		const songs = snapshot?.queue?.next || [];
-		const slots = songs.slice(0, MAX_QUEUE_SLOTS).map((song: any) => {
+		const visible = songs.slice(0, MAX_QUEUE_SLOTS);
+		queueItems = visible.map((song: any) => ({
+			title: song.title || "Untitled",
+			artworkSrc: artworkSource(song.artwork) || "",
+		}));
+		extraQueueCount = Math.max(0, songs.length - visible.length);
+		const slots = visible.map((song: any, index: number) => {
 			const slot = document.createElement("div");
 			slot.className = "slot";
 
 			const tile = document.createElement("div");
 			tile.className = "tile";
-			const source = artworkSource(song.artwork);
+			const source = queueItems[index]?.artworkSrc;
 			if (source) {
 				const image = document.createElement("img");
 				image.src = source;
@@ -363,24 +389,24 @@ export function initGoradioPlayer(options: PlayerOptions = {}): PlayerSession {
 			titleInner.className = "tile-title-inner";
 			const titleCopy = document.createElement("span");
 			titleCopy.className = "tile-title-copy";
-			titleCopy.textContent = song.title || "Untitled";
+			titleCopy.textContent = queueItems[index]?.title || "Untitled";
 			titleInner.append(titleCopy);
 			title.append(titleInner);
 			title.title = titleCopy.textContent;
 			slot.append(tile, title);
 			return slot;
 		});
-		const extra = songs.length - slots.length;
-		if (extra > 0) {
+		if (extraQueueCount > 0) {
 			const slot = document.createElement("div");
 			slot.className = "slot";
 			const tile = document.createElement("div");
 			tile.className = "tile tile-more";
-			tile.textContent = `+ ${extra} more`;
+			tile.textContent = `+ ${extraQueueCount} more`;
 			slot.append(tile);
 			slots.push(slot);
 		}
 		metadataQueueEl.replaceChildren(...slots);
+		syncPresentation();
 		scheduleAnimationFrame(() => {
 			for (const title of metadataQueueEl.querySelectorAll(".tile-title")) {
 				const inner = title.querySelector(".tile-title-inner");
@@ -462,8 +488,10 @@ export function initGoradioPlayer(options: PlayerOptions = {}): PlayerSession {
 	 * Writes the title and byline presentation values.
 	 */
 	const renderIdentity = (metadata: any) => {
-		titleElement.textContent = metadataTitle(metadata);
-		bylineElement.textContent = metadataByline(metadata);
+		displayPhase = "ready";
+		identityTitle = metadataTitle(metadata);
+		identityByline = metadataByline(metadata);
+		syncPresentation();
 	};
 
 	/**
@@ -472,7 +500,8 @@ export function initGoradioPlayer(options: PlayerOptions = {}): PlayerSession {
 	const renderNowPlaying = (metadata: any) => {
 		renderIdentity(metadata);
 		if (metadataLooksLikeIcyBlock(metadata)) {
-			metadataEl.innerHTML = formatMetadata(metadata);
+			metadataText = formatMetadata(metadata);
+			syncPresentation();
 		}
 	};
 
@@ -585,35 +614,31 @@ export function initGoradioPlayer(options: PlayerOptions = {}): PlayerSession {
 	 * Renders metadata blocks that are buffered ahead of playback.
 	 */
 	const onMetadataEnqueue = () => {
-		if (!streamMetadataQueueEl || !icecastMetadataPlayer) {
+		if (!icecastMetadataPlayer) {
 			return;
 		}
-		streamMetadataQueueEl.innerHTML = icecastMetadataPlayer.metadataQueue.reduce(
-			(acc: string, { metadata, timestampOffset }: any) => {
-				const parsed = parseStreamMetadata(metadata);
-				if (metadataIsEmpty(parsed)) {
-					return acc;
-				}
-				return (
-					acc +
-					`<tr><td class="time">${formatStreamClock(timestampOffset)}</td>` +
-					`<td class="metadata"><pre class="metadata">${formatMetadata(parsed)}</pre></td></tr>`
-				);
-			},
-			`<th class="time">Update Time&nbsp;</th><th class="metadata-header">Buffered ahead</th>`,
-		);
+		const rows: PlayerStreamMetadataRow[] = [];
+		let html = `<th class="time">Update Time&nbsp;</th><th class="metadata-header">Buffered ahead</th>`;
+		for (const { metadata, timestampOffset } of icecastMetadataPlayer.metadataQueue || []) {
+			const parsed = parseStreamMetadata(metadata);
+			if (metadataIsEmpty(parsed)) {
+				continue;
+			}
+			const time = formatStreamClock(timestampOffset);
+			const formatted = formatMetadata(parsed);
+			rows.push({ time, metadata: formatted });
+			html += `<tr><td class="time">${time}</td><td class="metadata"><pre class="metadata">${formatted}</pre></td></tr>`;
+		}
+		streamMetadataRows = rows;
+		streamMetadataQueueEl.innerHTML = html;
+		syncPresentation();
 	};
 
 	/**
 	 * Restores the last known heard identity after reconnecting.
 	 */
 	const restoreHeardDisplay = () => {
-		const title = titleElement;
-		if (
-			title.textContent !== "Reconnecting…" &&
-			title.textContent !== "Loading…" &&
-			title.textContent !== "Connecting…"
-		) {
+		if (!displayIsTransitional()) {
 			return;
 		}
 		if (lastHeardMetadata) {
@@ -625,8 +650,10 @@ export function initGoradioPlayer(options: PlayerOptions = {}): PlayerSession {
 			renderIdentity(bootstrap);
 			return;
 		}
-		title.textContent = "Connecting…";
-		bylineElement.textContent = "";
+		displayPhase = "connecting";
+		identityTitle = "Connecting…";
+		identityByline = "";
+		syncPresentation();
 	};
 
 	/**
@@ -742,6 +769,52 @@ export function initGoradioPlayer(options: PlayerOptions = {}): PlayerSession {
 	let boundEventCover: Element | null = null;
 
 	/**
+	 * Builds the presentation snapshot consumed by Svelte and custom shells.
+	 */
+	const presentationSnapshot = (): PlayerPresentation => ({
+		title: identityTitle,
+		byline: identityByline,
+		artworkSrc,
+		artworkHidden,
+		buffering: bufferingCover,
+		elapsed: elapsedLabel,
+		duration: durationLabel,
+		progressRatio,
+		listeningTime: listeningLabel,
+		lag: lagLabel,
+		buffer: bufferLabel,
+		lagDebug: lagDebugText,
+		metadataText,
+		streamMetadata: streamMetadataRows,
+		queue: queueItems,
+		extraQueueCount,
+	});
+
+	/**
+	 * Writes optional DOM bindings and publishes the presentation snapshot.
+	 */
+	const syncPresentation = () => {
+		if (destroyed) {
+			return;
+		}
+		titleElement.textContent = identityTitle;
+		bylineElement.textContent = identityByline;
+		elapsedElement.textContent = elapsedLabel;
+		durationElement.textContent = durationLabel;
+		fillElement.style.width = `${Math.min(100, Math.max(0, progressRatio * 100))}%`;
+		listeningTimeElement.textContent = listeningLabel;
+		lagTimeElement.textContent = lagLabel;
+		bufferTimeElement.textContent = bufferLabel;
+		lagDebugElement.textContent = lagDebugText;
+		metadataEl.innerHTML = metadataText;
+		metadataArtworkEl.src = artworkSrc;
+		metadataArtworkEl.hidden = artworkHidden;
+		coverElement.classList.toggle("is-buffering", bufferingCover);
+		playButton.setAttribute("aria-label", audioElement.paused ? "Play" : "Pause");
+		options.onPresentation?.(presentationSnapshot());
+	};
+
+	/**
 	 * Publishes playback state changes to optional UI callbacks.
 	 */
 	const notifyPlaybackState = (state: PlayerPlaybackState) => {
@@ -800,8 +873,10 @@ export function initGoradioPlayer(options: PlayerOptions = {}): PlayerSession {
 	 * Displays the current reconnect status to the caller's UI.
 	 */
 	const showReconnecting = (detail: any) => {
-		titleElement.textContent = "Reconnecting…";
-		bylineElement.textContent = detail ? String(detail) : "";
+		displayPhase = "reconnecting";
+		identityTitle = "Reconnecting…";
+		identityByline = detail ? String(detail) : "";
+		syncPresentation();
 		notifyPlaybackState("buffering");
 	};
 
@@ -871,8 +946,7 @@ export function initGoradioPlayer(options: PlayerOptions = {}): PlayerSession {
 			manifest: stationManifest,
 			playing: stationPlaying,
 			stationID,
-			stationName:
-				typeof stationManifest?.display_name === "string" ? stationManifest.display_name : undefined,
+			stationName: typeof stationManifest?.display_name === "string" ? stationManifest.display_name : undefined,
 		});
 	};
 
@@ -952,8 +1026,7 @@ export function initGoradioPlayer(options: PlayerOptions = {}): PlayerSession {
 		audioElement.muted = true;
 		const bufferMS = startupBufferAheadMS(audioElement);
 		updateStartupHoldUI();
-		const timedOut =
-			startupHoldSince > 0 && performance.now() - startupHoldSince >= startupBufferTimeoutMS;
+		const timedOut = startupHoldSince > 0 && performance.now() - startupHoldSince >= startupBufferTimeoutMS;
 		if (bufferMS < startupBufferMS && !timedOut) {
 			// Paused elements often stop downloading; fill muted instead.
 			if (audioElement.paused) {
@@ -1022,15 +1095,18 @@ export function initGoradioPlayer(options: PlayerOptions = {}): PlayerSession {
 	 */
 	const updateStartupHoldUI = () => {
 		const holding = startupHoldActive();
-		coverElement.classList.toggle("is-buffering", holding);
+		bufferingCover = holding;
 		if (!holding) {
+			syncPresentation();
 			return;
 		}
 		const bufferS = (startupBufferAheadMS(audioElement) / 1000).toFixed(1);
+		displayPhase = "loading";
 		if (!renderBootstrapDisplay()) {
-			titleElement.textContent = "Loading…";
+			identityTitle = "Loading…";
 		}
-		bylineElement.textContent = `Buffering ${bufferS}s / ${startupBufferSeconds}s`;
+		identityByline = `Buffering ${bufferS}s / ${startupBufferSeconds}s`;
+		syncPresentation();
 	};
 
 	/**
@@ -1080,8 +1156,10 @@ export function initGoradioPlayer(options: PlayerOptions = {}): PlayerSession {
 			audioElement.muted = false;
 			updateStartupHoldUI();
 			if (error?.name === "NotAllowedError") {
-				titleElement.textContent = "Click to play";
-				bylineElement.textContent = "";
+				displayPhase = "click-to-play";
+				identityTitle = "Click to play";
+				identityByline = "";
+				syncPresentation();
 				return;
 			}
 			scheduleConnectionRetry("Waiting for stream");
@@ -1148,7 +1226,8 @@ export function initGoradioPlayer(options: PlayerOptions = {}): PlayerSession {
 				scheduleConnectionRetry("Connection lost");
 			},
 			onError: (message: any) => {
-				metadataEl.innerHTML = message;
+				metadataText = String(message ?? "");
+				syncPresentation();
 			},
 		});
 	};
@@ -1202,8 +1281,7 @@ export function initGoradioPlayer(options: PlayerOptions = {}): PlayerSession {
 		// currentTime while muted startup buffering is still filling.
 		// Keep the last heard position visible while paused. Hide/reset only
 		// before audible playback has started or while startup buffering.
-		const showProgress =
-			playbackReadyNotified && !startupHoldActive() && (audioElement.paused || speakersActive);
+		const showProgress = playbackReadyNotified && !startupHoldActive() && (audioElement.paused || speakersActive);
 		const positionMS = currentTrackPositionMS(audioElement);
 		const durationMS = currentTrackDurationMS(audioElement);
 		let listeningMS = totalListeningMS;
@@ -1221,18 +1299,18 @@ export function initGoradioPlayer(options: PlayerOptions = {}): PlayerSession {
 		}
 
 		if (showProgress) {
-			elapsedElement.textContent = formatTrackTime(positionMS / 1000);
-			durationElement.textContent = formatTrackTime(durationMS / 1000);
-			fillElement.style.width = durationMS > 0 ? `${Math.min(100, (positionMS / durationMS) * 100)}%` : "0";
+			elapsedLabel = formatTrackTime(positionMS / 1000);
+			durationLabel = formatTrackTime(durationMS / 1000);
+			progressRatio = durationMS > 0 ? Math.min(1, positionMS / durationMS) : 0;
 		} else {
-			elapsedElement.textContent = "--:--";
-			durationElement.textContent = durationMS > 0 ? formatTrackTime(durationMS / 1000) : "--:--";
-			fillElement.style.width = "0";
+			elapsedLabel = "--:--";
+			durationLabel = durationMS > 0 ? formatTrackTime(durationMS / 1000) : "--:--";
+			progressRatio = 0;
 		}
-		listeningTimeElement.textContent = formatListeningClock(listeningMS / 1000);
-		lagTimeElement.textContent = formatLagSeconds(boundaryLagMS);
-		bufferTimeElement.textContent = formatLagSeconds(bufferMS);
-		lagDebugElement.textContent = [
+		listeningLabel = formatListeningClock(listeningMS / 1000);
+		lagLabel = formatLagSeconds(boundaryLagMS);
+		bufferLabel = formatLagSeconds(bufferMS);
+		lagDebugText = [
 			`server ${(serverPositionMS / 1000).toFixed(1)}s`,
 			`client ${(positionMS / 1000).toFixed(1)}s`,
 			`buffer ${(bufferMS / 1000).toFixed(1)}s`,
@@ -1240,7 +1318,6 @@ export function initGoradioPlayer(options: PlayerOptions = {}): PlayerSession {
 			sameSong ? "same song" : "song mismatch",
 			`epochs client=${clientSongEpoch ?? "?"} server=${serverSnapshot?.songEpoch ?? "?"}`,
 		].join(" · ");
-		playButton.setAttribute("aria-label", audioElement.paused ? "Play" : "Pause");
 		updateStartupHoldUI();
 	};
 
@@ -1278,9 +1355,10 @@ export function initGoradioPlayer(options: PlayerOptions = {}): PlayerSession {
 	 */
 	const bindSessionEvents = () => {
 		refreshElementBindings();
-		if (!titleElement.textContent) {
-			titleElement.textContent = "Connecting…";
+		if (displayPhase === "connecting" && !identityTitle) {
+			identityTitle = "Connecting…";
 		}
+		syncPresentation();
 		unbindPlayerEvents();
 		unbindPlayerEvents = bindPlayerEvents({
 			audio: audioElement,
@@ -1314,9 +1392,19 @@ export function initGoradioPlayer(options: PlayerOptions = {}): PlayerSession {
 				listeningStartedAt = 0;
 				speakersActive = false;
 				trackClockStartedAt = 0;
-				titleElement.textContent = "Connecting…";
-				bylineElement.textContent = "";
-				metadataEl.innerHTML = "";
+				displayPhase = "connecting";
+				identityTitle = "Connecting…";
+				identityByline = "";
+				metadataText = "";
+				streamMetadataRows = [];
+				queueItems = [];
+				extraQueueCount = 0;
+				artworkHidden = true;
+				artworkSrc = "";
+				bufferingCover = false;
+				elapsedLabel = "--:--";
+				durationLabel = "--:--";
+				progressRatio = 0;
 				boundaryLagMS = 0;
 				pendingHeardMetadata = null;
 				currentMetadataSongKey = "";
@@ -1331,11 +1419,11 @@ export function initGoradioPlayer(options: PlayerOptions = {}): PlayerSession {
 				playbackReadyNotified = false;
 				streamMetadataQueueEl.innerHTML = "";
 				metadataQueueEl.replaceChildren();
-				metadataArtworkEl.hidden = true;
 				if (metadataArtworkURL) {
 					URL.revokeObjectURL(metadataArtworkURL);
 					metadataArtworkURL = null;
 				}
+				syncPresentation();
 				suppressConnectionRetry = false;
 				notifyPlaybackState("buffering");
 				await rebuildIcecastMetadataPlayer();

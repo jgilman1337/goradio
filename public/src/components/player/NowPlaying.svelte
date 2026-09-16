@@ -1,30 +1,19 @@
 <script lang="ts">
-	import type { PlayerElements } from "@/components/player/types";
-
 	let {
-		elements = {},
+		title = "",
+		byline = "",
 	}: {
-		/** The DOM elements exposed to the runtime. */
-		elements?: PlayerElements;
+		/** Current title from the presentation snapshot. */
+		title?: string;
+		/** Current artist/album or status byline. */
+		byline?: string;
 	} = $props();
-
-	/** Current title target exposed to the runtime. */
-	let title: HTMLDivElement;
-
-	/** Current artist/album target exposed to the runtime. */
-	let byline: HTMLDivElement;
-
-	/** Publish the identity targets to the shared bindings. */
-	$effect(() => {
-		elements.title = title;
-		elements.byline = byline;
-	});
 </script>
 
-<!-- The runtime owns title and byline text; Svelte only provides the targets. -->
+<!-- Identity text is rendered from session state, not innerText writes. -->
 <section class="identity" aria-live="polite">
-	<div bind:this={title} id="title"></div>
-	<div bind:this={byline} id="byline"></div>
+	<div class="title">{title}</div>
+	<div class="byline">{byline}</div>
 </section>
 
 <style>
@@ -32,13 +21,13 @@
 		margin-bottom: 2.25rem;
 	}
 
-	#title {
+	.title {
 		font-size: 1.35rem;
 		font-weight: 600;
 		line-height: 1.25;
 	}
 
-	#byline {
+	.byline {
 		margin-top: 0.3rem;
 		color: var(--player-muted);
 		font-size: 0.95rem;

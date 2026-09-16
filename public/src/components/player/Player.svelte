@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { onMount, tick } from "svelte";
+	import { onMount } from "svelte";
 	import { initGoradioPlayer } from "@/core/player/session";
 	import type { PlayerOptions, PlayerPlaybackState, PlayerSession } from "@/core/player/types";
 	import Artwork from "@/components/player/Artwork.svelte";
@@ -7,7 +7,7 @@
 	import Metadata from "@/components/player/Metadata.svelte";
 	import NowPlaying from "@/components/player/NowPlaying.svelte";
 	import Progress from "@/components/player/Progress.svelte";
-	import type { PlayerElements, PlayerState } from "@/components/player/types";
+	import { emptyPlayerPresentation, type PlayerState } from "@/components/player/types";
 
 	let {
 		endpoint = "",
@@ -28,6 +28,9 @@
 	/** Authoritative goradio server version from GET /version. */
 	let serverVersion = $state("");
 
+	/** Presentation snapshot published by the playback session. */
+	let presentation = $state(emptyPlayerPresentation());
+
 	/** Document title using the station name and server version. */
 	const documentTitle = $derived(
 		`Station "${resolvedStationName || stationName || stationId || "goradio"}" | goradio${
@@ -37,9 +40,6 @@
 
 	/** Audio element owned by the Icecast runtime. */
 	let audio = $state<HTMLAudioElement | undefined>(undefined);
-
-	/** DOM bindings shared by all Svelte player components. */
-	const elements: PlayerElements = {};
 
 	/** Toggles playback on the bound audio element. */
 	const toggle = () => {
@@ -54,20 +54,8 @@
 		void audio.play();
 	};
 
-	/** Waits until child components publish the DOM bindings the runtime needs. */
-	const waitForBindings = async (): Promise<boolean> => {
-		for (let attempt = 0; attempt < 20; attempt += 1) {
-			await tick();
-			if (elements.cover && elements.title && elements.playButton && elements.fill && audio) {
-				return true;
-			}
-		}
-		return Boolean(audio);
-	};
-
-	/** Initialize after child components publish their DOM bindings. */
+	/** Initialize once the audio element is bound; presentation arrives via callback. */
 	onMount(() => {
-		let player: PlayerSession | null = null;
 		let cancelled = false;
 
 		void fetch("/version", { cache: "no-store" })
@@ -79,33 +67,41 @@
 			})
 			.catch(() => {});
 
-		void waitForBindings().then((ready) => {
-			if (cancelled || !ready || !endpoint || !audio) {
-				return;
-			}
-
-			elements.audio = audio;
-			const playerOptions: PlayerOptions = {
-				endpoint,
-				elements,
-				onPlaybackStateChange: (state: PlayerPlaybackState) => {
-					playbackState = state;
-				},
-				onUpdate: ({ stationName: nextStationName }) => {
-					if (nextStationName) {
-						resolvedStationName = nextStationName;
-					}
-				},
-			};
-			player = initGoradioPlayer(playerOptions);
-			player.start();
-		});
-
 		return () => {
 			cancelled = true;
-			player?.destroy();
-			player = null;
+		};
+	});
+
+	/** Bind the headless session to the audio element without sharing presentation DOM. */
+	$effect(() => {
+		const audioElement = audio;
+		const listenURL = endpoint;
+		if (!audioElement || !listenURL) {
+			return;
+		}
+
+		const playerOptions: PlayerOptions = {
+			endpoint: listenURL,
+			audioElement,
+			onPlaybackStateChange: (state: PlayerPlaybackState) => {
+				playbackState = state;
+			},
+			onUpdate: ({ stationName: nextStationName }) => {
+				if (nextStationName) {
+					resolvedStationName = nextStationName;
+				}
+			},
+			onPresentation: (next) => {
+				presentation = next;
+			},
+		};
+		const player: PlayerSession = initGoradioPlayer(playerOptions);
+		player.start();
+
+		return () => {
+			player.destroy();
 			playbackState = "idle";
+			presentation = emptyPlayerPresentation();
 		};
 	});
 </script>
@@ -114,16 +110,34 @@
 	<title>{documentTitle}</title>
 </svelte:head>
 
-<!-- The component tree provides the presentation while the core owns playback. -->
-<section class="player" data-endpoint={endpoint} aria-label={`${resolvedStationName || stationName || stationId || "goradio"} player`}>
+<!-- The component tree renders the snapshot; the session never writes these nodes. -->
+<section
+	class="player"
+	data-endpoint={endpoint}
+	aria-label={`${resolvedStationName || stationName || stationId || "goradio"} player`}
+>
 	<div class="cover-wrapper">
-		<Artwork {elements} alt={`${resolvedStationName || stationName || stationId || "goradio"} artwork`} />
-		<Controls {elements} state={playbackState} onToggle={toggle} />
+		<Artwork
+			alt={`${resolvedStationName || stationName || stationId || "goradio"} artwork`}
+			src={presentation.artworkSrc}
+			hidden={presentation.artworkHidden}
+			buffering={presentation.buffering}
+		/>
+		<Controls state={playbackState} onToggle={toggle} />
 	</div>
 	<audio bind:this={audio} controls class="audio-player"></audio>
-	<Progress {elements} />
-	<NowPlaying {elements} />
-	<Metadata {elements} />
+	<Progress elapsed={presentation.elapsed} duration={presentation.duration} ratio={presentation.progressRatio} />
+	<NowPlaying title={presentation.title} byline={presentation.byline} />
+	<Metadata
+		listeningTime={presentation.listeningTime}
+		lag={presentation.lag}
+		buffer={presentation.buffer}
+		lagDebug={presentation.lagDebug}
+		metadataText={presentation.metadataText}
+		streamMetadata={presentation.streamMetadata}
+		queue={presentation.queue}
+		extraQueueCount={presentation.extraQueueCount}
+	/>
 </section>
 
 <style>

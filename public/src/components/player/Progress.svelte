@@ -1,42 +1,29 @@
 <script lang="ts">
-	import type { PlayerElements } from "@/components/player/types";
-
 	let {
-		elements = {},
+		elapsed = "--:--",
+		duration = "--:--",
+		ratio = 0,
 	}: {
-		/** The DOM elements exposed to the runtime. */
-		elements?: PlayerElements;
+		/** Elapsed time label from the presentation snapshot. */
+		elapsed?: string;
+		/** Duration label from the presentation snapshot. */
+		duration?: string;
+		/** Heard position as a 0–1 fill ratio. */
+		ratio?: number;
 	} = $props();
 
-	/** Progress container exposed to the runtime. */
-	let progress: HTMLDivElement;
-
-	/** Progress fill exposed to the runtime. */
-	let fill: HTMLDivElement;
-
-	/** Elapsed-time label exposed to the runtime. */
-	let elapsed: HTMLSpanElement;
-
-	/** Duration label exposed to the runtime. */
-	let durationLabel: HTMLSpanElement;
-
-	/** Publish progress targets so the runtime can write fill and times. */
-	$effect(() => {
-		elements.progress = progress;
-		elements.fill = fill;
-		elements.elapsed = elapsed;
-		elements.duration = durationLabel;
-	});
+	/** Width applied to the heard-progress fill. */
+	const fillWidth = $derived(`${Math.min(100, Math.max(0, ratio * 100))}%`);
 </script>
 
-<!-- The runtime updates elapsed, duration, and fill once audible playback starts. -->
-<div bind:this={progress} class="progress" aria-label="Track progress">
+<!-- Progress is derived from session timing, not fill-element style writes. -->
+<div class="progress" aria-label="Track progress">
 	<div class="bar">
-		<div bind:this={fill} class="bar-fill"></div>
+		<div class="bar-fill" style:width={fillWidth}></div>
 	</div>
 	<div class="times">
-		<span bind:this={elapsed}>--:--</span>
-		<span bind:this={durationLabel}>--:--</span>
+		<span>{elapsed}</span>
+		<span>{duration}</span>
 	</div>
 </div>
 

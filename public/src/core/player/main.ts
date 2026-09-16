@@ -1,8 +1,8 @@
 import { initGoradioPlayer } from "./session";
-import type { PlayerOptions, PlayerPlaybackState, PlayerSession, PlayerUpdate } from "./types";
+import type { PlayerOptions, PlayerPlaybackState, PlayerPresentation, PlayerSession, PlayerUpdate } from "./types";
 
 /** Options accepted by the public Goradio player wrapper. */
-export type { PlayerOptions, PlayerPlaybackState, PlayerSession };
+export type { PlayerOptions, PlayerPlaybackState, PlayerPresentation, PlayerSession };
 
 /** Station data emitted by the public Goradio player wrapper. */
 export type { PlayerUpdate as GoradioPlayerUpdate };

@@ -92,6 +92,9 @@ export interface PlayerOptions {
 	/** Called when station data is refreshed. */
 	onUpdate?: (update: PlayerUpdate) => void;
 
+	/** Called when presentation state changes, independent of the DOM. */
+	onPresentation?: (presentation: PlayerPresentation) => void;
+
 	/** Called when the initial live buffer has finished filling. */
 	onPlaybackReady?: () => void;
 
@@ -103,6 +106,83 @@ export interface PlayerOptions {
 
 	/** Maximum time to wait for the startup buffer before forcing playback. */
 	startupBufferTimeoutSeconds?: number;
+}
+
+/**
+ * Upcoming song shown in the listener queue strip.
+ */
+export interface PlayerQueueItem {
+	/** Display title for the queued song. */
+	title: string;
+
+	/** Artwork URL for the queued song, when available. */
+	artworkSrc: string;
+}
+
+/**
+ * One buffered-ahead metadata row for diagnostics.
+ */
+export interface PlayerStreamMetadataRow {
+	/** Stream clock when the metadata becomes audible. */
+	time: string;
+
+	/** Formatted metadata payload. */
+	metadata: string;
+}
+
+/**
+ * Snapshot of everything a presentation layer should render.
+ *
+ * The session owns this data. UI must not treat the DOM as the source of truth.
+ */
+export interface PlayerPresentation {
+	/** Current title, including transitional copy such as Connecting…. */
+	title: string;
+
+	/** Current byline, including buffering status. */
+	byline: string;
+
+	/** Object URL or data URL for cover art. */
+	artworkSrc: string;
+
+	/** Whether cover art should stay hidden. */
+	artworkHidden: boolean;
+
+	/** Whether the cover should show the startup-buffer treatment. */
+	buffering: boolean;
+
+	/** Elapsed time label. */
+	elapsed: string;
+
+	/** Duration label. */
+	duration: string;
+
+	/** Heard position as a 0–1 fill ratio. */
+	progressRatio: number;
+
+	/** Total listening clock. */
+	listeningTime: string;
+
+	/** Boundary lag label. */
+	lag: string;
+
+	/** Buffered audio label. */
+	buffer: string;
+
+	/** Diagnostic live-edge line. */
+	lagDebug: string;
+
+	/** Formatted current metadata block. */
+	metadataText: string;
+
+	/** Buffered-ahead metadata rows. */
+	streamMetadata: PlayerStreamMetadataRow[];
+
+	/** Upcoming songs shown in the queue. */
+	queue: PlayerQueueItem[];
+
+	/** Songs omitted from the queue strip. */
+	extraQueueCount: number;
 }
 
 /**

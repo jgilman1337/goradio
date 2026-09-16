@@ -1,32 +1,26 @@
 <script lang="ts">
-	import type { PlayerElements } from "@/components/player/types";
-
 	let {
 		alt = "Album Artwork",
-		elements = {},
+		src = "",
+		hidden = true,
+		buffering = false,
 	}: {
 		/** The alt text of the artwork image. */
 		alt?: string;
-		/** The DOM elements exposed to the runtime. */
-		elements?: PlayerElements;
+		/** Cover image URL published by the playback session. */
+		src?: string;
+		/** Whether the image should stay hidden until artwork arrives. */
+		hidden?: boolean;
+		/** Whether the cover should show the startup-buffer treatment. */
+		buffering?: boolean;
 	} = $props();
-
-	/** Cover container exposed to the playback runtime. */
-	let cover!: HTMLDivElement;
-
-	/** Artwork image exposed to the playback runtime. */
-	let artwork!: HTMLImageElement;
-
-	/** Publish the cover and artwork elements to the shared bindings. */
-	$effect(() => {
-		elements.cover = cover;
-		elements.artwork = artwork;
-	});
 </script>
 
-<!-- The runtime controls visibility and the image source as metadata arrives. -->
-<div class="cover" bind:this={cover}>
-	<img class="metadata-artwork" bind:this={artwork} {alt} hidden />
+<!-- Cover art is derived from the presentation snapshot, not the DOM. -->
+<div class="cover" class:is-buffering={buffering}>
+	{#if src}
+		<img class="metadata-artwork" {alt} {src} {hidden} />
+	{/if}
 </div>
 
 <style>
@@ -48,7 +42,7 @@
 		transition: filter 0.2s ease;
 	}
 
-	:global(.cover.is-buffering .metadata-artwork) {
+	.cover.is-buffering .metadata-artwork {
 		filter: blur(0.85rem);
 		transform: scale(1.04);
 	}
