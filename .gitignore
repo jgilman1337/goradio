@@ -4,3 +4,4 @@ demo/*
 *.zip
 public/dist/
 public/dist-svelte-spike/
+build/
