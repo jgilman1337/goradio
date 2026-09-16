@@ -4,7 +4,13 @@ import eslintConfigPrettier from "eslint-config-prettier";
 
 export default [
 	{
-		ignores: ["**/node_modules/**", "**/dist/**", "**/*.min.js", "eslint.config.js"],
+		ignores: [
+			"**/node_modules/**",
+			"**/dist/**",
+			"**/dist-svelte-spike/**",
+			"**/*.min.js",
+			"eslint.config.js",
+		],
 	},
 	js.configs.recommended,
 	{

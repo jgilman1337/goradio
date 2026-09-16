@@ -90,7 +90,7 @@ func (h *Handler) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 	requestPath = strings.TrimPrefix(requestPath, "/")
 	if requestPath == "" {
 		// Serve the application entry point for the static root.
-		requestPath = "src/pages/station/player/index.html"
+		requestPath = "src/pages/station/player-svelte/index.html"
 	}
 
 	// Reject malformed, blacklisted, missing, symlinked, and directory paths.

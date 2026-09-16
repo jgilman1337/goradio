@@ -88,6 +88,7 @@ selectors. All styling and markup decisions belong to the caller.
 - `src/pages/station/player/timers.js` — timeout and animation-frame scheduling
 - `src/pages/station/player/utils.js` — stateless metadata, formatting, and buffer helpers
 - `src/pages/station/player/styles.css` — default player UI styles
+- `src/components/player/` — Svelte player component spike and creator-facing custom element
 
 Build the embedded assets with:
 
@@ -95,3 +96,13 @@ Build the embedded assets with:
 bun install
 bun run build
 ```
+
+Build the isolated Svelte spike with:
+
+```bash
+bun install
+bun run build:svelte-spike
+```
+
+The spike exposes a `<goradio-player>` custom element so station pages can
+reuse the component boundary without importing Svelte directly.

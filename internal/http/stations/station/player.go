@@ -32,7 +32,7 @@ func ServePlayer(writer http.ResponseWriter, request *http.Request) {
 	}
 
 	// Serve the embedded player entrypoint.
-	servePlayerFile(writer, request, http.FS(embeddedRoot), "src/pages/station/player/index.html")
+	servePlayerFile(writer, request, http.FS(embeddedRoot), "src/pages/station/player-svelte/index.html")
 }
 
 // ServeStationPlayer serves a station's configured player entrypoint.
