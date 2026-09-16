@@ -7,15 +7,21 @@ import {
 	LIVE_BUFFER_TARGET_SECONDS,
 	LIVE_BUFFER_TRIM_HYSTERESIS_SECONDS,
 	OPUS_BOUNDARY_SLACK_MS,
-	PLAYER_BUFFER_SECONDS,
 	QUEUE_MARQUEE_PAUSE_MS,
 	QUEUE_MARQUEE_SPEED_PX_PER_SECOND,
-	START_BUFFER_MS,
 	START_BUFFER_SECONDS,
+	STARTUP_BUFFER_TIMEOUT_SECONDS,
 } from "./consts";
 import { bindPlayerEvents } from "./events";
 import { cancelTimeout, scheduleAnimationFrame, scheduleTimeout, startAnimationLoop } from "./timers";
-import type { PlayerOptions, PlayerSession, PlayerSnapshot, PlayerUpdate, ServerSnapshot } from "./types";
+import type {
+	PlayerOptions,
+	PlayerPlaybackState,
+	PlayerSession,
+	PlayerSnapshot,
+	PlayerUpdate,
+	ServerSnapshot,
+} from "./types";
 import {
 	audioBufferAheadMS,
 	artworkSource,
@@ -66,6 +72,10 @@ declare global {
  * @returns {object} The session API consumed by the public player wrapper.
  */
 export function initGoradioPlayer(options: PlayerOptions = {}): PlayerSession {
+	const startupBufferSeconds = Math.max(0.1, options.startupBufferSeconds ?? START_BUFFER_SECONDS);
+	const startupBufferMS = startupBufferSeconds * 1000;
+	const startupBufferTimeoutMS =
+		Math.max(0.1, options.startupBufferTimeoutSeconds ?? STARTUP_BUFFER_TIMEOUT_SECONDS) * 1000;
 	let icecastMetadataPlayer: any;
 	let metadataArtworkURL: string | null;
 	let displayedArtworkKey = "";
@@ -165,14 +175,14 @@ export function initGoradioPlayer(options: PlayerOptions = {}): PlayerSession {
 	 */
 	const displayIsTransitional = () => {
 		const title = titleElement.textContent;
-		return title === "Connecting…" || title === "Reconnecting…" || title === "Loading…";
+		return !title || title === "Connecting…" || title === "Reconnecting…" || title === "Loading…";
 	};
 
 	/**
-	 * Aligns the displayed Opus position with the station snapshot.
+	 * Aligns the displayed position with the station live edge.
 	 */
-	const syncOpusJoinPosition = (snapshot: PlayerSnapshot | null | undefined, profile: any) => {
-		if (!profile?.isOgg || !snapshot) {
+	const syncLiveJoinPosition = (snapshot: PlayerSnapshot | null | undefined, profile: any) => {
+		if (!snapshot) {
 			return;
 		}
 		const metadata: any = metadataFromPlayingSnapshot(snapshot);
@@ -189,11 +199,17 @@ export function initGoradioPlayer(options: PlayerOptions = {}): PlayerSession {
 		if (songEpoch !== null) {
 			clientSongEpoch = songEpoch;
 		}
-		if (positionMS !== null && positionMS >= 0) {
+		if (positionMS === null || positionMS < 0) {
+			return;
+		}
+		if (profile?.isOgg) {
 			// html5 Opus joins at decode time 0; offset the display clock
 			// to the station live edge from /playing.
 			audioSongStartTime = -(positionMS / 1000);
+			return;
 		}
+		trackAnchorMS = positionMS;
+		trackClockStartedAt = speakersActive ? performance.now() : 0;
 	};
 
 	/**
@@ -216,7 +232,7 @@ export function initGoradioPlayer(options: PlayerOptions = {}): PlayerSession {
 		if (metadata.DURATION > 0) {
 			trackDurationMS = metadata.DURATION;
 		}
-		syncOpusJoinPosition(snapshot, streamProfileFromSnapshot(snapshot));
+		syncLiveJoinPosition(snapshot, streamProfileFromSnapshot(snapshot));
 		const song = snapshot.current;
 		const art = song?.artwork;
 		if (art?.data) {
@@ -642,47 +658,76 @@ export function initGoradioPlayer(options: PlayerOptions = {}): PlayerSession {
 	if (!audioElement) {
 		throw new TypeError("GoradioPlayer requires an audio element");
 	}
-	const {
-		artwork: artworkProvided,
-		buffer: bufferProvided,
-		byline: bylineProvided,
-		cover: coverProvided,
-		duration: durationProvided,
-		elapsed: elapsedProvided,
-		fill: fillProvided,
-		lag: lagProvided,
-		lagDebug: lagDebugProvided,
-		listeningTime: listeningTimeProvided,
-		metadata: metadataProvided,
-		metadataQueue: metadataQueueProvided,
-		playButton: playButtonProvided,
-		progress: progressProvided,
-		streamMetadataQueue: streamMetadataQueueProvided,
-		title: titleProvided,
-	} = elements;
-	const metadataArtworkEl = artworkProvided ?? optionalElement();
-	const bufferTimeElement = bufferProvided ?? optionalElement();
-	const bylineElement = bylineProvided ?? optionalElement();
-	const coverElement = coverProvided ?? optionalElement();
-	const durationElement = durationProvided ?? optionalElement();
-	const elapsedElement = elapsedProvided ?? optionalElement();
-	const fillElement = fillProvided ?? optionalElement();
-	const lagTimeElement = lagProvided ?? optionalElement();
-	const lagDebugElement = lagDebugProvided ?? optionalElement();
-	const listeningTimeElement = listeningTimeProvided ?? optionalElement();
-	const metadataEl = metadataProvided ?? optionalElement();
-	const metadataQueueEl = metadataQueueProvided ?? optionalElement();
-	const playButton = playButtonProvided ?? optionalElement();
-	const progressElement = progressProvided ?? optionalElement();
-	const streamMetadataQueueEl = streamMetadataQueueProvided ?? optionalElement();
-	const titleElement = titleProvided ?? optionalElement();
-	progressElement.hidden = true;
+	let metadataArtworkEl = optionalElement();
+	let bufferTimeElement = optionalElement();
+	let bylineElement = optionalElement();
+	let coverElement = optionalElement();
+	let durationElement = optionalElement();
+	let elapsedElement = optionalElement();
+	let fillElement = optionalElement();
+	let lagTimeElement = optionalElement();
+	let lagDebugElement = optionalElement();
+	let listeningTimeElement = optionalElement();
+	let metadataEl = optionalElement();
+	let metadataQueueEl = optionalElement();
+	let playButton = optionalElement();
+	let progressElement = optionalElement();
+	let streamMetadataQueueEl = optionalElement();
+	let titleElement = optionalElement();
+
+	/**
+	 * Refreshes presentation element references after Svelte mounts child bindings.
+	 */
+	const refreshElementBindings = () => {
+		if (elements.artwork) {
+			metadataArtworkEl = elements.artwork;
+		}
+		if (elements.buffer) {
+			bufferTimeElement = elements.buffer;
+		}
+		if (elements.byline) {
+			bylineElement = elements.byline;
+		}
+		if (elements.cover) {
+			coverElement = elements.cover;
+		}
+		durationElement = elements.duration ?? optionalElement();
+		elapsedElement = elements.elapsed ?? optionalElement();
+		fillElement = elements.fill ?? optionalElement();
+		if (elements.lag) {
+			lagTimeElement = elements.lag;
+		}
+		if (elements.lagDebug) {
+			lagDebugElement = elements.lagDebug;
+		}
+		if (elements.listeningTime) {
+			listeningTimeElement = elements.listeningTime;
+		}
+		if (elements.metadata) {
+			metadataEl = elements.metadata;
+		}
+		if (elements.metadataQueue) {
+			metadataQueueEl = elements.metadataQueue;
+		}
+		if (elements.playButton) {
+			playButton = elements.playButton;
+		}
+		progressElement = elements.progress ?? optionalElement();
+		if (elements.streamMetadataQueue) {
+			streamMetadataQueueEl = elements.streamMetadataQueue;
+		}
+		if (elements.title) {
+			titleElement = elements.title;
+		}
+	};
 	let listeningStartedAt = 0;
 	let totalListeningMS = 0;
 
 	let streamSession: any = null;
 	let startupHoldPending = false;
 	let startupHoldSince = 0;
+	let startupHoldReleaseInFlight = false;
+	let playbackReadyNotified = false;
 	let connectionRetryTimer = 0;
 	let connectionRetryMS = CONNECTION_RETRY_MIN_MS;
 	let suppressConnectionRetry = false;
@@ -690,6 +735,21 @@ export function initGoradioPlayer(options: PlayerOptions = {}): PlayerSession {
 	let libraryRetrySince = 0;
 	let oggStallSince = 0;
 	let oggLastAudioTime = 0;
+	let stopAnimationLoop = () => {};
+	let unbindPlayerEvents = () => {};
+	let destroyed = false;
+	let started = false;
+	let boundEventCover: Element | null = null;
+
+	/**
+	 * Publishes playback state changes to optional UI callbacks.
+	 */
+	const notifyPlaybackState = (state: PlayerPlaybackState) => {
+		if (destroyed) {
+			return;
+		}
+		options.onPlaybackStateChange?.(state);
+	};
 
 	/**
 	 * Cancels a pending reconnect attempt.
@@ -742,6 +802,7 @@ export function initGoradioPlayer(options: PlayerOptions = {}): PlayerSession {
 	const showReconnecting = (detail: any) => {
 		titleElement.textContent = "Reconnecting…";
 		bylineElement.textContent = detail ? String(detail) : "";
+		notifyPlaybackState("buffering");
 	};
 
 	/**
@@ -766,7 +827,7 @@ export function initGoradioPlayer(options: PlayerOptions = {}): PlayerSession {
 			stationPlaying = snapshot;
 			const profile = streamProfileFromSnapshot(snapshot);
 			seedDisplayFromPlaying(snapshot);
-			syncOpusJoinPosition(snapshot, profile);
+			syncLiveJoinPosition(snapshot, profile);
 			return {
 				snapshot,
 				profile,
@@ -838,18 +899,20 @@ export function initGoradioPlayer(options: PlayerOptions = {}): PlayerSession {
 	};
 
 	/**
-	 * Begins muted startup buffering for formats that need it.
+	 * Begins muted startup buffering until the initial live buffer is ready.
 	 */
 	const beginStartupHold = () => {
 		if (!streamSession?.profile?.needsStartupHold) {
 			return;
 		}
-		startupHoldPending = true;
-		if (!startupHoldSince) {
-			startupHoldSince = performance.now();
+		if (startupHoldPending || startupHoldReleaseInFlight) {
+			return;
 		}
+		startupHoldPending = true;
+		startupHoldSince = performance.now();
 		audioElement.muted = true;
 		pauseHeardClocks();
+		notifyPlaybackState("buffering");
 		updateStartupHoldUI();
 	};
 
@@ -881,32 +944,54 @@ export function initGoradioPlayer(options: PlayerOptions = {}): PlayerSession {
 	 * Starts audible playback once startup buffering is sufficient.
 	 */
 	const maybeReleaseStartupHold = () => {
-		if (!startupHoldPending) {
+		if (!startupHoldPending || startupHoldReleaseInFlight) {
 			return;
 		}
 		audioElement.muted = true;
 		const bufferMS = startupBufferAheadMS(audioElement);
 		updateStartupHoldUI();
-		const timedOut = startupHoldSince > 0 && performance.now() - startupHoldSince >= 12000;
-		if (bufferMS < START_BUFFER_MS && !timedOut) {
+		const timedOut =
+			startupHoldSince > 0 && performance.now() - startupHoldSince >= startupBufferTimeoutMS;
+		if (bufferMS < startupBufferMS && !timedOut) {
 			// Paused elements often stop downloading; fill muted instead.
 			if (audioElement.paused) {
 				audioElement.play().catch(() => {});
 			}
 			return;
 		}
-		startupHoldPending = false;
-		startupHoldSince = 0;
-		progressElement.hidden = false;
-		if (audioElement.buffered.length > 0) {
-			const start = audioElement.buffered.start(0);
-			const end = audioElement.buffered.end(audioElement.buffered.length - 1);
-			audioElement.currentTime = Math.max(start, end - START_BUFFER_SECONDS);
-		}
-		audioElement.muted = false;
-		updateStartupHoldUI();
-		renderBootstrapDisplay();
-		audioElement.play().catch(() => {});
+		startupHoldReleaseInFlight = true;
+		void (async () => {
+			try {
+				streamSession = await resolveStreamSession(endpoint.value);
+				notifyStationUpdate();
+				if (destroyed || !startupHoldPending) {
+					return;
+				}
+				if (audioElement.paused) {
+					startupHoldPending = false;
+					startupHoldSince = 0;
+					audioElement.muted = false;
+					updateStartupHoldUI();
+					return;
+				}
+				startupHoldPending = false;
+				startupHoldSince = 0;
+				if (audioElement.buffered.length > 0) {
+					const start = audioElement.buffered.start(0);
+					const end = audioElement.buffered.end(audioElement.buffered.length - 1);
+					audioElement.currentTime = Math.max(start, end - startupBufferSeconds);
+				}
+				audioElement.muted = false;
+				updateStartupHoldUI();
+				renderBootstrapDisplay();
+				resumeHeardClocks();
+				if (audioElement.paused) {
+					await audioElement.play().catch(() => {});
+				}
+			} finally {
+				startupHoldReleaseInFlight = false;
+			}
+		})();
 	};
 
 	/**
@@ -943,7 +1028,7 @@ export function initGoradioPlayer(options: PlayerOptions = {}): PlayerSession {
 		if (!renderBootstrapDisplay()) {
 			titleElement.textContent = "Loading…";
 		}
-		bylineElement.textContent = `Buffering ${bufferS}s / ${START_BUFFER_SECONDS}s`;
+		bylineElement.textContent = `Buffering ${bufferS}s / ${startupBufferSeconds}s`;
 	};
 
 	/**
@@ -989,6 +1074,7 @@ export function initGoradioPlayer(options: PlayerOptions = {}): PlayerSession {
 		} catch (error: any) {
 			startupHoldPending = false;
 			startupHoldSince = 0;
+			playbackReadyNotified = false;
 			audioElement.muted = false;
 			updateStartupHoldUI();
 			if (error?.name === "NotAllowedError") {
@@ -1043,7 +1129,7 @@ export function initGoradioPlayer(options: PlayerOptions = {}): PlayerSession {
 				pauseHeardClocks();
 			},
 			...playerOptions,
-			bufferLength: streamSession?.profile?.isOgg ? PLAYER_BUFFER_SECONDS : START_BUFFER_SECONDS,
+			bufferLength: startupBufferSeconds,
 			icyDetectionTimeout: 5000,
 			retryTimeout: 30,
 			retryDelayMin: 0.5,
@@ -1088,10 +1174,15 @@ export function initGoradioPlayer(options: PlayerOptions = {}): PlayerSession {
 	 * Starts listener timing clocks when audio begins playing.
 	 */
 	const resumeHeardClocks = () => {
-		if (speakersActive || audioElement.paused) {
+		if (speakersActive || audioElement.paused || startupHoldActive()) {
 			return;
 		}
 		speakersActive = true;
+		notifyPlaybackState("playing");
+		if (!playbackReadyNotified) {
+			playbackReadyNotified = true;
+			options.onPlaybackReady?.();
+		}
 		trackClockStartedAt = performance.now();
 		if (!listeningStartedAt) {
 			listeningStartedAt = performance.now();
@@ -1102,8 +1193,15 @@ export function initGoradioPlayer(options: PlayerOptions = {}): PlayerSession {
 	 * Updates progress, timing, buffer, and diagnostic elements.
 	 */
 	const updatePlaybackDisplay = () => {
-		// Freeze the elapsed position until audio is actually playing. HTML5
-		// audio can advance currentTime while it is still buffering startup data.
+		if (destroyed) {
+			return;
+		}
+		// Freeze progress until audible playback starts. HTML5 audio can advance
+		// currentTime while muted startup buffering is still filling.
+		// Keep the last heard position visible while paused. Hide/reset only
+		// before audible playback has started or while startup buffering.
+		const showProgress =
+			playbackReadyNotified && !startupHoldActive() && (audioElement.paused || speakersActive);
 		const positionMS = currentTrackPositionMS(audioElement);
 		const durationMS = currentTrackDurationMS(audioElement);
 		let listeningMS = totalListeningMS;
@@ -1120,8 +1218,15 @@ export function initGoradioPlayer(options: PlayerOptions = {}): PlayerSession {
 			serverPositionMS = extrapolateServerPositionMS(serverSnapshot);
 		}
 
-		elapsedElement.textContent = formatTrackTime(positionMS / 1000);
-		durationElement.textContent = formatTrackTime(durationMS / 1000);
+		if (showProgress) {
+			elapsedElement.textContent = formatTrackTime(positionMS / 1000);
+			durationElement.textContent = formatTrackTime(durationMS / 1000);
+			fillElement.style.width = durationMS > 0 ? `${Math.min(100, (positionMS / durationMS) * 100)}%` : "0";
+		} else {
+			elapsedElement.textContent = "--:--";
+			durationElement.textContent = durationMS > 0 ? formatTrackTime(durationMS / 1000) : "--:--";
+			fillElement.style.width = "0";
+		}
 		listeningTimeElement.textContent = formatListeningClock(listeningMS / 1000);
 		lagTimeElement.textContent = formatLagSeconds(boundaryLagMS);
 		bufferTimeElement.textContent = formatLagSeconds(bufferMS);
@@ -1133,8 +1238,6 @@ export function initGoradioPlayer(options: PlayerOptions = {}): PlayerSession {
 			sameSong ? "same song" : "song mismatch",
 			`epochs client=${clientSongEpoch ?? "?"} server=${serverSnapshot?.songEpoch ?? "?"}`,
 		].join(" · ");
-		fillElement.style.width = durationMS > 0 ? `${Math.min(100, (positionMS / durationMS) * 100)}%` : "0";
-		playButton.hidden = !audioElement.paused || startupHoldActive();
 		playButton.setAttribute("aria-label", audioElement.paused ? "Play" : "Pause");
 		updateStartupHoldUI();
 	};
@@ -1171,7 +1274,126 @@ export function initGoradioPlayer(options: PlayerOptions = {}): PlayerSession {
 	/**
 	 * Runs one playback display and recovery frame.
 	 */
+	const bindSessionEvents = () => {
+		refreshElementBindings();
+		if (!titleElement.textContent) {
+			titleElement.textContent = "Connecting…";
+		}
+		unbindPlayerEvents();
+		unbindPlayerEvents = bindPlayerEvents({
+			audio: audioElement,
+			cover: coverElement,
+			endpoint,
+			onCoverClick: () => {
+				if (startupHoldActive()) {
+					return;
+				}
+				if (audioElement.paused) {
+					beginStartupHold();
+					icecastMetadataPlayer?.play().catch(() => {
+						audioElement.play().catch(() => {});
+					});
+					return;
+				}
+				audioElement.pause();
+			},
+			onEnded: () => {
+				pauseHeardClocks();
+				scheduleConnectionRetry("Continuing after track boundary");
+			},
+			onEndpointChange: async () => {
+				suppressConnectionRetry = true;
+				cancelConnectionRetry();
+				resetConnectionRetry();
+				await stopIcecastMetadataPlayer();
+				displayedArtworkKey = "";
+				startPlayingArtwork(endpoint.value);
+				totalListeningMS = 0;
+				listeningStartedAt = 0;
+				speakersActive = false;
+				trackClockStartedAt = 0;
+				titleElement.textContent = "Connecting…";
+				bylineElement.textContent = "";
+				metadataEl.innerHTML = "";
+				boundaryLagMS = 0;
+				pendingHeardMetadata = null;
+				currentMetadataSongKey = "";
+				heardSongKey = "";
+				lastArtworkDisplayKey = "";
+				audioSongStartTime = 0;
+				clientSongEpoch = null;
+				serverSnapshot = null;
+				streamSession = null;
+				startupHoldPending = false;
+				startupHoldSince = 0;
+				playbackReadyNotified = false;
+				streamMetadataQueueEl.innerHTML = "";
+				metadataQueueEl.replaceChildren();
+				metadataArtworkEl.hidden = true;
+				if (metadataArtworkURL) {
+					URL.revokeObjectURL(metadataArtworkURL);
+					metadataArtworkURL = null;
+				}
+				suppressConnectionRetry = false;
+				notifyPlaybackState("buffering");
+				await rebuildIcecastMetadataPlayer();
+			},
+			onLoadedData: () => {
+				maybeReleaseStartupHold();
+			},
+			onPause: () => {
+				pauseHeardClocks();
+				startupHoldPending = false;
+				startupHoldSince = 0;
+				startupHoldReleaseInFlight = false;
+				audioElement.muted = false;
+				updateStartupHoldUI();
+				if (!startupHoldActive()) {
+					notifyPlaybackState("paused");
+				}
+			},
+			onPlay: () => {
+				if (playbackReadyNotified && !speakersActive) {
+					beginStartupHold();
+				}
+			},
+			onPlaying: () => {
+				if (startupHoldPending) {
+					audioElement.muted = true;
+					maybeReleaseStartupHold();
+					return;
+				}
+				trimOpusLiveBuffer();
+				resumeHeardClocks();
+			},
+			onProgress: () => {
+				maybeReleaseStartupHold();
+			},
+			onWaiting: () => {
+				if (startupHoldPending) {
+					return;
+				}
+				if (speakersActive) {
+					notifyPlaybackState("buffering");
+				}
+				pauseHeardClocks();
+			},
+		});
+		boundEventCover = coverElement;
+	};
+
+	const maybeRebindEvents = () => {
+		refreshElementBindings();
+		if (elements.cover && elements.cover !== boundEventCover) {
+			bindSessionEvents();
+		}
+	};
+
 	const tick = () => {
+		if (destroyed) {
+			return;
+		}
+		maybeRebindEvents();
 		maybeCommitPendingOpusBoundary();
 		updatePlaybackDisplay();
 		if (!startupHoldPending) {
@@ -1188,6 +1410,22 @@ export function initGoradioPlayer(options: PlayerOptions = {}): PlayerSession {
 			libraryRetrySince = 0;
 			scheduleConnectionRetry("Still waiting for stream");
 		}
+	};
+
+	/**
+	 * Binds presentation elements and begins stream playback.
+	 *
+	 * Callers that supply DOM bindings after construction must invoke this once
+	 * their elements are mounted.
+	 */
+	const start = () => {
+		if (destroyed || started) {
+			return;
+		}
+		started = true;
+		bindSessionEvents();
+		startPlayingArtwork(endpoint.value);
+		void rebuildIcecastMetadataPlayer();
 	};
 
 	const playerAPI = {
@@ -1212,10 +1450,33 @@ export function initGoradioPlayer(options: PlayerOptions = {}): PlayerSession {
 				stationID,
 			};
 		},
+		start,
+		destroy: () => {
+			if (destroyed) {
+				return;
+			}
+			destroyed = true;
+			started = false;
+			cancelConnectionRetry();
+			stopAnimationLoop();
+			unbindPlayerEvents();
+			pauseHeardClocks();
+			audioElement.pause();
+			audioElement.removeAttribute("src");
+			audioElement.load();
+			void stopIcecastMetadataPlayer().then(() => {
+				icecastMetadataPlayer = null;
+			});
+			if (metadataArtworkURL) {
+				URL.revokeObjectURL(metadataArtworkURL);
+				metadataArtworkURL = null;
+			}
+			if (window.debugStreamLag) {
+				delete window.debugStreamLag;
+			}
+		},
 	};
 
-	startPlayingArtwork(endpoint.value);
-	void rebuildIcecastMetadataPlayer();
 	window.debugStreamLag = () => ({
 		audio: {
 			paused: audioElement.paused,
@@ -1244,87 +1505,7 @@ export function initGoradioPlayer(options: PlayerOptions = {}): PlayerSession {
 		player: icecastMetadataPlayer,
 		streamSession,
 	});
-	startAnimationLoop(tick);
-
-	bindPlayerEvents({
-		audio: audioElement,
-		cover: coverElement,
-		endpoint,
-		onCoverClick: () => {
-			if (startupHoldActive()) {
-				return;
-			}
-			if (audioElement.paused) {
-				icecastMetadataPlayer?.play().catch(() => {
-					audioElement.play().catch(() => {});
-				});
-				return;
-			}
-			audioElement.pause();
-		},
-		onEnded: () => {
-			pauseHeardClocks();
-			scheduleConnectionRetry("Continuing after track boundary");
-		},
-		onEndpointChange: async () => {
-			suppressConnectionRetry = true;
-			cancelConnectionRetry();
-			resetConnectionRetry();
-			await stopIcecastMetadataPlayer();
-			displayedArtworkKey = "";
-			startPlayingArtwork(endpoint.value);
-			totalListeningMS = 0;
-			listeningStartedAt = 0;
-			speakersActive = false;
-			trackClockStartedAt = 0;
-			titleElement.textContent = "Connecting…";
-			bylineElement.textContent = "";
-			metadataEl.innerHTML = "";
-			boundaryLagMS = 0;
-			pendingHeardMetadata = null;
-			currentMetadataSongKey = "";
-			heardSongKey = "";
-			lastArtworkDisplayKey = "";
-			audioSongStartTime = 0;
-			clientSongEpoch = null;
-			serverSnapshot = null;
-			streamSession = null;
-			startupHoldPending = false;
-			startupHoldSince = 0;
-			streamMetadataQueueEl.innerHTML = "";
-			metadataQueueEl.replaceChildren();
-			metadataArtworkEl.hidden = true;
-			if (metadataArtworkURL) {
-				URL.revokeObjectURL(metadataArtworkURL);
-				metadataArtworkURL = null;
-			}
-			suppressConnectionRetry = false;
-			progressElement.hidden = true;
-			await rebuildIcecastMetadataPlayer();
-		},
-		onLoadedData: () => {
-			maybeReleaseStartupHold();
-		},
-		onPause: () => {
-			pauseHeardClocks();
-		},
-		onPlaying: () => {
-			if (startupHoldPending) {
-				audioElement.muted = true;
-				maybeReleaseStartupHold();
-				return;
-			}
-			progressElement.hidden = false;
-			trimOpusLiveBuffer();
-			resumeHeardClocks();
-		},
-		onProgress: () => {
-			maybeReleaseStartupHold();
-		},
-		onWaiting: () => {
-			pauseHeardClocks();
-		},
-	});
+	stopAnimationLoop = startAnimationLoop(tick);
 
 	return playerAPI;
 }

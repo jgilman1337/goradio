@@ -15,8 +15,20 @@ export class GoradioPlayerElement extends HTMLElement {
 	 * Mounts the Svelte player when the element enters the document.
 	 */
 	connectedCallback(): void {
-		// Allow station pages and the Vite development page to provide the
-		// station through an attribute, route, or query parameter.
+		this.remount();
+	}
+
+	/**
+	 * Unmounts the Svelte player when the element leaves the document.
+	 */
+	disconnectedCallback(): void {
+		this.unmount();
+	}
+
+	/** Replaces the mounted Svelte player, used by HMR updates. */
+	remount(): void {
+		this.unmount();
+
 		const stationID =
 			this.getAttribute("station-id") ??
 			window.location.pathname.match(/^\/stations\/([^/]+)\/player\/?$/)?.[1] ??
@@ -26,7 +38,6 @@ export class GoradioPlayerElement extends HTMLElement {
 			this.getAttribute("endpoint") ??
 			(stationID ? `${window.location.origin}/stations/${stationID}/listen` : "");
 
-		// Mount the reusable Svelte player into the custom-element host.
 		this.component = mount(Player as Component, {
 			target: this,
 			props: {
@@ -36,10 +47,8 @@ export class GoradioPlayerElement extends HTMLElement {
 		});
 	}
 
-	/**
-	 * Unmounts the Svelte player when the element leaves the document.
-	 */
-	disconnectedCallback(): void {
+	/** Unmounts the current Svelte player instance. */
+	unmount(): void {
 		if (this.component) {
 			unmount(this.component);
 			this.component = null;
@@ -47,4 +56,18 @@ export class GoradioPlayerElement extends HTMLElement {
 	}
 }
 
-customElements.define("goradio-player", GoradioPlayerElement);
+const ELEMENT_NAME = "goradio-player";
+
+if (!customElements.get(ELEMENT_NAME)) {
+	customElements.define(ELEMENT_NAME, GoradioPlayerElement);
+}
+
+if (import.meta.hot) {
+	import.meta.hot.accept(() => {
+		document.querySelectorAll(ELEMENT_NAME).forEach((element) => {
+			if (element instanceof GoradioPlayerElement) {
+				element.remount();
+			}
+		});
+	});
+}

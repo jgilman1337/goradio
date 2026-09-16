@@ -34,6 +34,9 @@ export interface PlayerEventHandlers {
 	/** Called when playback pauses. */
 	onPause: EventListener;
 
+	/** Called when playback is requested. */
+	onPlay: EventListener;
+
 	/** Called when playback starts. */
 	onPlaying: EventListener;
 
@@ -59,6 +62,7 @@ export function bindPlayerEvents(handlers: PlayerEventHandlers): () => void {
 		onEndpointChange,
 		onLoadedData,
 		onPause,
+		onPlay,
 		onPlaying,
 		onProgress,
 		onWaiting,
@@ -66,6 +70,7 @@ export function bindPlayerEvents(handlers: PlayerEventHandlers): () => void {
 	} = handlers;
 	const bindings: Array<[Element, string, EventListener]> = [
 		[cover, "click", onCoverClick],
+		[audio, "play", onPlay],
 		[audio, "playing", onPlaying],
 		[audio, "progress", onProgress],
 		[audio, "loadeddata", onLoadedData],

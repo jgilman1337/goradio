@@ -14,6 +14,9 @@ export const START_BUFFER_SECONDS = 3;
 /** Startup buffer duration in milliseconds. */
 export const START_BUFFER_MS = START_BUFFER_SECONDS * 1000;
 
+/** Maximum startup-buffer wait before playback is forced. */
+export const STARTUP_BUFFER_TIMEOUT_SECONDS = 12;
+
 /** Target live buffer maintained for Opus playback. */
 export const LIVE_BUFFER_TARGET_SECONDS = START_BUFFER_SECONDS;
 

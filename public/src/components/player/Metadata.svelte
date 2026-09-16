@@ -1,8 +1,12 @@
 <script lang="ts">
 	import type { PlayerElements } from "@/components/player/types";
 
-	/** Shared DOM bindings consumed by the Icecast runtime. */
-	export let elements: PlayerElements = {};
+	let {
+		elements = {},
+	}: {
+		/** The DOM elements exposed to the runtime. */
+		elements?: PlayerElements;
+	} = $props();
 
 	/** Total listening time display. */
 	let listeningTime!: HTMLDivElement;
@@ -26,13 +30,15 @@
 	let metadataQueue!: HTMLDivElement;
 
 	/** Publish metadata targets to the shared bindings. */
-	$: elements.listeningTime = listeningTime;
-	$: elements.lag = lagTime;
-	$: elements.buffer = bufferTime;
-	$: elements.lagDebug = lagDebug;
-	$: elements.metadata = metadata;
-	$: elements.streamMetadataQueue = streamMetadataQueue;
-	$: elements.metadataQueue = metadataQueue;
+	$effect(() => {
+		elements.listeningTime = listeningTime;
+		elements.lag = lagTime;
+		elements.buffer = bufferTime;
+		elements.lagDebug = lagDebug;
+		elements.metadata = metadata;
+		elements.streamMetadataQueue = streamMetadataQueue;
+		elements.metadataQueue = metadataQueue;
+	});
 </script>
 
 <!-- Diagnostics are kept collapsed until a listener requests them. -->

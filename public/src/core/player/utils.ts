@@ -201,9 +201,10 @@ export function streamProfileFromSnapshot(snapshot: any) {
 	const isOgg = mimeType.includes("ogg");
 	return {
 		isOgg,
-		// html5 Opus ignores IcecastMetadataPlayer bufferLength; pause
-		// locally until the element has START_BUFFER_SECONDS buffered.
-		needsStartupHold: isOgg,
+		// Mute and hold locally until START_BUFFER_SECONDS are buffered. html5
+		// Opus ignores IcecastMetadataPlayer bufferLength; MP3/AAC can advance
+		// currentTime before output is audible without this gate.
+		needsStartupHold: true,
 		playerOptions: isOgg ? { metadataTypes: ["icy"], playbackMethod: "html5" } : { metadataTypes: ["icy"] },
 	};
 }

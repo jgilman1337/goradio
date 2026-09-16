@@ -74,6 +74,8 @@ import { createPlayer } from "@goradio/player-core";
 const player = createPlayer({
 	stationId: "lithu",
 	streamUrl: "/stations/lithu/listen",
+	startupBufferSeconds: 3,
+	startupBufferTimeoutSeconds: 12,
 });
 
 player.on("metadata", (track) => {
@@ -84,6 +86,11 @@ player.on("statechange", (state) => {
 	// Render custom controls and status.
 });
 ```
+
+`startupBufferSeconds` controls how much audio is collected before playback
+starts. `startupBufferTimeoutSeconds` limits how long the player waits before
+starting with less than the requested buffer. Both default to `3` and `12`
+seconds respectively and can be tuned per station or frontend.
 
 For the current source tree, the equivalent headless entry point is
 `src/core/player/main.ts`, and its shared types are in

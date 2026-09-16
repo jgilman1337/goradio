@@ -1,31 +1,38 @@
 <script lang="ts">
-	import type { PlayerElements } from "@/components/player/types";
+	import type { PlayerElements, PlayerState } from "@/components/player/types";
 
-	/** Current playback state used to label the control. */
-	export let state: string = "idle";
-
-	/** Callback invoked when the user requests play or pause. */
-	export let onToggle: () => void = () => {};
-
-	/** Shared DOM bindings consumed by the Icecast runtime. */
-	export let elements: PlayerElements = {};
+	let {
+		state = "idle",
+		onToggle = () => {},
+		elements = {},
+	}: {
+		/** The current state of the player. */
+		state?: PlayerState;
+		/** The function to call when the play/pause button is clicked. */
+		onToggle?: () => void;
+		/** The DOM elements exposed to the runtime. */
+		elements?: PlayerElements;
+	} = $props();
 
 	/** Play/pause button exposed to the playback runtime. */
 	let playButton: HTMLButtonElement;
 
 	/** Publish the button element to the shared bindings. */
-	$: elements.playButton = playButton;
+	$effect(() => {
+		elements.playButton = playButton;
+	});
 </script>
 
 <!-- The runtime can update this button while reconnecting or buffering. -->
 <button
 	bind:this={playButton}
 	class="play-btn"
+	class:playing={state === "playing" || state === "buffering"}
 	type="button"
-	on:click={onToggle}
+	onclick={onToggle}
 	aria-label={state === "playing" ? "Pause" : "Play"}
 >
-	<span class:paused={state !== "playing"}></span>
+	<span></span>
 </button>
 
 <style>
@@ -38,6 +45,14 @@
 		border: 0;
 		background: rgb(0 0 0 / 35%);
 		cursor: pointer;
+	}
+
+	.play-btn.playing {
+		background: transparent;
+	}
+
+	.play-btn.playing span {
+		opacity: 0;
 	}
 
 	.play-btn span {
@@ -57,9 +72,5 @@
 		border-style: solid;
 		border-width: 0.55rem 0 0.55rem 0.9rem;
 		border-color: transparent transparent transparent #111;
-	}
-
-	:global(.play-btn[hidden]) {
-		display: none;
 	}
 </style>

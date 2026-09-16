@@ -1,11 +1,40 @@
 import { initGoradioPlayer } from "./session";
-import type { PlayerOptions, PlayerSession, PlayerUpdate } from "./types";
+import type { PlayerOptions, PlayerPlaybackState, PlayerSession, PlayerUpdate } from "./types";
 
 /** Options accepted by the public Goradio player wrapper. */
-export type { PlayerOptions };
+export type { PlayerOptions, PlayerPlaybackState, PlayerSession };
 
 /** Station data emitted by the public Goradio player wrapper. */
 export type { PlayerUpdate as GoradioPlayerUpdate };
+
+/**
+ * Public player instance API implemented by {@link GoradioPlayer}.
+ */
+export interface GoradioPlayerInstance {
+	/** Options used to initialize the player session. */
+	readonly options: PlayerOptions;
+
+	/** Stateful playback session owned by this public wrapper. */
+	readonly session: PlayerSession;
+
+	/** Returns the station ID derived from the configured stream URL. */
+	readonly stationID: string | null;
+
+	/** Returns the latest station manifest snapshot. */
+	readonly manifest: unknown;
+
+	/** Returns the latest `/playing` snapshot. */
+	readonly playing: unknown;
+
+	/** Refetches the station manifest and `/playing` snapshot. */
+	refetch(): ReturnType<PlayerSession["refetch"]>;
+
+	/** Binds presentation elements and begins stream playback. */
+	start(): void;
+
+	/** Releases the underlying stream session and browser event bindings. */
+	destroy(): void;
+}
 
 /**
  * Public entry point for the Goradio listener player.
@@ -15,7 +44,7 @@ export type { PlayerUpdate as GoradioPlayerUpdate };
  * markup, so callers can use any HTML and CSS they choose. Only `audio` and
  * `endpoint` are required; all other presentation elements are optional.
  */
-export class GoradioPlayer {
+export class GoradioPlayer implements GoradioPlayerInstance {
 	/** Options used to initialize the player session. */
 	readonly options: PlayerOptions;
 
@@ -51,6 +80,16 @@ export class GoradioPlayer {
 	/** Refetches the station manifest and `/playing` snapshot. */
 	refetch(): ReturnType<PlayerSession["refetch"]> {
 		return this.session.refetch();
+	}
+
+	/** Binds presentation elements and begins stream playback. */
+	start(): void {
+		this.session.start();
+	}
+
+	/** Releases the underlying stream session and browser event bindings. */
+	destroy(): void {
+		this.session.destroy();
 	}
 }
 

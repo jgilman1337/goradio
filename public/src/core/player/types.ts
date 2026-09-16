@@ -69,6 +69,11 @@ export interface PlayerSnapshot {
 }
 
 /**
+ * Audible playback states reported by the runtime.
+ */
+export type PlayerPlaybackState = "buffering" | "playing" | "paused";
+
+/**
  * DOM bindings and configuration accepted by the playback session.
  */
 export interface PlayerOptions {
@@ -86,6 +91,18 @@ export interface PlayerOptions {
 
 	/** Called when station data is refreshed. */
 	onUpdate?: (update: PlayerUpdate) => void;
+
+	/** Called when the initial live buffer has finished filling. */
+	onPlaybackReady?: () => void;
+
+	/** Called when audible playback state changes. */
+	onPlaybackStateChange?: (state: PlayerPlaybackState) => void;
+
+	/** Seconds of audio to buffer before starting playback. */
+	startupBufferSeconds?: number;
+
+	/** Maximum time to wait for the startup buffer before forcing playback. */
+	startupBufferTimeoutSeconds?: number;
 }
 
 /**
@@ -117,6 +134,12 @@ export interface PlayerSession {
 
 	/** Refreshes the station manifest and now-playing response. */
 	refetch: () => Promise<PlayerUpdate>;
+
+	/** Binds presentation elements and begins stream playback. */
+	start: () => void;
+
+	/** Releases timers, event listeners, and the active stream session. */
+	destroy: () => void;
 }
 
 /**

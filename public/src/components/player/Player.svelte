@@ -1,42 +1,27 @@
 <script lang="ts">
 	import { onMount, tick } from "svelte";
-	import { GoradioPlayer, type GoradioPlayerUpdate } from "@/core/player/main";
+	import { initGoradioPlayer } from "@/core/player/session";
+	import type { PlayerOptions, PlayerPlaybackState, PlayerSession } from "@/core/player/types";
 	import Artwork from "@/components/player/Artwork.svelte";
 	import Controls from "@/components/player/Controls.svelte";
 	import Metadata from "@/components/player/Metadata.svelte";
 	import NowPlaying from "@/components/player/NowPlaying.svelte";
 	import Progress from "@/components/player/Progress.svelte";
-	import type { PlayerElements, PlayerTrack } from "@/components/player/types";
+	import type { PlayerElements, PlayerState } from "@/components/player/types";
 
-	/** Stream endpoint consumed by the Icecast runtime. */
-	export let endpoint: string = "";
-
-	/** Station name used for accessible labels and the document title. */
-	export let stationName: string = "Goradio";
+	let {
+		endpoint = "",
+		stationName = "Goradio",
+	}: {
+		endpoint?: string;
+		stationName?: string;
+	} = $props();
 
 	/** Local playback state used by the Svelte control. */
-	let state: string = "idle";
-
-	/** Current track displayed by the Svelte identity component. */
-	let track: PlayerTrack | null = null;
-
-	/** Current playback position used by the fallback progress renderer. */
-	let position: number = 0;
-
-	/** Current track duration used by the fallback progress renderer. */
-	let duration: number = 0;
-
-	/** Current artwork object URL. */
-	let artwork: string = "";
-
-	/** Previous artwork URL that must be revoked during replacement. */
-	let artworkURL = "";
+	let playbackState = $state<PlayerState>("idle");
 
 	/** Audio element owned by the Icecast runtime. */
-	let audio: HTMLAudioElement;
-
-	/** Active Icecast player session. */
-	let icecastPlayer: GoradioPlayer | null = null;
+	let audio = $state<HTMLAudioElement | undefined>(undefined);
 
 	/** DOM bindings shared by all Svelte player components. */
 	const elements: PlayerElements = {};
@@ -48,58 +33,50 @@
 		}
 		if (!audio.paused) {
 			audio.pause();
-			state = "paused";
 			return;
 		}
-		state = "playing";
+		playbackState = "buffering";
 		void audio.play();
 	};
 
-	/** Initialize the Icecast runtime after all child DOM bindings exist. */
-	onMount(() => {
-		void tick().then(() => {
-			if (endpoint && audio) {
-				icecastPlayer = new GoradioPlayer({
-					endpoint,
-					elements: {
-						...elements,
-						audio,
-					},
-					/** Apply refreshed station data to Svelte-owned state. */
-					onUpdate: ({ playing }: GoradioPlayerUpdate) => {
-						const current = playing?.current;
-						const artworkData = current?.artwork?.data;
-
-						if (current) {
-							track = {
-								artist: current.artist,
-								title: current.title,
-							};
-						}
-						if (!artworkData) {
-							return;
-						}
-
-						const binary = atob(artworkData);
-						const bytes = Uint8Array.from(binary, (character) => character.charCodeAt(0));
-						if (artworkURL) {
-							URL.revokeObjectURL(artworkURL);
-						}
-						artworkURL = URL.createObjectURL(
-							new Blob([bytes], {
-								type: current?.artwork?.mime_type ?? "image/jpeg",
-							}),
-						);
-						artwork = artworkURL;
-					},
-				});
+	/** Waits until child components publish the DOM bindings the runtime needs. */
+	const waitForBindings = async (): Promise<boolean> => {
+		for (let attempt = 0; attempt < 20; attempt += 1) {
+			await tick();
+			if (elements.cover && elements.title && elements.playButton && elements.fill && audio) {
+				return true;
 			}
+		}
+		return Boolean(audio);
+	};
+
+	/** Initialize after child components publish their DOM bindings. */
+	onMount(() => {
+		let player: PlayerSession | null = null;
+		let cancelled = false;
+
+		void waitForBindings().then((ready) => {
+			if (cancelled || !ready || !endpoint || !audio) {
+				return;
+			}
+
+			elements.audio = audio;
+			const playerOptions: PlayerOptions = {
+				endpoint,
+				elements,
+				onPlaybackStateChange: (state: PlayerPlaybackState) => {
+					playbackState = state;
+				},
+			};
+			player = initGoradioPlayer(playerOptions);
+			player.start();
 		});
 
 		return () => {
-			if (artworkURL) {
-				URL.revokeObjectURL(artworkURL);
-			}
+			cancelled = true;
+			player?.destroy();
+			player = null;
+			playbackState = "idle";
 		};
 	});
 </script>
@@ -111,18 +88,12 @@
 <!-- The component tree provides the presentation while the core owns playback. -->
 <section class="player" data-endpoint={endpoint} aria-label={`${stationName} player`}>
 	<div class="cover-wrapper">
-		<Artwork {elements} src={artwork} alt={`${stationName} artwork`} />
-		<Controls {elements} {state} onToggle={toggle} />
+		<Artwork {elements} alt={`${stationName} artwork`} />
+		<Controls {elements} state={playbackState} onToggle={toggle} />
 	</div>
-	<audio
-		bind:this={audio}
-		controls
-		class="audio-player"
-		on:pause={() => (state = "paused")}
-		on:play={() => (state = "playing")}
-	></audio>
-	<Progress {elements} {position} {duration} />
-	<NowPlaying {elements} {track} />
+	<audio bind:this={audio} controls class="audio-player"></audio>
+	<Progress {elements} />
+	<NowPlaying {elements} />
 	<Metadata {elements} />
 </section>
 
