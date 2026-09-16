@@ -1,5 +1,5 @@
 {
-	"prettier.prettierPath": "${workspaceFolder}/public/node_modules/prettier",
+	"prettier.prettierPath": "${workspaceFolder}/public/node_modules/prettier/index.cjs",
 	"prettier.requireConfig": true,
 	"[html]": {
 		"editor.defaultFormatter": "esbenp.prettier-vscode",
@@ -12,5 +12,10 @@
 	"[javascript]": {
 		"editor.defaultFormatter": "esbenp.prettier-vscode",
 		"editor.formatOnSave": true
+	},
+	"[svelte]": {
+		"editor.defaultFormatter": "esbenp.prettier-vscode",
+		"editor.formatOnSave": true,
+		"editor.formatOnType": false
 	}
 }

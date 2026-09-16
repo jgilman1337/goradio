@@ -1,5 +1,5 @@
-// Package static serves the public web assets.
-package static
+// Package middleware provides reusable HTTP middleware and static handlers.
+package middleware
 
 import (
 	"io/fs"
@@ -14,27 +14,26 @@ import (
 )
 
 const (
-	// Prefix is the URL prefix for public assets.
-	Prefix = "/static"
+	// StaticPrefix is the URL prefix for public assets.
+	StaticPrefix = "/static"
 
-	// filePattern matches every path below Prefix.
-	filePattern = "/*"
+	// staticFilePattern matches every path below StaticPrefix.
+	staticFilePattern = "/*"
 
-	// DefaultRoot is the optional directory for user-provided UI files.
-	DefaultRoot = "public"
+	// DefaultStaticRoot is the optional directory for user-provided UI files.
+	DefaultStaticRoot = "public"
 )
 
 var (
-	// DefaultBlacklist contains path components that are never served by the
-	// static handler.
-	DefaultBlacklist = map[string]struct{}{
+	// DefaultStaticBlacklist contains path components that are never served.
+	DefaultStaticBlacklist = map[string]struct{}{
 		"node_modules": {},
 		".git":         {},
 	}
 )
 
-// Handler serves files below a configured public directory.
-type Handler struct {
+// StaticHandler serves files below a configured public directory.
+type StaticHandler struct {
 	// logger records denied static file requests.
 	logger *slog.Logger
 
@@ -48,8 +47,8 @@ type Handler struct {
 	userFiles http.FileSystem
 }
 
-// New creates a static file handler for the embedded production UI.
-func New(logger *slog.Logger) *Handler {
+// NewStaticHandler creates a static file handler for embedded production UI.
+func NewStaticHandler(logger *slog.Logger) *StaticHandler {
 	// Use the process logger when the caller does not provide one.
 	if logger == nil {
 		logger = loggerpkg.Get()
@@ -57,8 +56,8 @@ func New(logger *slog.Logger) *Handler {
 
 	// Copy the default map so callers cannot mutate package configuration
 	// through a handler.
-	blacklist := make(map[string]struct{}, len(DefaultBlacklist))
-	for entry := range DefaultBlacklist {
+	blacklist := make(map[string]struct{}, len(DefaultStaticBlacklist))
+	for entry := range DefaultStaticBlacklist {
 		blacklist[entry] = struct{}{}
 	}
 
@@ -68,25 +67,25 @@ func New(logger *slog.Logger) *Handler {
 		embeddedRoot = publicassets.EmbeddedAssets
 	}
 
-	return &Handler{
+	return &StaticHandler{
 		logger:        logger,
 		blacklist:     blacklist,
 		embeddedFiles: http.FS(embeddedRoot),
-		userFiles:     http.Dir(DefaultRoot),
+		userFiles:     http.Dir(DefaultStaticRoot),
 	}
 }
 
-// RegisterRoutes registers the player and static asset routes on router.
-func (h *Handler) RegisterRoutes(router chi.Router) {
-	router.Route(Prefix, func(r chi.Router) {
-		r.Handle(filePattern, h)
+// RegisterStaticRoutes registers the public asset routes on router.
+func (h *StaticHandler) RegisterStaticRoutes(router chi.Router) {
+	router.Route(StaticPrefix, func(r chi.Router) {
+		r.Handle(staticFilePattern, h)
 	})
 }
 
 // ServeHTTP serves an allowed public file or responds with not found.
-func (h *Handler) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
+func (h *StaticHandler) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 	// Normalize the URL path before mapping it to the filesystem.
-	requestPath := strings.TrimPrefix(request.URL.Path, Prefix)
+	requestPath := strings.TrimPrefix(request.URL.Path, StaticPrefix)
 	requestPath = strings.TrimPrefix(requestPath, "/")
 	if requestPath == "" {
 		// Serve the application entry point for the static root.
@@ -101,21 +100,21 @@ func (h *Handler) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 	}
 
 	// FileServer provides range requests, content types, and conditional
-	// requests after the path has passed the checks above.
+	// requests after the path passed the checks above.
 	request.URL.Path = "/" + requestPath
 	http.FileServer(h.filesFor(requestPath)).ServeHTTP(writer, request)
 }
 
 // isDenied reports whether path is malformed or contains a blacklisted
 // component.
-func (h *Handler) isDenied(path string) bool {
+func (h *StaticHandler) isDenied(path string) bool {
 	// Reject paths that could escape either filesystem or match the configured
 	// blacklist before touching either filesystem.
 	return !fs.ValidPath(path) || h.isBlacklisted(path)
 }
 
 // filesFor selects the filesystem allowed to serve path.
-func (h *Handler) filesFor(path string) http.FileSystem {
+func (h *StaticHandler) filesFor(path string) http.FileSystem {
 	// User HTML and CSS can override the embedded UI shell and styles.
 	extension := strings.ToLower(filepath.Ext(path))
 	if extension == ".html" || extension == ".htm" || extension == ".css" {
@@ -125,7 +124,7 @@ func (h *Handler) filesFor(path string) http.FileSystem {
 	}
 
 	// Embedded files always win for matching paths, which prevents a user file
-	// from replacing the player JavaScript or its bundled runtime dependencies.
+	// from replacing the player JavaScript or bundled runtime dependencies.
 	if fileExists(h.embeddedFiles, path) {
 		return h.embeddedFiles
 	}
@@ -150,7 +149,7 @@ func fileExists(files http.FileSystem, path string) bool {
 }
 
 // isBlacklisted reports whether path contains a denied component.
-func (h *Handler) isBlacklisted(path string) bool {
+func (h *StaticHandler) isBlacklisted(path string) bool {
 	// Compare normalized path components and the complete relative path.
 	components := strings.Split(path, "/")
 	for _, component := range components {

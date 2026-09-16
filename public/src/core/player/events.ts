@@ -12,7 +12,45 @@
  * @param {object} handlers - Elements and callbacks for one player session.
  * @returns {() => void} Removes the installed event listeners.
  */
-export const bindPlayerEvents = (handlers) => {
+export interface PlayerEventHandlers {
+	/** Audio output element. */
+	audio: HTMLAudioElement;
+
+	/** Optional cover click target. */
+	cover: Element;
+
+	/** Endpoint input element. */
+	endpoint: HTMLInputElement;
+
+	/** Called when playback reaches the end. */
+	onEnded: EventListener;
+
+	/** Called when the endpoint changes. */
+	onEndpointChange: EventListener;
+
+	/** Called when audio data loads. */
+	onLoadedData: EventListener;
+
+	/** Called when playback pauses. */
+	onPause: EventListener;
+
+	/** Called when playback starts. */
+	onPlaying: EventListener;
+
+	/** Called when the audio buffer advances. */
+	onProgress: EventListener;
+
+	/** Called while audio is waiting. */
+	onWaiting: EventListener;
+
+	/** Called when the cover is clicked. */
+	onCoverClick: EventListener;
+}
+
+/**
+ * Binds the session event handlers to their DOM elements.
+ */
+export function bindPlayerEvents(handlers: PlayerEventHandlers): () => void {
 	const {
 		audio,
 		cover,
@@ -26,7 +64,7 @@ export const bindPlayerEvents = (handlers) => {
 		onWaiting,
 		onCoverClick,
 	} = handlers;
-	const bindings = [
+	const bindings: Array<[Element, string, EventListener]> = [
 		[cover, "click", onCoverClick],
 		[audio, "playing", onPlaying],
 		[audio, "progress", onProgress],
@@ -50,4 +88,4 @@ export const bindPlayerEvents = (handlers) => {
 			element.removeEventListener(event, callback);
 		}
 	};
-};
+}

@@ -12,9 +12,10 @@ import {
 	QUEUE_MARQUEE_SPEED_PX_PER_SECOND,
 	START_BUFFER_MS,
 	START_BUFFER_SECONDS,
-} from "./consts.js";
-import { bindPlayerEvents } from "./events.js";
-import { cancelTimeout, scheduleAnimationFrame, scheduleTimeout, startAnimationLoop } from "./timers.js";
+} from "./consts";
+import { bindPlayerEvents } from "./events";
+import { cancelTimeout, scheduleAnimationFrame, scheduleTimeout, startAnimationLoop } from "./timers";
+import type { PlayerOptions, PlayerSession, PlayerSnapshot, PlayerUpdate, ServerSnapshot } from "./types";
 import {
 	audioBufferAheadMS,
 	artworkSource,
@@ -40,7 +41,16 @@ import {
 	stationInfoURLFromListen,
 	splitStreamTitle,
 	streamProfileFromSnapshot,
-} from "./utils.js";
+} from "./utils";
+
+declare global {
+	/**
+	 * Optional diagnostics exposed for browser debugging.
+	 */
+	interface Window {
+		debugStreamLag?: () => unknown;
+	}
+}
 
 /**
  * Owns one Goradio playback session and its DOM event orchestration.
@@ -55,9 +65,9 @@ import {
  * @param {object} options - Session configuration and optional DOM elements.
  * @returns {object} The session API consumed by the public player wrapper.
  */
-export const initGoradioPlayer = (options = {}) => {
-	let icecastMetadataPlayer;
-	let metadataArtworkURL;
+export function initGoradioPlayer(options: PlayerOptions = {}): PlayerSession {
+	let icecastMetadataPlayer: any;
+	let metadataArtworkURL: string | null;
 	let displayedArtworkKey = "";
 	let playingArtworkEndpoint = "";
 	let trackDurationMS = 0;
@@ -69,20 +79,20 @@ export const initGoradioPlayer = (options = {}) => {
 	let currentMetadataSongKey = "";
 	let heardSongKey = "";
 	let lastArtworkDisplayKey = "";
-	let lastHeardMetadata = null;
-	let pendingHeardMetadata = null;
-	let clientSongEpoch = null;
-	let serverSnapshot = null;
-	let stationID = null;
-	let stationManifest = null;
-	let stationPlaying = null;
+	let lastHeardMetadata: any = null;
+	let pendingHeardMetadata: any = null;
+	let clientSongEpoch: number | null = null;
+	let serverSnapshot: ServerSnapshot | null = null;
+	let stationID: string | null = null;
+	let stationManifest: any = null;
+	let stationPlaying: any = null;
 
 	// Use no-op DOM behavior for optional presentation elements. This keeps
 	// playback independent from artwork, metadata, queue, and control markup.
 	/**
 	 * Creates a no-op presentation element for omitted UI bindings.
 	 */
-	const optionalElement = () => ({
+	const optionalElement = (): any => ({
 		addEventListener: () => {},
 		removeEventListener: () => {},
 		classList: { toggle: () => {} },
@@ -100,7 +110,7 @@ export const initGoradioPlayer = (options = {}) => {
 	/**
 	 * Projects a server snapshot position onto the current browser clock.
 	 */
-	const extrapolateServerPositionMS = (snapshot) => {
+	const extrapolateServerPositionMS = (snapshot: ServerSnapshot): number => {
 		if (!snapshot) {
 			return 0;
 		}
@@ -110,7 +120,10 @@ export const initGoradioPlayer = (options = {}) => {
 	/**
 	 * Stores a normalized live-edge snapshot for diagnostics.
 	 */
-	const updateServerSnapshot = (snapshot) => {
+	const updateServerSnapshot = (snapshot: PlayerSnapshot | null | undefined): void => {
+		if (!snapshot) {
+			return;
+		}
 		const positionMS = metadataNumber(snapshot?.position);
 		const serverUptimeMS = metadataNumber(snapshot?.server_uptime);
 		if (positionMS === null || serverUptimeMS === null) {
@@ -132,7 +145,7 @@ export const initGoradioPlayer = (options = {}) => {
 	/**
 	 * Calculates the listener's delay from the live station edge.
 	 */
-	const streamLagMS = (audio) => {
+	const streamLagMS = (audio: any) => {
 		if (!serverSnapshot?.playing || !audio || !speakersActive) {
 			return 0;
 		}
@@ -158,11 +171,11 @@ export const initGoradioPlayer = (options = {}) => {
 	/**
 	 * Aligns the displayed Opus position with the station snapshot.
 	 */
-	const syncOpusJoinPosition = (snapshot, profile) => {
+	const syncOpusJoinPosition = (snapshot: PlayerSnapshot | null | undefined, profile: any) => {
 		if (!profile?.isOgg || !snapshot) {
 			return;
 		}
-		const metadata = metadataFromPlayingSnapshot(snapshot);
+		const metadata: any = metadataFromPlayingSnapshot(snapshot);
 		const songKey = playingSongKey(snapshot?.current);
 		const positionMS = metadataNumber(snapshot?.position);
 		const songEpoch = metadataNumber(snapshot?.song_epoch);
@@ -186,13 +199,13 @@ export const initGoradioPlayer = (options = {}) => {
 	/**
 	 * Seeds the UI from a station snapshot before ICY metadata arrives.
 	 */
-	const seedDisplayFromPlaying = (snapshot) => {
+	const seedDisplayFromPlaying = (snapshot: PlayerSnapshot | null | undefined) => {
 		if (!snapshot) {
 			return;
 		}
 		updateServerSnapshot(snapshot);
 		renderPlayingQueue(snapshot);
-		const metadata = metadataFromPlayingSnapshot(snapshot);
+		const metadata: any = metadataFromPlayingSnapshot(snapshot);
 		if (!metadata) {
 			return;
 		}
@@ -214,7 +227,7 @@ export const initGoradioPlayer = (options = {}) => {
 	/**
 	 * Displays decoded artwork and releases the previous object URL.
 	 */
-	const showArtworkBytes = (data, mimeType, key) => {
+	const showArtworkBytes = (data: any, mimeType: any, key: any) => {
 		if (key && key === displayedArtworkKey) {
 			return;
 		}
@@ -236,7 +249,7 @@ export const initGoradioPlayer = (options = {}) => {
 	/**
 	 * Matches heard metadata to a song in a station snapshot.
 	 */
-	const songFromPlayingSnapshot = (snapshot, metadata) => {
+	const songFromPlayingSnapshot = (snapshot: PlayerSnapshot | null | undefined, metadata: any) => {
 		const songs = [
 			snapshot?.current,
 			...(snapshot?.queue?.previous || []),
@@ -245,7 +258,7 @@ export const initGoradioPlayer = (options = {}) => {
 		const path = metadata?.PATH || metadata?.path || metadata?.FILENAME || metadata?.filename;
 		if (path) {
 			const match = songs.find(
-				(song) =>
+				(song: any) =>
 					song.path === path ||
 					song.filename === path ||
 					song.path?.endsWith(path) ||
@@ -260,7 +273,7 @@ export const initGoradioPlayer = (options = {}) => {
 		const title = metadata?.TITLE || metadata?.title;
 		const artist = metadata?.ARTIST || metadata?.artist;
 		if (title) {
-			const match = songs.find((song) => song.title === title && (!artist || song.artist === artist));
+			const match = songs.find((song: any) => song.title === title && (!artist || song.artist === artist));
 			if (match) {
 				return match;
 			}
@@ -268,19 +281,19 @@ export const initGoradioPlayer = (options = {}) => {
 		const split = splitStreamTitle(metadata?.StreamTitle);
 		if (split?.TITLE) {
 			const match = songs.find(
-				(song) => song.title === split.TITLE && (!split.ARTIST || song.artist === split.ARTIST),
+				(song: any) => song.title === split.TITLE && (!split.ARTIST || song.artist === split.ARTIST),
 			);
 			if (match) {
 				return match;
 			}
 		}
-		return songs.find((song) => metadataMatchesSong(song, metadata)) || null;
+		return songs.find((song: any) => metadataMatchesSong(song, metadata)) || null;
 	};
 
 	/**
 	 * Fetches artwork for the song currently heard by the user.
 	 */
-	const fetchPlayingArtworkOnSongChange = async (metadata) => {
+	const fetchPlayingArtworkOnSongChange = async (metadata: any) => {
 		const playingURL = playingURLFromListen(playingArtworkEndpoint);
 		if (!playingURL) {
 			return;
@@ -304,7 +317,7 @@ export const initGoradioPlayer = (options = {}) => {
 			if (art?.data) {
 				showArtworkBytes(art.data, art.mime_type, playingSongKey(song));
 			}
-		} catch {
+		} catch (error: any) {
 			// Non-goradio endpoints have no /playing snapshot.
 		}
 	};
@@ -312,9 +325,9 @@ export const initGoradioPlayer = (options = {}) => {
 	/**
 	 * Renders the upcoming queue supplied by the station snapshot.
 	 */
-	const renderPlayingQueue = (snapshot) => {
+	const renderPlayingQueue = (snapshot: PlayerSnapshot | null | undefined) => {
 		const songs = snapshot?.queue?.next || [];
-		const slots = songs.slice(0, MAX_QUEUE_SLOTS).map((song) => {
+		const slots = songs.slice(0, MAX_QUEUE_SLOTS).map((song: any) => {
 			const slot = document.createElement("div");
 			slot.className = "slot";
 
@@ -387,7 +400,7 @@ export const initGoradioPlayer = (options = {}) => {
 	/**
 	 * Associates artwork refreshes with a listen endpoint.
 	 */
-	const startPlayingArtwork = (endpoint) => {
+	const startPlayingArtwork = (endpoint: any) => {
 		playingArtworkEndpoint = endpoint;
 		displayedArtworkKey = "";
 	};
@@ -400,7 +413,7 @@ export const initGoradioPlayer = (options = {}) => {
 	/**
 	 * Returns the current heard position in milliseconds.
 	 */
-	const currentTrackPositionMS = (audio) => {
+	const currentTrackPositionMS = (audio: any) => {
 		if (usesAudioTimeline() && audio) {
 			return Math.max(0, (audio.currentTime - audioSongStartTime) * 1000);
 		}
@@ -417,7 +430,7 @@ export const initGoradioPlayer = (options = {}) => {
 	/**
 	 * Returns the current track duration including buffered audio when needed.
 	 */
-	const currentTrackDurationMS = (audio) => {
+	const currentTrackDurationMS = (audio: any) => {
 		if (!usesAudioTimeline() || !audio) {
 			return trackDurationMS;
 		}
@@ -432,7 +445,7 @@ export const initGoradioPlayer = (options = {}) => {
 	/**
 	 * Writes the title and byline presentation values.
 	 */
-	const renderIdentity = (metadata) => {
+	const renderIdentity = (metadata: any) => {
 		titleElement.textContent = metadataTitle(metadata);
 		bylineElement.textContent = metadataByline(metadata);
 	};
@@ -440,7 +453,7 @@ export const initGoradioPlayer = (options = {}) => {
 	/**
 	 * Renders the current heard metadata and identity.
 	 */
-	const renderNowPlaying = (metadata) => {
+	const renderNowPlaying = (metadata: any) => {
 		renderIdentity(metadata);
 		if (metadataLooksLikeIcyBlock(metadata)) {
 			metadataEl.innerHTML = formatMetadata(metadata);
@@ -450,7 +463,7 @@ export const initGoradioPlayer = (options = {}) => {
 	/**
 	 * Updates playback timing state when heard metadata changes.
 	 */
-	const applyMetadataPlayback = (metadata) => {
+	const applyMetadataPlayback = (metadata: any) => {
 		const songKey = metadataSongKey(metadata);
 		const songChanged = Boolean(songKey) && songKey !== heardSongKey;
 		const durationMS = metadataNumber(metadata.DURATION || metadata.duration);
@@ -484,7 +497,7 @@ export const initGoradioPlayer = (options = {}) => {
 	/**
 	 * Reports whether an Opus boundary is still buffered ahead.
 	 */
-	const opusSongChangeStillBuffered = (metadata) => {
+	const opusSongChangeStillBuffered = (metadata: any) => {
 		if (!usesAudioTimeline() || startupHoldActive()) {
 			return false;
 		}
@@ -504,7 +517,7 @@ export const initGoradioPlayer = (options = {}) => {
 	/**
 	 * Commits metadata as the track currently heard by the user.
 	 */
-	const commitHeardMetadata = (metadata) => {
+	const commitHeardMetadata = (metadata: any) => {
 		lastHeardMetadata = metadata;
 		currentMetadataSongKey = metadataSongKey(metadata);
 		const songChanged = applyMetadataPlayback(metadata);
@@ -560,7 +573,7 @@ export const initGoradioPlayer = (options = {}) => {
 			return;
 		}
 		streamMetadataQueueEl.innerHTML = icecastMetadataPlayer.metadataQueue.reduce(
-			(acc, { metadata, timestampOffset }) => {
+			(acc: string, { metadata, timestampOffset }: any) => {
 				const parsed = parseStreamMetadata(metadata);
 				if (metadataIsEmpty(parsed)) {
 					return acc;
@@ -603,7 +616,7 @@ export const initGoradioPlayer = (options = {}) => {
 	/**
 	 * Processes one metadata update from the stream player.
 	 */
-	const onMetadata = (metadata) => {
+	const onMetadata = (metadata: any) => {
 		metadata = parseStreamMetadata(metadata);
 		if (metadataIsEmpty(metadata)) {
 			return;
@@ -617,12 +630,12 @@ export const initGoradioPlayer = (options = {}) => {
 		commitHeardMetadata(metadata);
 	};
 
-	const elements = options.elements ?? {};
-	const endpoint =
+	const elements: Record<string, any> = options.elements ?? {};
+	const endpoint: any =
 		elements.endpoint ??
 		options.endpointElement ??
 		(typeof options.endpoint === "string" ? { addEventListener: () => {}, value: options.endpoint } : null);
-	const audioElement = elements.audio ?? options.audioElement;
+	const audioElement: HTMLAudioElement = elements.audio ?? options.audioElement;
 	if (!endpoint) {
 		throw new TypeError("GoradioPlayer requires an endpoint element or URL");
 	}
@@ -667,7 +680,7 @@ export const initGoradioPlayer = (options = {}) => {
 	let listeningStartedAt = 0;
 	let totalListeningMS = 0;
 
-	let streamSession = null;
+	let streamSession: any = null;
 	let startupHoldPending = false;
 	let startupHoldSince = 0;
 	let connectionRetryTimer = 0;
@@ -706,12 +719,12 @@ export const initGoradioPlayer = (options = {}) => {
 		}
 		try {
 			await icecastMetadataPlayer.detachAudioElement();
-		} catch {
+		} catch (error: any) {
 			// Player may already be detached during a failed reconnect.
 		}
 		try {
 			await icecastMetadataPlayer.stop();
-		} catch {
+		} catch (error: any) {
 			// Player may already be stopped after a failed fetch.
 		}
 	};
@@ -726,7 +739,7 @@ export const initGoradioPlayer = (options = {}) => {
 	/**
 	 * Displays the current reconnect status to the caller's UI.
 	 */
-	const showReconnecting = (detail) => {
+	const showReconnecting = (detail: any) => {
 		titleElement.textContent = "Reconnecting…";
 		bylineElement.textContent = detail ? String(detail) : "";
 	};
@@ -734,7 +747,7 @@ export const initGoradioPlayer = (options = {}) => {
 	/**
 	 * Fetches and applies the station's current playing snapshot.
 	 */
-	const resolveStreamSession = async (listenURL) => {
+	const resolveStreamSession = async (listenURL: any) => {
 		stationID = stationIDFromListen(listenURL);
 		const playingURL = playingURLFromListen(listenURL);
 		const fallback = {
@@ -758,7 +771,7 @@ export const initGoradioPlayer = (options = {}) => {
 				snapshot,
 				profile,
 			};
-		} catch {
+		} catch (error: any) {
 			return fallback;
 		}
 	};
@@ -766,7 +779,7 @@ export const initGoradioPlayer = (options = {}) => {
 	/**
 	 * Fetches and stores the station manifest from `/info`.
 	 */
-	const fetchStationManifest = async (listenURL) => {
+	const fetchStationManifest = async (listenURL: any) => {
 		const infoURL = stationInfoURLFromListen(listenURL);
 		if (!infoURL) {
 			stationManifest = null;
@@ -780,7 +793,7 @@ export const initGoradioPlayer = (options = {}) => {
 			}
 			stationManifest = await response.json();
 			return stationManifest;
-		} catch {
+		} catch (error: any) {
 			stationManifest = null;
 			return null;
 		}
@@ -808,7 +821,7 @@ export const initGoradioPlayer = (options = {}) => {
 	/**
 	 * Measures decoded startup data available to begin playback.
 	 */
-	const startupBufferAheadMS = (audio) => {
+	const startupBufferAheadMS = (audio: any) => {
 		if (!audio || audio.buffered.length === 0) {
 			return 0;
 		}
@@ -936,7 +949,7 @@ export const initGoradioPlayer = (options = {}) => {
 	/**
 	 * Schedules a reconnect after a stream failure.
 	 */
-	const scheduleConnectionRetry = (detail) => {
+	const scheduleConnectionRetry = (detail: any) => {
 		if (suppressConnectionRetry || reconnecting || connectionRetryTimer) {
 			return;
 		}
@@ -973,12 +986,12 @@ export const initGoradioPlayer = (options = {}) => {
 			beginStartupHold();
 			resetConnectionRetry();
 			restoreHeardDisplay();
-		} catch (err) {
+		} catch (error: any) {
 			startupHoldPending = false;
 			startupHoldSince = 0;
 			audioElement.muted = false;
 			updateStartupHoldUI();
-			if (err?.name === "NotAllowedError") {
+			if (error?.name === "NotAllowedError") {
 				titleElement.textContent = "Click to play";
 				bylineElement.textContent = "";
 				return;
@@ -1016,7 +1029,7 @@ export const initGoradioPlayer = (options = {}) => {
 		} else {
 			serverSnapshot = null;
 		}
-		icecastMetadataPlayer = new IcecastMetadataPlayer(endpoint.value, {
+		icecastMetadataPlayer = new (IcecastMetadataPlayer as any)(endpoint.value, {
 			audioElement,
 			onMetadata,
 			onMetadataEnqueue,
@@ -1046,7 +1059,7 @@ export const initGoradioPlayer = (options = {}) => {
 			onRetryTimeout: () => {
 				scheduleConnectionRetry("Connection lost");
 			},
-			onError: (message) => {
+			onError: (message: any) => {
 				metadataEl.innerHTML = message;
 			},
 		});
@@ -1209,7 +1222,7 @@ export const initGoradioPlayer = (options = {}) => {
 			readyState: audioElement.readyState,
 			currentTime: audioElement.currentTime,
 			bufferAheadMS: audioBufferAheadMS(audioElement),
-			buffered: [...Array(audioElement.buffered.length)].map((_, i) => [
+			buffered: [...Array(audioElement.buffered.length)].map((_: any, i: any) => [
 				audioElement.buffered.start(i),
 				audioElement.buffered.end(i),
 			]),
@@ -1283,7 +1296,7 @@ export const initGoradioPlayer = (options = {}) => {
 			metadataArtworkEl.hidden = true;
 			if (metadataArtworkURL) {
 				URL.revokeObjectURL(metadataArtworkURL);
-				metadataArtworkURL = undefined;
+				metadataArtworkURL = null;
 			}
 			suppressConnectionRetry = false;
 			progressElement.hidden = true;
@@ -1314,4 +1327,4 @@ export const initGoradioPlayer = (options = {}) => {
 	});
 
 	return playerAPI;
-};
+}

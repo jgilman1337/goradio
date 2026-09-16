@@ -12,14 +12,18 @@
  * @param {number} delay - Delay in milliseconds.
  * @returns {number} Browser timeout handle.
  */
-export const scheduleTimeout = (callback, delay) => setTimeout(callback, delay);
+export function scheduleTimeout(callback: () => void, delay: number): number {
+	return setTimeout(callback, delay);
+}
 
 /**
  * Cancels a previously scheduled timeout.
  *
  * @param {number} handle - Browser timeout handle.
  */
-export const cancelTimeout = (handle) => clearTimeout(handle);
+export function cancelTimeout(handle: number): void {
+	clearTimeout(handle);
+}
 
 /**
  * Schedules one callback on the next animation frame.
@@ -27,7 +31,9 @@ export const cancelTimeout = (handle) => clearTimeout(handle);
  * @param {(timestamp: number) => void} callback - Frame callback.
  * @returns {number} Browser animation-frame handle.
  */
-export const scheduleAnimationFrame = (callback) => requestAnimationFrame(callback);
+export function scheduleAnimationFrame(callback: FrameRequestCallback): number {
+	return requestAnimationFrame(callback);
+}
 
 /**
  * Repeatedly runs callback on animation frames.
@@ -35,11 +41,11 @@ export const scheduleAnimationFrame = (callback) => requestAnimationFrame(callba
  * @param {(timestamp: number) => void} callback - Frame callback.
  * @returns {() => void} Stops the animation loop.
  */
-export const startAnimationLoop = (callback) => {
+export function startAnimationLoop(callback: FrameRequestCallback): () => void {
 	let handle = 0;
 
 	// Schedule the next frame after each callback completes.
-	const frame = (timestamp) => {
+	const frame: FrameRequestCallback = (timestamp) => {
 		callback(timestamp);
 		handle = scheduleAnimationFrame(frame);
 	};
@@ -47,4 +53,4 @@ export const startAnimationLoop = (callback) => {
 
 	// Cancel the current frame when the session is disposed.
 	return () => cancelAnimationFrame(handle);
-};
+}

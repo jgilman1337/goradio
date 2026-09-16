@@ -8,21 +8,20 @@ import Player from "@/components/player/Player.svelte";
  * internal component tree.
  */
 export class GoradioPlayerElement extends HTMLElement {
+	/** Svelte component instance mounted into this custom element. */
 	private component: ReturnType<typeof mount> | null = null;
 
 	/**
 	 * Mounts the Svelte player when the element enters the document.
 	 */
 	connectedCallback(): void {
-		const stationID = window.location.pathname.match(
-			/^\/stations\/([^/]+)\/player\/?$/,
-		)?.[1];
+		// Derive the station endpoint when the element is used on a station page.
+		const stationID = window.location.pathname.match(/^\/stations\/([^/]+)\/player\/?$/)?.[1];
 		const endpoint =
 			this.getAttribute("endpoint") ??
-			(stationID
-				? `${window.location.origin}/stations/${stationID}/listen`
-				: "");
+			(stationID ? `${window.location.origin}/stations/${stationID}/listen` : "");
 
+		// Mount the reusable Svelte player into the custom-element host.
 		this.component = mount(Player as Component, {
 			target: this,
 			props: {

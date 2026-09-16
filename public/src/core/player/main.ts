@@ -1,4 +1,11 @@
-import { initGoradioPlayer } from "./session.js";
+import { initGoradioPlayer } from "./session";
+import type { PlayerOptions, PlayerSession, PlayerUpdate } from "./types";
+
+/** Options accepted by the public Goradio player wrapper. */
+export type { PlayerOptions };
+
+/** Station data emitted by the public Goradio player wrapper. */
+export type { PlayerUpdate as GoradioPlayerUpdate };
 
 /**
  * Public entry point for the Goradio listener player.
@@ -9,29 +16,40 @@ import { initGoradioPlayer } from "./session.js";
  * `endpoint` are required; all other presentation elements are optional.
  */
 export class GoradioPlayer {
-	constructor(options = {}) {
+	/** Options used to initialize the player session. */
+	readonly options: PlayerOptions;
+
+	/** Stateful playback session owned by this public wrapper. */
+	readonly session: PlayerSession;
+
+	/**
+	 * Creates a Goradio player backed by the Icecast metadata runtime.
+	 *
+	 * @param options - Stream endpoint, DOM bindings, and update callback.
+	 */
+	constructor(options: PlayerOptions = {}) {
 		// Initialize the player only after the module has loaded completely.
 		this.options = options;
 		this.session = initGoradioPlayer(options);
 	}
 
 	/** Returns the station ID derived from the configured stream URL. */
-	get stationID() {
+	get stationID(): string | null {
 		return this.session.stationID;
 	}
 
 	/** Returns the latest station manifest snapshot. */
-	get manifest() {
+	get manifest(): unknown {
 		return this.session.manifest;
 	}
 
 	/** Returns the latest `/playing` snapshot. */
-	get playing() {
+	get playing(): unknown {
 		return this.session.playing;
 	}
 
 	/** Refetches the station manifest and `/playing` snapshot. */
-	refetch() {
+	refetch(): ReturnType<PlayerSession["refetch"]> {
 		return this.session.refetch();
 	}
 }

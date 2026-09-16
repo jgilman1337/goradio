@@ -4,10 +4,12 @@
  * playback session state, so custom player shells can reuse them safely.
  */
 
+import type { PlayerSnapshot, PlayerSong } from "./types";
+
 /**
  * Formats seconds as a stream clock with tenths of a second.
  */
-export const formatStreamClock = (seconds) => {
+export function formatStreamClock(seconds: any) {
 	const total = Math.max(0, Number(seconds) || 0);
 	const hours = Math.floor(total / 3600);
 	const minutes = Math.floor((total % 3600) / 60);
@@ -16,12 +18,12 @@ export const formatStreamClock = (seconds) => {
 		return `${String(hours).padStart(2, "0")}:${String(minutes).padStart(2, "0")}:${secs}`;
 	}
 	return `${String(minutes).padStart(2, "0")}:${secs}`;
-};
+}
 
 /**
  * Formats a millisecond lag value as seconds for display.
  */
-export const formatLagSeconds = (milliseconds) => `${(Math.max(0, Number(milliseconds) || 0) / 1000).toFixed(1)}s`;
+export const formatLagSeconds = (milliseconds: any) => `${(Math.max(0, Number(milliseconds) || 0) / 1000).toFixed(1)}s`;
 
 /**
  * Formats the listener's elapsed clock using stream-clock formatting.
@@ -31,30 +33,30 @@ export const formatListeningClock = formatStreamClock;
 /**
  * Formats a track position in seconds as MM:SS.
  */
-export const formatTrackTime = (seconds) => {
+export function formatTrackTime(seconds: any) {
 	const total = Math.max(0, Math.floor(Number(seconds) || 0));
 	const minutes = Math.floor(total / 60);
 	const remaining = String(total % 60).padStart(2, "0");
 	return `${minutes}:${remaining}`;
-};
+}
 
 /**
  * Serializes metadata with stable, alphabetic key ordering.
  */
-export const formatMetadata = (metadata) => {
-	const ordered = {};
+export function formatMetadata(metadata: any) {
+	const ordered: Record<string, any> = {};
 	for (const key of Object.keys(metadata || {}).sort()) {
 		ordered[key] = metadata[key];
 	}
 	return JSON.stringify(ordered, null, 1)
 		.replace(/\{\n|\n\}/g, "")
 		.replace(/^ "|\n "/g, '\n"');
-};
+}
 
 /**
  * Reports whether metadata resembles an ICY metadata block.
  */
-export const metadataLooksLikeIcyBlock = (metadata) =>
+export const metadataLooksLikeIcyBlock = (metadata: any) =>
 	Boolean(
 		metadata &&
 		(metadata.StreamTitle ||
@@ -68,7 +70,7 @@ export const metadataLooksLikeIcyBlock = (metadata) =>
 /**
  * Converts scalar or single-item array values into finite numbers.
  */
-export const metadataNumber = (value) => {
+export const metadataNumber = (value: any): number | null => {
 	if (Array.isArray(value)) {
 		return metadataNumber(value[0]);
 	}
@@ -79,7 +81,7 @@ export const metadataNumber = (value) => {
 /**
  * Returns the most specific stable key available for metadata.
  */
-export const metadataSongKey = (metadata) =>
+export const metadataSongKey = (metadata: any) =>
 	metadata?.PATH ||
 	metadata?.path ||
 	metadata?.FILENAME ||
@@ -90,13 +92,13 @@ export const metadataSongKey = (metadata) =>
 /**
  * Returns the artist/title key used to detect display changes.
  */
-export const metadataDisplayKey = (metadata) =>
+export const metadataDisplayKey = (metadata: any) =>
 	[metadata?.ARTIST || metadata?.artist, metadata?.TITLE || metadata?.title].filter(Boolean).join("\0");
 
 /**
  * Reports whether stream metadata identifies the supplied song.
  */
-export const metadataMatchesSong = (song, metadata) => {
+export function metadataMatchesSong(song: any, metadata: any) {
 	if (!song || !metadata) {
 		return false;
 	}
@@ -123,12 +125,12 @@ export const metadataMatchesSong = (song, metadata) => {
 		}
 	}
 	return playingSongKey(song) === metadataSongKey(metadata);
-};
+}
 
 /**
  * Splits a conventional `artist - title` stream title.
  */
-export const splitStreamTitle = (streamTitle) => {
+export function splitStreamTitle(streamTitle: any) {
 	if (typeof streamTitle !== "string" || streamTitle.includes("='")) {
 		return null;
 	}
@@ -140,12 +142,12 @@ export const splitStreamTitle = (streamTitle) => {
 		ARTIST: streamTitle.slice(0, sep).trim(),
 		TITLE: streamTitle.slice(sep + 3).trim(),
 	};
-};
+}
 
 /**
  * Returns the best display title from metadata.
  */
-export const metadataTitle = (metadata) => {
+export function metadataTitle(metadata: any) {
 	if (metadata?.TITLE || metadata?.title) {
 		return metadata.TITLE || metadata.title;
 	}
@@ -154,26 +156,26 @@ export const metadataTitle = (metadata) => {
 		return split.TITLE;
 	}
 	return "Nothing playing";
-};
+}
 
 /**
  * Returns the artist and album display byline from metadata.
  */
-export const metadataByline = (metadata) => {
+export function metadataByline(metadata: any) {
 	const artist = metadata?.ARTIST || metadata?.artist || splitStreamTitle(metadata?.StreamTitle)?.ARTIST;
 	const album = metadata?.ALBUM || metadata?.album;
 	return [artist, album].filter(Boolean).join(" — ");
-};
+}
 
 /**
  * Converts a server playing snapshot into stream metadata.
  */
-export const metadataFromPlayingSnapshot = (snapshot) => {
+export function metadataFromPlayingSnapshot(snapshot: any) {
 	const song = snapshot?.current;
 	if (!song) {
 		return null;
 	}
-	const metadata = {
+	const metadata: Record<string, any> = {
 		TITLE: song.title,
 		ARTIST: song.artist,
 		ALBUM: song.album,
@@ -189,12 +191,12 @@ export const metadataFromPlayingSnapshot = (snapshot) => {
 		metadata.POSITION = positionMS;
 	}
 	return metadata;
-};
+}
 
 /**
  * Derives codec and player options from a playing snapshot.
  */
-export const streamProfileFromSnapshot = (snapshot) => {
+export function streamProfileFromSnapshot(snapshot: any) {
 	const mimeType = snapshot?.current?.mime_type || "";
 	const isOgg = mimeType.includes("ogg");
 	return {
@@ -204,12 +206,12 @@ export const streamProfileFromSnapshot = (snapshot) => {
 		needsStartupHold: isOgg,
 		playerOptions: isOgg ? { metadataTypes: ["icy"], playbackMethod: "html5" } : { metadataTypes: ["icy"] },
 	};
-};
+}
 
 /**
  * Derives a `/playing` URL from a `/listen` URL.
  */
-export const playingURLFromListen = (endpoint) => {
+export function playingURLFromListen(endpoint: any) {
 	try {
 		const url = new URL(endpoint, window.location.href);
 		if (!url.pathname.endsWith("/listen")) {
@@ -220,12 +222,12 @@ export const playingURLFromListen = (endpoint) => {
 	} catch {
 		return null;
 	}
-};
+}
 
 /**
  * Derives the station ID from a `/stations/{id}/listen` URL.
  */
-export const stationIDFromListen = (endpoint) => {
+export function stationIDFromListen(endpoint: any) {
 	try {
 		const url = new URL(endpoint, window.location.href);
 		const match = url.pathname.match(/\/stations\/([^/]+)\/listen\/?$/);
@@ -233,12 +235,12 @@ export const stationIDFromListen = (endpoint) => {
 	} catch {
 		return null;
 	}
-};
+}
 
 /**
  * Derives a station `/info` URL from a `/listen` URL.
  */
-export const stationInfoURLFromListen = (endpoint) => {
+export function stationInfoURLFromListen(endpoint: any) {
 	try {
 		const url = new URL(endpoint, window.location.href);
 		if (!url.pathname.endsWith("/listen")) {
@@ -249,32 +251,32 @@ export const stationInfoURLFromListen = (endpoint) => {
 	} catch {
 		return null;
 	}
-};
+}
 
 /**
  * Decodes base64 artwork data into bytes.
  */
-export const bytesFromArtworkData = (data) => {
+export function bytesFromArtworkData(data: any) {
 	if (typeof data !== "string" || data === "") {
 		return null;
 	}
 	const binary = atob(data);
-	return Uint8Array.from(binary, (char) => char.charCodeAt(0));
-};
+	return Uint8Array.from(binary, (char: any) => char.charCodeAt(0));
+}
 
 /**
  * Returns the most specific stable key available for a song.
  */
-export const playingSongKey = (song) =>
+export const playingSongKey = (song: any) =>
 	song?.path || song?.filename || [song?.artist, song?.title].filter(Boolean).join("\0");
 
 /** Parses an ICY key/value payload embedded in a metadata string. */
-const parseIcyKeyValuePayload = (text) => {
+const parseIcyKeyValuePayload = (text: any) => {
 	if (typeof text !== "string" || !text.includes("='")) {
 		return null;
 	}
-	const parsed = {};
-	for (const match of text.matchAll(/([A-Z_]+)='([^']*)'/g)) {
+	const parsed: Record<string, any> = {};
+	for (const match of (text as any).matchAll(/([A-Z_]+)='([^']*)'/g)) {
 		parsed[match[1]] = match[2];
 	}
 	return Object.keys(parsed).length > 0 ? parsed : null;
@@ -283,7 +285,7 @@ const parseIcyKeyValuePayload = (text) => {
 /**
  * Normalizes ICY, JSON, and project metadata into one object.
  */
-export const parseStreamMetadata = (metadata) => {
+export function parseStreamMetadata(metadata: any) {
 	if (!metadata || typeof metadata !== "object") {
 		return metadata;
 	}
@@ -321,30 +323,31 @@ export const parseStreamMetadata = (metadata) => {
 		}
 	}
 	return out;
-};
+}
 
 /**
  * Creates a data URL for artwork embedded in a song object.
  */
-export const artworkSource = (artwork) => {
+export function artworkSource(artwork: any) {
 	if (!artwork?.data) {
 		return "";
 	}
 	return `data:${artwork.mime_type || "image/jpeg"};base64,${artwork.data}`;
-};
+}
 
 /**
  * Reports whether metadata contains no usable values.
  */
-export const metadataIsEmpty = (metadata) => !metadata || (Object.keys(metadata).length === 0 && !metadata.StreamTitle);
+export const metadataIsEmpty = (metadata: any) =>
+	!metadata || (Object.keys(metadata).length === 0 && !metadata.StreamTitle);
 
 /**
  * Returns decoded audio buffered ahead of the current position.
  */
-export const audioBufferAheadMS = (audio) => {
+export function audioBufferAheadMS(audio: any) {
 	if (!audio || audio.buffered.length === 0) {
 		return 0;
 	}
 	const end = audio.buffered.end(audio.buffered.length - 1);
 	return Math.max(0, (end - audio.currentTime) * 1000);
-};
+}

@@ -14,7 +14,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/jgilman1337/goradio/internal/args"
 	"github.com/jgilman1337/goradio/internal/http"
-	statichttp "github.com/jgilman1337/goradio/internal/http/static"
+	"github.com/jgilman1337/goradio/internal/http/middleware"
 	"github.com/jgilman1337/goradio/internal/http/stations"
 	stationhttp "github.com/jgilman1337/goradio/internal/http/stations/station"
 	"github.com/jgilman1337/goradio/internal/logger"
@@ -67,7 +67,7 @@ func main() {
 
 	// Register public assets after API routes so the catch-all route does not
 	// intercept station endpoints.
-	statichttp.New(log).RegisterRoutes(router)
+	middleware.NewStaticHandler(log).RegisterStaticRoutes(router)
 
 	// Create the HTTP server.
 	listenAddress := fmt.Sprintf("%s:%d", opts.ListenAddr, opts.ListenPort)
