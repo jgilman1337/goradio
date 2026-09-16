@@ -25,6 +25,8 @@
 <style>
 	.identity {
 		min-width: 0;
+		max-width: 100%;
+		overflow: hidden;
 		margin-bottom: 2.25rem;
 	}
 

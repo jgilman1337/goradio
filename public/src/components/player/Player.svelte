@@ -174,6 +174,12 @@
 		box-sizing: border-box;
 	}
 
+	:global(goradio-player) {
+		display: block;
+		width: 100%;
+		max-width: 36rem;
+	}
+
 	.audio-player {
 		display: none;
 	}
@@ -181,10 +187,12 @@
 	.player {
 		min-width: 0;
 		width: min(100%, 36rem);
+		max-width: 100%;
 		margin: 0 auto;
 		padding: 2rem 1.25rem 3rem;
 		border-radius: 1.5rem;
 		background: var(--player-panel);
+		overflow: hidden;
 	}
 
 	.cover-wrapper {
