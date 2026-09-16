@@ -170,8 +170,9 @@ func TestServePlayingUnknownStation(t *testing.T) {
 	}
 }
 
-// TestServePlayingUnknownStreamRejectsMissingMount returns 400 for ?stream=.
-func TestServePlayingUnknownStreamRejectsMissingMount(t *testing.T) {
+// TestServePlayingIgnoresStreamSelector returns the station snapshot regardless
+// of a ?stream= query parameter.
+func TestServePlayingIgnoresStreamSelector(t *testing.T) {
 	store := station.NewStore()
 	const stationID = "playing-stream-test"
 	t.Cleanup(func() { store.Remove(stationID) })
@@ -193,8 +194,8 @@ func TestServePlayingUnknownStreamRejectsMissingMount(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/stations/"+stationID+"/playing?stream=nope", nil)
 	rec := httptest.NewRecorder()
 	router.ServeHTTP(rec, req)
-	if rec.Code != http.StatusBadRequest {
-		t.Fatalf("status = %d, want 400", rec.Code)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
 	}
 }
 

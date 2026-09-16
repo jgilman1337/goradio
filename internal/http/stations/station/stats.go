@@ -279,7 +279,7 @@ func icecastSnapshot(current *station.Station, r *http.Request) icecastView {
 		view.Listeners = current.ListenerCount()
 		view.PeakListeners = current.PeakListenerCount()
 	}
-	playing := NewPlayingResponse(current, streamName)
+	playing := NewPlayingResponse(current)
 	if !playing.Playing {
 		view.Status = 0
 	}

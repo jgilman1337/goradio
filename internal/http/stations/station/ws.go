@@ -166,5 +166,5 @@ func (h *Handler) ServePlayingWS(w http.ResponseWriter, r *http.Request) {
 // writePlaying encodes the current now-playing snapshot as a JSON text frame.
 func writePlaying(conn *websocket.Conn, current *station.Station, streamName string) error {
 	_ = conn.SetWriteDeadline(time.Now().Add(wsWriteTimeout))
-	return conn.WriteJSON(NewPlayingResponse(current, streamName))
+	return conn.WriteJSON(NewPlayingResponse(current))
 }
