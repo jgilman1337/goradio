@@ -160,6 +160,9 @@
 	}
 
 	:global(body) {
+		display: grid;
+		place-items: center;
+		min-height: 100vh;
 		max-width: 36rem;
 		margin: 0 auto;
 		padding: 2rem 1.25rem 3rem;
@@ -177,6 +180,11 @@
 
 	.player {
 		min-width: 0;
+		width: min(100%, 36rem);
+		margin: 0 auto;
+		padding: 2rem 1.25rem 3rem;
+		border-radius: 1.5rem;
+		background: var(--player-panel);
 	}
 
 	.cover-wrapper {
