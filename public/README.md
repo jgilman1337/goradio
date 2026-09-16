@@ -110,3 +110,28 @@ Build the embedded assets with:
 bun install
 bun run build
 ```
+
+## Development hot reload
+
+Run the Go server normally, then start Vite in a second terminal:
+
+```bash
+# terminal 1
+go run ./cmd --stations-root demo --listen-port 9999
+
+# terminal 2
+cd public
+bun run dev
+```
+
+Open the Vite development page for a station:
+
+```text
+http://localhost:5173/src/pages/station/player-svelte/index.html?station=lithu
+```
+
+Vite serves the Svelte source files and provides HMR. Requests to
+`/stations/*` are proxied to the Go server, so station API and stream
+endpoints continue to work. The Go-served `/stations/{id}/player` route still
+uses the embedded production bundle and is intended for production-like
+testing.

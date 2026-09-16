@@ -15,9 +15,14 @@ export class GoradioPlayerElement extends HTMLElement {
 	 * Mounts the Svelte player when the element enters the document.
 	 */
 	connectedCallback(): void {
-		// Derive the station endpoint when the element is used on a station page.
-		const stationID = window.location.pathname.match(/^\/stations\/([^/]+)\/player\/?$/)?.[1];
+		// Allow station pages and the Vite development page to provide the
+		// station through an attribute, route, or query parameter.
+		const stationID =
+			this.getAttribute("station-id") ??
+			window.location.pathname.match(/^\/stations\/([^/]+)\/player\/?$/)?.[1] ??
+			new URLSearchParams(window.location.search).get("station");
 		const endpoint =
+			this.getAttribute("stream") ??
 			this.getAttribute("endpoint") ??
 			(stationID ? `${window.location.origin}/stations/${stationID}/listen` : "");
 
