@@ -16,6 +16,7 @@ import (
 	"github.com/jgilman1337/goradio/internal/http"
 	statichttp "github.com/jgilman1337/goradio/internal/http/static"
 	"github.com/jgilman1337/goradio/internal/http/stations"
+	stationhttp "github.com/jgilman1337/goradio/internal/http/stations/station"
 	"github.com/jgilman1337/goradio/internal/logger"
 	"github.com/jgilman1337/goradio/internal/station"
 )
@@ -55,10 +56,13 @@ func main() {
 	router.Use(http.AccessLogger)
 	router.Use(http.CORS)
 
-	// Create the handlers for the stations.
-	stationHandler := stations.New(station.NewStore(), log)
+	// Create the handlers for station listings and individual stations.
+	stationStore := station.NewStore()
+	stationsHandler := stations.New(stationStore)
+	stationHandler := stationhttp.New(stationStore, log)
 
 	// Register station routes through their respective handlers.
+	stationsHandler.RegisterRoutes(router)
 	stationHandler.RegisterRoutes(router)
 
 	// Register public assets after API routes so the catch-all route does not

@@ -5,7 +5,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/jgilman1337/goradio/internal/http/stations"
+	stationhttp "github.com/jgilman1337/goradio/internal/http/stations/station"
 	"github.com/jgilman1337/goradio/internal/station"
 	"github.com/jgilman1337/goradio/pkg/stream"
 )
@@ -25,7 +25,7 @@ func TestServeListenIgnoresCORSPreflight(t *testing.T) {
 		t.Fatal("failed to add station")
 	}
 
-	handler := stations.New(store, nil)
+	handler := stationhttp.New(store, nil)
 	request := httptest.NewRequest(
 		http.MethodOptions,
 		"/stations/"+stationID+"/listen",
@@ -64,7 +64,7 @@ func TestServeListenUnknownStreamRejectsMissingMount(t *testing.T) {
 		t.Fatal("failed to add station")
 	}
 
-	handler := stations.New(store, nil)
+	handler := stationhttp.New(store, nil)
 	request := httptest.NewRequest(
 		http.MethodGet,
 		"/stations/"+stationID+"/listen?stream=nope",

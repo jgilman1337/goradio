@@ -9,7 +9,7 @@ import (
 	"testing"
 
 	"github.com/go-chi/chi/v5"
-	"github.com/jgilman1337/goradio/internal/http/stations"
+	stationhttp "github.com/jgilman1337/goradio/internal/http/stations/station"
 	"github.com/jgilman1337/goradio/internal/player"
 	"github.com/jgilman1337/goradio/internal/queue"
 	"github.com/jgilman1337/goradio/internal/station"
@@ -56,7 +56,7 @@ func TestServeDownloadSongServesLibraryFileAsAttachment(t *testing.T) {
 func TestServeDownloadSongMissingStatesReturns404(t *testing.T) {
 	t.Run("unknown station", func(t *testing.T) {
 		router := chi.NewRouter()
-		stations.New(station.NewStore(), nil).RegisterRoutes(router)
+		stationhttp.New(station.NewStore(), nil).RegisterRoutes(router)
 		rec := serve(t, router, "/stations/missing/download")
 		if rec.Code != http.StatusNotFound {
 			t.Fatalf("status = %d, want 404", rec.Code)
@@ -75,7 +75,7 @@ func TestServeDownloadSongMissingStatesReturns404(t *testing.T) {
 			t.Fatal("store rejected test station")
 		}
 		router := chi.NewRouter()
-		stations.New(store, nil).RegisterRoutes(router)
+		stationhttp.New(store, nil).RegisterRoutes(router)
 		rec := serve(t, router, "/stations/"+stationID+"/download")
 		if rec.Code != http.StatusNotFound {
 			t.Fatalf("status = %d, want 404", rec.Code)
@@ -148,6 +148,6 @@ func downloadRouter(t *testing.T, song *queue.Song) (http.Handler, string) {
 	}
 
 	router := chi.NewRouter()
-	stations.New(store, nil).RegisterRoutes(router)
+	stationhttp.New(store, nil).RegisterRoutes(router)
 	return router, stationID
 }

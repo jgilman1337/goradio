@@ -9,7 +9,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/gorilla/websocket"
-	"github.com/jgilman1337/goradio/internal/http/stations"
+	stationhttp "github.com/jgilman1337/goradio/internal/http/stations/station"
 	"github.com/jgilman1337/goradio/internal/player"
 	"github.com/jgilman1337/goradio/internal/queue"
 	"github.com/jgilman1337/goradio/internal/station"
@@ -19,7 +19,7 @@ import (
 // TestServePlayingWSUnknownStation returns HTTP 404 before upgrading.
 func TestServePlayingWSUnknownStation(t *testing.T) {
 	router := chi.NewRouter()
-	stations.New(station.NewStore(), nil).RegisterRoutes(router)
+	stationhttp.New(station.NewStore(), nil).RegisterRoutes(router)
 
 	req := httptest.NewRequest(http.MethodGet, "/stations/missing/ws", nil)
 	rec := httptest.NewRecorder()
@@ -41,7 +41,7 @@ func TestServePlayingWSPushesSnapshotAndUpdates(t *testing.T) {
 	}
 
 	router := chi.NewRouter()
-	stations.New(store, nil).RegisterRoutes(router)
+	stationhttp.New(store, nil).RegisterRoutes(router)
 	server := httptest.NewServer(router)
 	t.Cleanup(server.Close)
 
@@ -52,7 +52,7 @@ func TestServePlayingWSPushesSnapshotAndUpdates(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = conn.Close() })
 
-	var first stations.PlayingResponse
+	var first stationhttp.PlayingResponse
 	if err := conn.ReadJSON(&first); err != nil {
 		t.Fatalf("first snapshot: %v", err)
 	}
@@ -75,7 +75,7 @@ func TestServePlayingWSPushesSnapshotAndUpdates(t *testing.T) {
 	current.NotifyPlaying()
 
 	_ = conn.SetReadDeadline(time.Now().Add(2 * time.Second))
-	var second stations.PlayingResponse
+	var second stationhttp.PlayingResponse
 	if err := conn.ReadJSON(&second); err != nil {
 		t.Fatalf("update snapshot: %v", err)
 	}
@@ -102,7 +102,7 @@ func TestServePlayingWSDoesNotRegisterListener(t *testing.T) {
 	}
 
 	router := chi.NewRouter()
-	stations.New(store, nil).RegisterRoutes(router)
+	stationhttp.New(store, nil).RegisterRoutes(router)
 	server := httptest.NewServer(router)
 	t.Cleanup(server.Close)
 
@@ -113,7 +113,7 @@ func TestServePlayingWSDoesNotRegisterListener(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = conn.Close() })
 
-	var got stations.PlayingResponse
+	var got stationhttp.PlayingResponse
 	if err := conn.ReadJSON(&got); err != nil {
 		t.Fatalf("snapshot: %v", err)
 	}
@@ -159,7 +159,7 @@ func TestServePlayingWSCaughtUpRepliesSnapshot(t *testing.T) {
 	}
 
 	router := chi.NewRouter()
-	stations.New(store, nil).RegisterRoutes(router)
+	stationhttp.New(store, nil).RegisterRoutes(router)
 	server := httptest.NewServer(router)
 	t.Cleanup(server.Close)
 
@@ -170,7 +170,7 @@ func TestServePlayingWSCaughtUpRepliesSnapshot(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = conn.Close() })
 
-	var first stations.PlayingResponse
+	var first stationhttp.PlayingResponse
 	if err := conn.ReadJSON(&first); err != nil {
 		t.Fatalf("first snapshot: %v", err)
 	}
@@ -180,7 +180,7 @@ func TestServePlayingWSCaughtUpRepliesSnapshot(t *testing.T) {
 	}
 
 	_ = conn.SetReadDeadline(time.Now().Add(2 * time.Second))
-	var reply stations.PlayingResponse
+	var reply stationhttp.PlayingResponse
 	if err := conn.ReadJSON(&reply); err != nil {
 		t.Fatalf("caught_up snapshot: %v", err)
 	}

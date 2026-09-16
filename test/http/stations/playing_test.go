@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
-	"github.com/jgilman1337/goradio/internal/http/stations"
+	stationhttp "github.com/jgilman1337/goradio/internal/http/stations/station"
 	"github.com/jgilman1337/goradio/internal/player"
 	"github.com/jgilman1337/goradio/internal/queue"
 	"github.com/jgilman1337/goradio/internal/station"
@@ -86,7 +86,7 @@ func TestServePlayingUsesTrimmedDurationAndQueues(t *testing.T) {
 	}
 
 	router := chi.NewRouter()
-	stations.New(store, nil).RegisterRoutes(router)
+	stationhttp.New(store, nil).RegisterRoutes(router)
 
 	req := httptest.NewRequest(http.MethodGet, "/stations/"+stationID+"/playing", nil)
 	rec := httptest.NewRecorder()
@@ -96,7 +96,7 @@ func TestServePlayingUsesTrimmedDurationAndQueues(t *testing.T) {
 		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
 	}
 
-	var got stations.PlayingResponse
+	var got stationhttp.PlayingResponse
 	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
 		t.Fatalf("decode: %v", err)
 	}
@@ -160,7 +160,7 @@ func TestServePlayingUsesTrimmedDurationAndQueues(t *testing.T) {
 // TestServePlayingUnknownStation returns 404 for an unknown station ID.
 func TestServePlayingUnknownStation(t *testing.T) {
 	router := chi.NewRouter()
-	stations.New(station.NewStore(), nil).RegisterRoutes(router)
+	stationhttp.New(station.NewStore(), nil).RegisterRoutes(router)
 
 	req := httptest.NewRequest(http.MethodGet, "/stations/missing/playing", nil)
 	rec := httptest.NewRecorder()
@@ -189,7 +189,7 @@ func TestServePlayingUnknownStreamRejectsMissingMount(t *testing.T) {
 	}
 
 	router := chi.NewRouter()
-	stations.New(store, nil).RegisterRoutes(router)
+	stationhttp.New(store, nil).RegisterRoutes(router)
 	req := httptest.NewRequest(http.MethodGet, "/stations/"+stationID+"/playing?stream=nope", nil)
 	rec := httptest.NewRecorder()
 	router.ServeHTTP(rec, req)
@@ -221,7 +221,7 @@ func TestServePlayingDurationStaysFlatWithoutPublishedAudio(t *testing.T) {
 	}
 
 	router := chi.NewRouter()
-	stations.New(store, nil).RegisterRoutes(router)
+	stationhttp.New(store, nil).RegisterRoutes(router)
 
 	first := getPlaying(t, router, stationID)
 	if !first.Playing {
@@ -287,7 +287,7 @@ func TestServePlayingPositionInterpolatesDuringWirePace(t *testing.T) {
 	}
 
 	router := chi.NewRouter()
-	stations.New(store, nil).RegisterRoutes(router)
+	stationhttp.New(store, nil).RegisterRoutes(router)
 
 	current.Playhead.AdvancePublished(time.Second, time.Second)
 	mid := getPlaying(t, router, stationID)
@@ -306,7 +306,7 @@ func TestServePlayingPositionInterpolatesDuringWirePace(t *testing.T) {
 }
 
 // getPlaying issues GET /playing and decodes the JSON snapshot.
-func getPlaying(t *testing.T, router chi.Router, stationID string) stations.PlayingResponse {
+func getPlaying(t *testing.T, router chi.Router, stationID string) stationhttp.PlayingResponse {
 	t.Helper()
 	req := httptest.NewRequest(http.MethodGet, "/stations/"+stationID+"/playing", nil)
 	rec := httptest.NewRecorder()
@@ -314,7 +314,7 @@ func getPlaying(t *testing.T, router chi.Router, stationID string) stations.Play
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
 	}
-	var got stations.PlayingResponse
+	var got stationhttp.PlayingResponse
 	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
 		t.Fatalf("decode: %v", err)
 	}

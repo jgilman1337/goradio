@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
-	"github.com/jgilman1337/goradio/internal/http/stations"
+	stationhttp "github.com/jgilman1337/goradio/internal/http/stations/station"
 	"github.com/jgilman1337/goradio/internal/player"
 	"github.com/jgilman1337/goradio/internal/queue"
 	"github.com/jgilman1337/goradio/internal/station"
@@ -53,7 +53,7 @@ func TestIcecastStatusEndpoints(t *testing.T) {
 	}
 
 	router := chi.NewRouter()
-	stations.New(store, nil).RegisterRoutes(router)
+	stationhttp.New(store, nil).RegisterRoutes(router)
 
 	t.Run("7.html", func(t *testing.T) {
 		rec := serve(t, router, "/stations/"+stationID+"/7.html")
