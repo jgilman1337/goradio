@@ -146,6 +146,7 @@ export function initGoradioPlayer(options: PlayerOptions = {}): PlayerSession {
 	let metadataArtworkURL: string | null;
 	let displayedArtworkKey = "";
 	let playingArtworkEndpoint = "";
+	let artworkRequestGeneration = 0;
 	let trackDurationMS = 0;
 	let trackAnchorMS = 0;
 	let trackClockStartedAt = 0;
@@ -405,12 +406,20 @@ export function initGoradioPlayer(options: PlayerOptions = {}): PlayerSession {
 		if (!playingURL) {
 			return;
 		}
+		const requestGeneration = ++artworkRequestGeneration;
+		const requestedSongKey = metadataSongKey(metadata);
 		try {
 			const response = await fetch(playingURL, { cache: "no-store" });
 			if (!response.ok) {
 				return;
 			}
 			const snapshot = await response.json();
+			if (
+				requestGeneration !== artworkRequestGeneration ||
+				(requestedSongKey && requestedSongKey !== currentMetadataSongKey)
+			) {
+				return;
+			}
 			if (streamSession) {
 				streamSession.snapshot = snapshot;
 			}
@@ -1465,6 +1474,7 @@ export function initGoradioPlayer(options: PlayerOptions = {}): PlayerSession {
 				suppressConnectionRetry = true;
 				cancelConnectionRetry();
 				resetConnectionRetry();
+				artworkRequestGeneration++;
 				await stopIcecastMetadataPlayer();
 				displayedArtworkKey = "";
 				startPlayingArtwork(endpoint.value);
@@ -1628,6 +1638,7 @@ export function initGoradioPlayer(options: PlayerOptions = {}): PlayerSession {
 				return;
 			}
 			destroyed = true;
+			artworkRequestGeneration++;
 			started = false;
 			cancelConnectionRetry();
 			stopAnimationLoop();
