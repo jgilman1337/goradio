@@ -299,59 +299,60 @@ func applyDefaults(manifest *Manifest) error {
 		return err
 	}
 
+	// Create the fallback artwork configuration when the manifest omits it.
+	if manifest.Artwork == nil {
+		manifest.Artwork = &Artwork{}
+	}
+
 	// Apply the defaults for the artwork.
-	// Artwork is required so the nil check is mainly for correctness.
-	if manifest.Artwork != nil {
-		//Set the default width and height.
-		if manifest.Artwork.Width == 0 {
-			manifest.Artwork.Width = defaultWH
-		} else if manifest.Artwork.Width < 0 {
-			return fmt.Errorf("station: artwork width must not be negative")
-		}
-		if manifest.Artwork.Height == 0 {
-			manifest.Artwork.Height = defaultWH
-		} else if manifest.Artwork.Height < 0 {
-			return fmt.Errorf("station: artwork height must not be negative")
-		}
+	// Set the default width and height.
+	if manifest.Artwork.Width == 0 {
+		manifest.Artwork.Width = defaultWH
+	} else if manifest.Artwork.Width < 0 {
+		return fmt.Errorf("station: artwork width must not be negative")
+	}
+	if manifest.Artwork.Height == 0 {
+		manifest.Artwork.Height = defaultWH
+	} else if manifest.Artwork.Height < 0 {
+		return fmt.Errorf("station: artwork height must not be negative")
+	}
 
-		// Apply the fallback artwork.
-		if manifest.Artwork.FallbackPath != "" {
-			format, err := imagemagick.FormatFromFilename(manifest.Artwork.FallbackPath)
-			if err != nil {
-				return err
-			}
-
-			fallbackBytes, err := imagemagick.Convert(
-				manifest.Artwork.FallbackPath,
-				format,
-				manifest.Artwork.Width,
-				manifest.Artwork.Height,
-			)
-			if err != nil {
-				return err
-			}
-
-			manifest.Artwork.Data = fallbackBytes
-			manifest.Artwork.MimeType = format.MimeType()
-		} else {
-			// Get a single character from the display name.
-			displayName := []rune(manifest.DisplayName)
-			if len(displayName) == 0 {
-				return fmt.Errorf("station: display name must not be empty")
-			}
-
-			// Generate a wordmark instead.
-			opts := imagemagick.DefaultGenerateWordmarkOptions()
-			opts.SquareSize = max(manifest.Artwork.Width, manifest.Artwork.Height)
-			wordmark, err := imagemagick.GenerateWordmark(string(displayName[0]), opts)
-			if err != nil {
-				return err
-			}
-
-			manifest.Artwork.Data = wordmark
-			manifest.Artwork.MimeType = opts.Format.MimeType()
+	// Apply the fallback artwork.
+	if manifest.Artwork.FallbackPath != "" {
+		format, err := imagemagick.FormatFromFilename(manifest.Artwork.FallbackPath)
+		if err != nil {
+			return err
 		}
 
+		fallbackBytes, err := imagemagick.Convert(
+			manifest.Artwork.FallbackPath,
+			format,
+			manifest.Artwork.Width,
+			manifest.Artwork.Height,
+		)
+		if err != nil {
+			return err
+		}
+
+		manifest.Artwork.Data = fallbackBytes
+		manifest.Artwork.MimeType = format.MimeType()
+	} else {
+		// Get a single character from the display name.
+		displayName := []rune(manifest.DisplayName)
+		if len(displayName) == 0 {
+			return fmt.Errorf("station: display name must not be empty")
+		}
+
+		// Generate a wordmark instead.
+		opts := imagemagick.DefaultGenerateWordmarkOptions()
+		opts.SquareSize = max(manifest.Artwork.Width, manifest.Artwork.Height)
+		wordmark, err := imagemagick.GenerateWordmark(string(displayName[0]), opts)
+		if err != nil {
+			return err
+		}
+
+		manifest.Artwork.Data = wordmark
+		manifest.Artwork.MimeType = opts.Format.MimeType()
 	}
 
 	return nil

@@ -4,6 +4,7 @@
 	"type": "module",
 	"scripts": {
 		"build": "vite build",
+		"build:watch": "vite build --watch",
 		"dev": "vite --host localhost",
 		"check:svelte": "svelte-check --tsconfig ./tsconfig.json",
 		"lint": "eslint . --report-unused-disable-directives --max-warnings 0",
