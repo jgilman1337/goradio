@@ -1,0 +1,13 @@
+--- a/src/main.ts
++++ b/src/main.ts
+@@ -1,2 +1,8 @@
+-/** Register the framework-independent custom element. */
+-import "@/components/player";
++/** Load the server-provided SDK before registering the custom element. */
++const sdkURL = "/static/assets/player-sdk.js";
++await import(/* @vite-ignore */ sdkURL);
++
++/** Register the custom player presentation after the SDK is available. */
++await import("@/player_ui");
++
++export {};

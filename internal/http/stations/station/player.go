@@ -59,6 +59,14 @@ func (h *Handler) ServeStationPlayer(writer http.ResponseWriter, request *http.R
 	// Fall back to the embedded player when the configured custom entrypoint
 	// has not been built or is otherwise unavailable.
 	if _, err := os.Stat(filepath.Join(current.Manifest.PlayerUi.RootDir, indexName)); err != nil {
+		// Warn when the configured station UI cannot be served.
+		h.logger.Warn(
+			"station player UI unavailable; using embedded player",
+			"station_id", current.Manifest.ID,
+			"root_dir", current.Manifest.PlayerUi.RootDir,
+			"index_name", indexName,
+			"error", err,
+		)
 		ServePlayer(writer, request)
 		return
 	}

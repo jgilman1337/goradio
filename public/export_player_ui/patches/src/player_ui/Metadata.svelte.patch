@@ -1,0 +1,11 @@
+--- a/src/player_ui/Metadata.svelte
++++ b/src/player_ui/Metadata.svelte
+@@ -1,6 +1,6 @@
+ <script lang="ts">
+-	import QueueTile from "@/components/player/QueueTile.svelte";
+-	import type { PlayerQueueItem, PlayerStreamMetadataRow } from "@/core/player/types";
++	import QueueTile from "@/player_ui/QueueTile.svelte";
++	import type { PlayerQueueItem, PlayerStreamMetadataRow } from "@/player_ui/types";
+ 
+ 	let {
+ 		listeningTime = "00:00.0",

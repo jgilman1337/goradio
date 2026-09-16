@@ -1,0 +1,35 @@
+--- a/vite.config.js
++++ b/vite.config.js
+@@ -4,8 +4,8 @@
+ import { defineConfig } from "vite";
+ 
+ export default defineConfig(({ command }) => ({
+-	root: command === "build" ? resolve(import.meta.dirname, "src") : import.meta.dirname,
+-	base: command === "build" ? "/static/" : "/",
++	root: resolve(import.meta.dirname, "src"),
++	base: command === "build" ? "./" : "/",
+ 	plugins: svelte({
+ 		configFile: resolve(import.meta.dirname, "svelte.config.js"),
+ 	}),
+@@ -19,6 +19,10 @@
+ 		strictPort: false,
+ 		open: false,
+ 		proxy: {
++			"/static": {
++				target: "http://localhost:9999",
++				changeOrigin: true,
++			},
+ 			"/stations": {
+ 				target: "http://localhost:9999",
+ 				changeOrigin: true,
+@@ -33,10 +37,6 @@
+ 		outDir: resolve(import.meta.dirname, "dist"),
+ 		emptyOutDir: true,
+ 		rollupOptions: {
+-			input: {
+-				"pages/station/player/index": resolve(import.meta.dirname, "src/pages/station/player/index.html"),
+-				"player-sdk": resolve(import.meta.dirname, "src/core/player/sdk-entry.ts"),
+-			},
+ 			output: {
+ 				entryFileNames: "assets/[name].js",
+ 				assetFileNames: "assets/[name][extname]",
