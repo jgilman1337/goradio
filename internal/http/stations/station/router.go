@@ -103,6 +103,7 @@ func (h *Handler) RegisterRoutes(router chi.Router) {
 	router.Route(Prefix, func(r chi.Router) {
 		r.Get(stationPlayerPath, h.ServeStationPlayer)
 		r.Get(stationPlayerStaticPath, h.ServeStationPlayerStatic)
+		r.Get(stationPlayerAssetsPath, h.ServeStationPlayerStatic)
 		r.Get(infoPattern, h.ServeInfo)
 		r.Get(playingPattern, h.ServePlaying)
 		// Websocket metadata uses GET + Upgrade, same path shape as playing.

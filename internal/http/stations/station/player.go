@@ -22,6 +22,9 @@ const (
 
 	// stationPlayerStaticPath is the URL prefix for station UI assets.
 	stationPlayerStaticPath = "/{id}/static/*"
+
+	// stationPlayerAssetsPath is the URL prefix emitted by station-local Vite builds.
+	stationPlayerAssetsPath = "/{id}/assets/*"
 )
 
 // ServePlayer serves the embedded global player page.
@@ -85,11 +88,21 @@ func (h *Handler) ServeStationPlayerStatic(writer http.ResponseWriter, request *
 	// Strip the route prefix before handing the request to FileServer.
 	requestPath := strings.TrimPrefix(request.URL.Path, "/stations/")
 	parts := strings.SplitN(requestPath, "/", 3)
-	if len(parts) != 3 || !validRelativePath(parts[2]) {
+	if len(parts) != 3 {
 		http.NotFound(writer, request)
 		return
 	}
-	request.URL.Path = "/" + parts[2]
+
+	// Remove the legacy static URL segment while preserving assets subdirectories.
+	relativePath := parts[2]
+	if parts[1] != "static" {
+		relativePath = parts[1] + "/" + parts[2]
+	}
+	if !validRelativePath(relativePath) {
+		http.NotFound(writer, request)
+		return
+	}
+	request.URL.Path = "/" + relativePath
 	http.FileServer(http.Dir(current.Manifest.PlayerUi.RootDir)).ServeHTTP(writer, request)
 }
 

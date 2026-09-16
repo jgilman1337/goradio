@@ -123,11 +123,12 @@ Inside the unzipped project:
 
 ```bash
 bun install
-bun run dev
+bun run build
 ```
 
-Run goradio separately so Vite can proxy `/static`, `/stations`, and `/version`
-to `http://localhost:9999`.
+The production bundle uses relative asset URLs, which work for any station
+without embedding a station ID. For development, run `bun run dev`; Vite
+proxies `/static`, `/stations`, and `/version` to `http://localhost:9999`.
 
 Build output lands in `dist/`. Point a station manifest `player_ui.root_dir` at
 that directory.
