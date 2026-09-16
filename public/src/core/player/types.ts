@@ -38,6 +38,47 @@ export interface PlayerSong {
 }
 
 /**
+ * Metadata values emitted by an Icecast or station API source.
+ */
+export type PlayerMetadata = Record<string, unknown>;
+
+/**
+ * Minimal audio buffer surface used by timing helpers.
+ */
+export interface PlayerAudioLike {
+	/** Buffered time ranges. */
+	buffered: TimeRanges;
+
+	/** Current playback position in seconds. */
+	currentTime: number;
+}
+
+/**
+ * Codec-specific stream settings.
+ */
+export interface PlayerStreamProfile {
+	/** Whether the stream uses Ogg/Opus timing. */
+	isOgg: boolean;
+
+	/** Whether startup playback should be held until buffered. */
+	needsStartupHold: boolean;
+
+	/** Options passed to the metadata player. */
+	playerOptions: Record<string, unknown>;
+}
+
+/**
+ * Session state returned by stream resolution.
+ */
+export interface PlayerStreamSession {
+	/** Current station snapshot, if available. */
+	snapshot: PlayerSnapshot | null;
+
+	/** Codec-specific playback settings. */
+	profile: PlayerStreamProfile;
+}
+
+/**
  * Now-playing response shape returned by the station API.
  */
 export interface PlayerPlaying {
@@ -81,7 +122,7 @@ export interface PlayerOptions {
 	endpoint?: string | HTMLInputElement;
 
 	/** Optional DOM elements updated by the session. */
-	elements?: Record<string, any>;
+	elements?: Record<string, unknown>;
 
 	/** Direct audio element used for playback. */
 	audioElement?: HTMLAudioElement;

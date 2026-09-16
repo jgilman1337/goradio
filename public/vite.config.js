@@ -1,12 +1,10 @@
-import { defineConfig } from "vite";
-import { svelte } from "@sveltejs/vite-plugin-svelte";
 import { resolve } from "node:path";
 
+import { svelte } from "@sveltejs/vite-plugin-svelte";
+import { defineConfig } from "vite";
+
 export default defineConfig(({ command }) => ({
-	root:
-		command === "build"
-			? resolve(import.meta.dirname, "src/pages/station/player-svelte")
-			: import.meta.dirname,
+	root: command === "build" ? resolve(import.meta.dirname, "src/pages/station/player-svelte") : import.meta.dirname,
 	base: command === "build" ? "/static/" : "/",
 	plugins: svelte({
 		configFile: resolve(import.meta.dirname, "svelte.config.js"),

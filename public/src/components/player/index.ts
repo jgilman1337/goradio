@@ -1,4 +1,5 @@
-import { mount, unmount, type Component } from "svelte";
+import { type Component, mount, unmount } from "svelte";
+
 import Player from "@/components/player/Player.svelte";
 
 /**

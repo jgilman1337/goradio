@@ -14,12 +14,12 @@ bun run build
 From the repo root, `make build-frontend` does the same. Output lands in
 `public/dist/`. The files a vanilla app needs are:
 
-| File | Role |
-| --- | --- |
-| `dist/assets/index.js` | Custom element + Icecast runtime |
-| `dist/assets/player-sdk.js` | Standalone headless player SDK |
-| `dist/assets/index.css` | Default player styles |
-| `dist/assets/*` (hashed) | Codec and worker chunks loaded by `index.js` |
+| File                        | Role                                         |
+| --------------------------- | -------------------------------------------- |
+| `dist/assets/index.js`      | Custom element + Icecast runtime             |
+| `dist/assets/player-sdk.js` | Standalone headless player SDK               |
+| `dist/assets/index.css`     | Default player styles                        |
+| `dist/assets/*` (hashed)    | Codec and worker chunks loaded by `index.js` |
 
 Keep the entire `assets/` folder together. `index.js` loads the hashed chunks
 by relative path. Copying only `index.js` will break playback.
@@ -54,11 +54,11 @@ and put the tag in your HTML:
 
 The element reads these attributes:
 
-| Attribute | Purpose |
-| --- | --- |
-| `station-id` | Station id. If omitted, taken from `/stations/{id}/player` or `?station=` |
-| `stream` or `endpoint` | Listen URL. If omitted, `{origin}/stations/{id}/listen` |
-| `station-name` | Label until `/info` supplies `display_name` |
+| Attribute              | Purpose                                                                   |
+| ---------------------- | ------------------------------------------------------------------------- |
+| `station-id`           | Station id. If omitted, taken from `/stations/{id}/player` or `?station=` |
+| `stream` or `endpoint` | Listen URL. If omitted, `{origin}/stations/{id}/listen`                   |
+| `station-name`         | Label until `/info` supplies `display_name`                               |
 
 The bundle includes Icecast playback, artwork, now-playing metadata, progress,
 diagnostics, and the upcoming-song queue.
@@ -91,45 +91,45 @@ required. Render the rest from `onPresentation`.
 ```html
 <script type="module" src="/static/assets/player-sdk.js"></script>
 <script type="module">
-const { GoradioPlayer } = window.playerSDK;
+	const { GoradioPlayer } = window.playerSDK;
 
-const audio = document.querySelector("#audio");
-const art = document.querySelector("#art");
-const title = document.querySelector("#title");
-const byline = document.querySelector("#byline");
-const elapsed = document.querySelector("#elapsed");
-const duration = document.querySelector("#duration");
-const play = document.querySelector("#play");
+	const audio = document.querySelector("#audio");
+	const art = document.querySelector("#art");
+	const title = document.querySelector("#title");
+	const byline = document.querySelector("#byline");
+	const elapsed = document.querySelector("#elapsed");
+	const duration = document.querySelector("#duration");
+	const play = document.querySelector("#play");
 
-const player = new GoradioPlayer({
-	endpoint: "/stations/lithu/listen",
-	audioElement: audio,
-	startupBufferSeconds: 3,
-	startupBufferTimeoutSeconds: 12,
-	onPlaybackStateChange: (state) => {
-		play.textContent = state === "playing" ? "Pause" : "Play";
-	},
-	onPresentation: (ui) => {
-		title.textContent = ui.title;
-		byline.textContent = ui.byline;
-		elapsed.textContent = ui.elapsed;
-		duration.textContent = ui.duration;
-		art.hidden = ui.artworkHidden;
-		if (ui.artworkSrc) {
-			art.src = ui.artworkSrc;
+	const player = new GoradioPlayer({
+		endpoint: "/stations/lithu/listen",
+		audioElement: audio,
+		startupBufferSeconds: 3,
+		startupBufferTimeoutSeconds: 12,
+		onPlaybackStateChange: (state) => {
+			play.textContent = state === "playing" ? "Pause" : "Play";
+		},
+		onPresentation: (ui) => {
+			title.textContent = ui.title;
+			byline.textContent = ui.byline;
+			elapsed.textContent = ui.elapsed;
+			duration.textContent = ui.duration;
+			art.hidden = ui.artworkHidden;
+			if (ui.artworkSrc) {
+				art.src = ui.artworkSrc;
+			}
+		},
+	});
+
+	player.start();
+
+	play.addEventListener("click", () => {
+		if (audio.paused) {
+			void audio.play();
+			return;
 		}
-	},
-});
-
-player.start();
-
-play.addEventListener("click", () => {
-	if (audio.paused) {
-		void audio.play();
-		return;
-	}
-	audio.pause();
-});
+		audio.pause();
+	});
 </script>
 ```
 
