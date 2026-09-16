@@ -5,3 +5,4 @@ demo/*
 public/dist/
 public/dist-svelte-spike/
 build/
+__pycache__/
