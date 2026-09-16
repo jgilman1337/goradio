@@ -4,7 +4,7 @@ import { svelte } from "@sveltejs/vite-plugin-svelte";
 import { defineConfig } from "vite";
 
 export default defineConfig(({ command }) => ({
-	root: command === "build" ? resolve(import.meta.dirname, "src/pages/station/player-svelte") : import.meta.dirname,
+	root: command === "build" ? resolve(import.meta.dirname, "src") : import.meta.dirname,
 	base: command === "build" ? "/static/" : "/",
 	plugins: svelte({
 		configFile: resolve(import.meta.dirname, "svelte.config.js"),
@@ -34,7 +34,7 @@ export default defineConfig(({ command }) => ({
 		emptyOutDir: true,
 		rollupOptions: {
 			input: {
-				index: resolve(import.meta.dirname, "src/pages/station/player-svelte/index.html"),
+				"pages/station/player/index": resolve(import.meta.dirname, "src/pages/station/player/index.html"),
 				"player-sdk": resolve(import.meta.dirname, "src/core/player/sdk-entry.ts"),
 			},
 			output: {

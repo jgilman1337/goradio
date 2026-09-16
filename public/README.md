@@ -156,7 +156,7 @@ vanilla integration.
 ```text
 src/core/player/          framework-independent Icecast runtime (GoradioPlayer)
 src/components/player/    default Svelte presentation and <goradio-player>
-src/pages/station/player-svelte/  default page that registers the element
+src/pages/station/player/        default page that registers the element
 ```
 
 Custom station UIs can load `player-sdk.js` at runtime and keep the SDK
@@ -179,7 +179,7 @@ bun run dev
 Open:
 
 ```text
-http://localhost:5173/src/pages/station/player-svelte/index.html?station=lithu
+http://localhost:5173/src/pages/station/player/index.html?station=lithu
 ```
 
 Vite proxies `/stations/*` and `/version` to the Go server. The Go-served

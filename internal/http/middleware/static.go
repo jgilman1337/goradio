@@ -88,8 +88,8 @@ func (h *StaticHandler) ServeHTTP(writer http.ResponseWriter, request *http.Requ
 	requestPath := strings.TrimPrefix(request.URL.Path, StaticPrefix)
 	requestPath = strings.TrimPrefix(requestPath, "/")
 	if requestPath == "" {
-		// Serve the application entry point for the static root.
-		requestPath = "index.html"
+		// Serve the default player entry point for the static root.
+		requestPath = "pages/station/player/index.html"
 	}
 
 	// Reject malformed, blacklisted, missing, symlinked, and directory paths.
