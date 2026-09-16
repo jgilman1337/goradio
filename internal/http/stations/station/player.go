@@ -5,6 +5,8 @@ import (
 	"io"
 	"io/fs"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/go-chi/chi/v5"
@@ -32,7 +34,7 @@ func ServePlayer(writer http.ResponseWriter, request *http.Request) {
 	}
 
 	// Serve the embedded player entrypoint.
-	servePlayerFile(writer, request, http.FS(embeddedRoot), "src/pages/station/player-svelte/index.html")
+	servePlayerFile(writer, request, http.FS(embeddedRoot), "index.html")
 }
 
 // ServeStationPlayer serves a station's configured player entrypoint.
@@ -52,6 +54,12 @@ func (h *Handler) ServeStationPlayer(writer http.ResponseWriter, request *http.R
 	indexName := current.Manifest.PlayerUi.IndexName
 	if !validRelativePath(indexName) {
 		http.NotFound(writer, request)
+		return
+	}
+	// Fall back to the embedded player when the configured custom entrypoint
+	// has not been built or is otherwise unavailable.
+	if _, err := os.Stat(filepath.Join(current.Manifest.PlayerUi.RootDir, indexName)); err != nil {
+		ServePlayer(writer, request)
 		return
 	}
 	servePlayerFile(writer, request, http.Dir(current.Manifest.PlayerUi.RootDir), indexName)
