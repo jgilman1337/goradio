@@ -1,4 +1,6 @@
 <script lang="ts">
+	import MarqueeText from "@/components/player/MarqueeText.svelte";
+
 	let {
 		title = "",
 		byline = "",
@@ -10,15 +12,25 @@
 	} = $props();
 </script>
 
-<!-- Identity text is rendered from session state, not innerText writes. -->
+<!-- Identity text marquees when title or byline is wider than the player. -->
 <section class="identity" aria-live="polite">
-	<div class="title">{title}</div>
-	<div class="byline">{byline}</div>
+	<div class="title">
+		<MarqueeText text={title} />
+	</div>
+	<div class="byline">
+		<MarqueeText text={byline} />
+	</div>
 </section>
 
 <style>
 	.identity {
+		min-width: 0;
 		margin-bottom: 2.25rem;
+	}
+
+	.title,
+	.byline {
+		min-width: 0;
 	}
 
 	.title {

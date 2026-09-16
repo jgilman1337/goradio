@@ -174,6 +174,10 @@
 		display: none;
 	}
 
+	.player {
+		min-width: 0;
+	}
+
 	.cover-wrapper {
 		position: relative;
 		width: min(100%, 22rem);
