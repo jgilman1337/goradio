@@ -1,13 +1,14 @@
 <script lang="ts">
 	import { onMount } from "svelte";
-	import { initGoradioPlayer } from "@/core/player/session";
-	import type { PlayerOptions, PlayerPlaybackState, PlayerSession } from "@/core/player/types";
+
 	import Artwork from "@/components/player/Artwork.svelte";
 	import Controls from "@/components/player/Controls.svelte";
 	import Metadata from "@/components/player/Metadata.svelte";
 	import NowPlaying from "@/components/player/NowPlaying.svelte";
 	import Progress from "@/components/player/Progress.svelte";
-	import { emptyPlayerPresentation, type PlayerState } from "@/components/player/types";
+	import { type PlayerState, emptyPlayerPresentation } from "@/components/player/types";
+	import { initGoradioPlayer } from "@/core/player/session";
+	import type { PlayerOptions, PlayerPlaybackState, PlayerSession } from "@/core/player/types";
 
 	let {
 		endpoint = "",
@@ -86,7 +87,7 @@
 			onPlaybackStateChange: (state: PlayerPlaybackState) => {
 				playbackState = state;
 			},
-			onUpdate: ({ stationName: nextStationName }) => {
+			onUpdate: ({ stationName: nextStationName }: { stationName?: string }) => {
 				if (nextStationName) {
 					resolvedStationName = nextStationName;
 				}

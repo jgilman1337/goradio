@@ -1,12 +1,17 @@
 <script lang="ts">
 	import { onMount } from "svelte";
-	import { QUEUE_MARQUEE_PAUSE_MS, QUEUE_MARQUEE_SPEED_PX_PER_SECOND } from "@/core/player/consts";
 
 	let {
 		text = "",
+		speedPxPerSecond = 4,
+		pauseMs = 3000,
 	}: {
 		/** Visible string that marquees when it overflows the viewport. */
 		text?: string;
+		/** Base marquee speed before size-based adaptation. */
+		speedPxPerSecond?: number;
+		/** Delay before each marquee movement begins. */
+		pauseMs?: number;
 	} = $props();
 
 	/** Clip rectangle whose bounding box is the marquee viewport. */
@@ -56,14 +61,14 @@
 			return;
 		}
 		const clipBox = viewport.getBoundingClientRect();
-		const nextSignature = `${text}|${Math.round(clipBox.width)}|${copy.offsetWidth}`;
+		const nextSignature = `${text}|${Math.round(clipBox.width)}|${copy.offsetWidth}|${speedPxPerSecond}|${pauseMs}`;
 		if (animation && signature === nextSignature) {
 			return;
 		}
 		animation?.cancel();
 		signature = nextSignature;
-		const pauseForMS = QUEUE_MARQUEE_PAUSE_MS;
-		const moveMS = Math.max(1, Math.round((copy.offsetWidth / QUEUE_MARQUEE_SPEED_PX_PER_SECOND) * 1000));
+		const pauseForMS = Math.max(0, pauseMs);
+		const moveMS = Math.max(1, Math.round((copy.offsetWidth / Math.max(0.1, speedPxPerSecond)) * 1000));
 		const duration = pauseForMS + moveMS;
 		animation = track.animate(
 			[
@@ -78,6 +83,8 @@
 	/** Rechecks the clip bounding box when the displayed string changes. */
 	$effect(() => {
 		void text;
+		void speedPxPerSecond;
+		void pauseMs;
 		syncMarquee();
 	});
 
@@ -110,6 +117,7 @@
 
 <style>
 	.viewport {
+		width: 100%;
 		min-width: 0;
 		max-width: 100%;
 		overflow: hidden;
@@ -121,6 +129,7 @@
 		flex-direction: row;
 		flex-wrap: nowrap;
 		width: max-content;
+		max-width: none;
 		will-change: transform;
 	}
 

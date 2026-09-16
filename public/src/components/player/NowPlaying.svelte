@@ -15,10 +15,10 @@
 <!-- Identity text marquees when title or byline is wider than the player. -->
 <section class="identity" aria-live="polite">
 	<div class="title">
-		<MarqueeText text={title} />
+		<MarqueeText speedPxPerSecond={67} text={title} />
 	</div>
 	<div class="byline">
-		<MarqueeText text={byline} />
+		<MarqueeText speedPxPerSecond={67} text={byline} />
 	</div>
 </section>
 

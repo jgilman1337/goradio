@@ -1,6 +1,6 @@
 <script lang="ts">
-	import type { PlayerQueueItem, PlayerStreamMetadataRow } from "@/core/player/types";
 	import QueueTile from "@/components/player/QueueTile.svelte";
+	import type { PlayerQueueItem, PlayerStreamMetadataRow } from "@/core/player/types";
 
 	let {
 		listeningTime = "00:00.0",
@@ -167,8 +167,9 @@
 
 	.next {
 		display: flex;
+		min-width: 0;
 		gap: 0.75rem;
-		overflow-x: auto;
+		overflow: hidden;
 	}
 
 	.slot {
@@ -178,7 +179,7 @@
 	}
 
 	.tile {
-		width: 4.5rem;
+		width: 3.5rem;
 		aspect-ratio: 1;
 		border-radius: 0.35rem;
 		background: var(--player-panel);

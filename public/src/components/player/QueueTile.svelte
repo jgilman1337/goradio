@@ -19,7 +19,7 @@
 		{/if}
 	</div>
 	<div class="tile-title">
-		<MarqueeText text={title} />
+		<MarqueeText speedPxPerSecond={24} text={title} />
 	</div>
 </div>
 
@@ -28,11 +28,12 @@
 		display: flex;
 		flex-direction: column;
 		flex-shrink: 0;
-		width: 4.5rem;
+		min-width: 0;
+		width: 3.5rem;
 	}
 
 	.tile {
-		width: 4.5rem;
+		width: 3.5rem;
 		aspect-ratio: 1;
 		border-radius: 0.35rem;
 		background: var(--player-panel);
@@ -47,7 +48,7 @@
 	}
 
 	.tile-title {
-		width: 4.5rem;
+		width: 3.5rem;
 		min-width: 0;
 		margin-top: 0.35rem;
 		color: var(--player-muted);
