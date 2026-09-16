@@ -19,6 +19,10 @@ export default defineConfig(({ command }) => ({
 				target: "http://localhost:9999",
 				changeOrigin: true,
 			},
+			"/version": {
+				target: "http://localhost:9999",
+				changeOrigin: true,
+			},
 		},
 	},
 	build: {

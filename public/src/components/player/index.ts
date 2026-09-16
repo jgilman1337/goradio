@@ -42,7 +42,8 @@ export class GoradioPlayerElement extends HTMLElement {
 			target: this,
 			props: {
 				endpoint,
-				stationName: this.getAttribute("station-name") ?? "Goradio",
+				stationId: stationID ?? "",
+				stationName: this.getAttribute("station-name") ?? "",
 			},
 		});
 	}

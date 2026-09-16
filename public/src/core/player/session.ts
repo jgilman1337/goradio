@@ -871,6 +871,8 @@ export function initGoradioPlayer(options: PlayerOptions = {}): PlayerSession {
 			manifest: stationManifest,
 			playing: stationPlaying,
 			stationID,
+			stationName:
+				typeof stationManifest?.display_name === "string" ? stationManifest.display_name : undefined,
 		});
 	};
 
@@ -1448,6 +1450,8 @@ export function initGoradioPlayer(options: PlayerOptions = {}): PlayerSession {
 				manifest: stationManifest,
 				playing: stationPlaying,
 				stationID,
+				stationName:
+					typeof stationManifest?.display_name === "string" ? stationManifest.display_name : undefined,
 			};
 		},
 		start,

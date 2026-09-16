@@ -64,6 +64,8 @@ func main() {
 	// Register station routes through their respective handlers.
 	stationsHandler.RegisterRoutes(router)
 	stationHandler.RegisterRoutes(router)
+	// Expose the authoritative server version to the player and other clients.
+	router.Get(http.VersionPath, http.ServeVersion)
 
 	// Register public assets after API routes so the catch-all route does not
 	// intercept station endpoints.

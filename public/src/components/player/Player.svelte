@@ -11,14 +11,29 @@
 
 	let {
 		endpoint = "",
-		stationName = "Goradio",
+		stationId = "",
+		stationName = "",
 	}: {
 		endpoint?: string;
+		stationId?: string;
 		stationName?: string;
 	} = $props();
 
 	/** Local playback state used by the Svelte control. */
 	let playbackState = $state<PlayerState>("idle");
+
+	/** Station name shown in the document title after /info loads. */
+	let resolvedStationName = $state("");
+
+	/** Authoritative goradio server version from GET /version. */
+	let serverVersion = $state("");
+
+	/** Document title using the station name and server version. */
+	const documentTitle = $derived(
+		`Station "${resolvedStationName || stationName || stationId || "goradio"}" | goradio${
+			serverVersion ? ` ${serverVersion}` : ""
+		}`,
+	);
 
 	/** Audio element owned by the Icecast runtime. */
 	let audio = $state<HTMLAudioElement | undefined>(undefined);
@@ -55,6 +70,15 @@
 		let player: PlayerSession | null = null;
 		let cancelled = false;
 
+		void fetch("/version", { cache: "no-store" })
+			.then((response) => (response.ok ? response.json() : null))
+			.then((body: { version?: string } | null) => {
+				if (!cancelled && body?.version) {
+					serverVersion = body.version;
+				}
+			})
+			.catch(() => {});
+
 		void waitForBindings().then((ready) => {
 			if (cancelled || !ready || !endpoint || !audio) {
 				return;
@@ -66,6 +90,11 @@
 				elements,
 				onPlaybackStateChange: (state: PlayerPlaybackState) => {
 					playbackState = state;
+				},
+				onUpdate: ({ stationName: nextStationName }) => {
+					if (nextStationName) {
+						resolvedStationName = nextStationName;
+					}
 				},
 			};
 			player = initGoradioPlayer(playerOptions);
@@ -82,13 +111,13 @@
 </script>
 
 <svelte:head>
-	<title>{stationName} player</title>
+	<title>{documentTitle}</title>
 </svelte:head>
 
 <!-- The component tree provides the presentation while the core owns playback. -->
-<section class="player" data-endpoint={endpoint} aria-label={`${stationName} player`}>
+<section class="player" data-endpoint={endpoint} aria-label={`${resolvedStationName || stationName || stationId || "goradio"} player`}>
 	<div class="cover-wrapper">
-		<Artwork {elements} alt={`${stationName} artwork`} />
+		<Artwork {elements} alt={`${resolvedStationName || stationName || stationId || "goradio"} artwork`} />
 		<Controls {elements} state={playbackState} onToggle={toggle} />
 	</div>
 	<audio bind:this={audio} controls class="audio-player"></audio>

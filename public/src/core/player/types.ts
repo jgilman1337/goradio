@@ -117,6 +117,9 @@ export interface PlayerUpdate {
 
 	/** Station identifier derived from the listen endpoint. */
 	stationID: string | null;
+
+	/** Station display name from the manifest, when present. */
+	stationName?: string;
 }
 
 /**
