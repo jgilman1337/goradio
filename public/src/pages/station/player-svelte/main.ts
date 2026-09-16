@@ -1,2 +1,2 @@
-import "@/pages/station/player/styles.css";
+/** Register the framework-independent custom element. */
 import "@/components/player";

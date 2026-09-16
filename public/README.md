@@ -1,94 +1,108 @@
 # Goradio player
 
-The player runtime is served as an embedded, protected asset at:
-
-```text
-/static/assets/player.js
-```
-
-Users can provide their own HTML and CSS under `public/`. Those files override
-the embedded page and styles, but cannot replace matching embedded JavaScript
-assets.
-
-## Custom HTML
-
-Only the audio element and stream endpoint are required. Every other element
-is optional and may be omitted or passed as `null`.
+The default station player is a Svelte custom element:
 
 ```html
-<audio id="stream"></audio>
-<input id="url" value="/stations/lithu/listen?stream=mp3_192" />
-
-<script type="module">
-	import { GoradioPlayer } from "/static/assets/player.js";
-
-	new GoradioPlayer({
-		elements: {
-			audio: document.querySelector("#stream"),
-			endpoint: document.querySelector("#url"),
-			artwork: null,
-			metadata: null,
-			metadataQueue: null,
-		},
-	});
-</script>
+<goradio-player station-name="My station"></goradio-player>
 ```
 
-The instance exposes live station data:
+It includes Icecast playback, artwork, now-playing metadata, progress, stream
+diagnostics, and the upcoming-song queue. Station-specific pages can import
+the reusable components from `src/components/player/`.
 
-```js
-player.stationID; // "lithu"
-player.manifest; // Latest /info response
-player.playing; // Latest /playing response
-await player.refetch(); // Refreshes manifest and playing
+The headless runtime remains framework-independent. Vanilla JavaScript or
+another framework can import `src/core/player/main.ts` and provide its own
+DOM bindings; Svelte is only the default presentation layer.
+
+## Custom station frontends
+
+Station users should not import raw `.svelte` files from the Go server. Svelte
+components must be compiled as part of the player distribution first. The Go
+server's role is to serve compiled bundles and station endpoints; it does not
+render Svelte.
+
+The player is exposed at three levels.
+
+### 1. Drop-in custom element
+
+For station owners using plain HTML:
+
+```html
+<script type="module" src="/static/assets/goradio-player.js"></script>
+
+<goradio-player station-id="lithu" stream="/stations/lithu/listen"></goradio-player>
 ```
 
-Pass `onUpdate` to receive refreshed values:
+This is the easiest integration. The compiled bundle contains the Svelte
+presentation, tested Icecast playback, reconnect behavior, metadata parsing,
+buffer handling, and Media Session integration. Station authors customize
+attributes and CSS without depending on internal component files.
 
-```js
-new GoradioPlayer({
-	elements,
-	onUpdate: ({ stationID, manifest, playing }) => {
-		console.log(stationID, manifest, playing);
-	},
+### 2. Svelte package
+
+Station authors already building with Svelte can use the public packages:
+
+```ts
+import { Player } from "@goradio/player-svelte";
+import { createPlayer } from "@goradio/player-core";
+```
+
+The intended package architecture is:
+
+```text
+@goradio/player-core
+  └── framework-independent playback and metadata logic
+
+@goradio/player-svelte
+  └── reusable Svelte components using the core
+
+goradio-player.js
+  └── standalone compiled custom-element bundle
+```
+
+The core owns reconnection, buffering, metadata, and audio behavior. Svelte
+components render state and forward user actions, so station authors do not
+need to reimplement playback behavior.
+
+### 3. Headless API
+
+Advanced station authors can build completely custom pages:
+
+```ts
+import { createPlayer } from "@goradio/player-core";
+
+const player = createPlayer({
+	stationId: "lithu",
+	streamUrl: "/stations/lithu/listen",
+});
+
+player.on("metadata", (track) => {
+	// Render custom station UI.
+});
+
+player.on("statechange", (state) => {
+	// Render custom controls and status.
 });
 ```
 
-The complete element map is:
+For the current source tree, the equivalent headless entry point is
+`src/core/player/main.ts`, and its shared types are in
+`src/core/player/types.ts`. The package names above describe the stable public
+distribution boundary; internal `.svelte` files are not that boundary.
 
-| Element               | Required                       | Purpose                   |
-| --------------------- | ------------------------------ | ------------------------- |
-| `audio`               | yes                            | Audio output element      |
-| `endpoint`            | yes, or use `options.endpoint` | Stream URL input          |
-| `artwork`             | no                             | Current artwork image     |
-| `byline`              | no                             | Artist and album text     |
-| `buffer`              | no                             | Buffered-audio display    |
-| `cover`               | no                             | Play/pause click target   |
-| `duration`            | no                             | Track duration display    |
-| `elapsed`             | no                             | Track position display    |
-| `fill`                | no                             | Progress fill element     |
-| `lag`                 | no                             | Boundary lag display      |
-| `lagDebug`            | no                             | Diagnostic text           |
-| `listeningTime`       | no                             | Total listening time      |
-| `metadata`            | no                             | Current metadata display  |
-| `metadataQueue`       | no                             | Upcoming-song display     |
-| `playButton`          | no                             | Play/pause button         |
-| `streamMetadataQueue` | no                             | Buffered metadata display |
-| `title`               | no                             | Current title text        |
+For the existing `PlayerUi` flow, the practical design is:
 
-The player does not query element IDs, class names, or document-global
-selectors. All styling and markup decisions belong to the caller.
+- The default page uses the bundled Svelte custom element.
+- Custom station HTML imports the same compiled `goradio-player.js`.
+- Svelte station developers use the Svelte and core packages.
+- The playback core remains one shared, tested implementation.
 
 ## Source layout
 
-- `src/pages/station/player/index.html` — default station player page
-- `src/pages/station/player/main.js` — public constructor and initializer exports
-- `src/pages/station/player/session.js` — stateful playback session
-- `src/pages/station/player/events.js` — DOM event binding and cleanup
-- `src/pages/station/player/timers.js` — timeout and animation-frame scheduling
-- `src/pages/station/player/utils.js` — stateless metadata, formatting, and buffer helpers
-- `src/pages/station/player/styles.css` — default player UI styles
-- `src/components/player/` — Svelte player component spike and creator-facing custom element
+- `src/pages/station/player-svelte/index.html` — default station player page
+- `src/pages/station/player-svelte/main.ts` — Svelte custom-element bootstrap
+- `src/core/player/` — framework-independent Icecast playback runtime
+- `src/components/player/` — reusable Svelte player components, styles, and custom element
 
 Build the embedded assets with:
 
@@ -96,13 +110,3 @@ Build the embedded assets with:
 bun install
 bun run build
 ```
-
-Build the isolated Svelte spike with:
-
-```bash
-bun install
-bun run build:svelte-spike
-```
-
-The spike exposes a `<goradio-player>` custom element so station pages can
-reuse the component boundary without importing Svelte directly.
