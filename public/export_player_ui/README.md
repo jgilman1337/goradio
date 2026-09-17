@@ -52,11 +52,11 @@ python3 export_player_ui
 
 Optional flags:
 
-| Flag | Purpose |
-| --- | --- |
-| `--public-dir` | Override the goradio frontend source directory (default: `public/`) |
-| `--index-html` | Use a custom `index.html` instead of the default player page |
-| `--extra` | Copy extra files or directories into the exported `src/` (repeatable) |
+| Flag           | Purpose                                                               |
+| -------------- | --------------------------------------------------------------------- |
+| `--public-dir` | Override the goradio frontend source directory (default: `public/`)   |
+| `--index-html` | Use a custom `index.html` instead of the default player page          |
+| `--extra`      | Copy extra files or directories into the exported `src/` (repeatable) |
 
 ## Exported project layout
 

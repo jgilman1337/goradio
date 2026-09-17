@@ -128,7 +128,11 @@
 	</div>
 	<audio bind:this={audio} controls class="audio-player"></audio>
 	<Progress elapsed={presentation.elapsed} duration={presentation.duration} ratio={presentation.progressRatio} />
-	<NowPlaying title={presentation.title} byline={presentation.byline} />
+	<NowPlaying
+		stationId={stationId}
+		title={presentation.title}
+		byline={presentation.byline}
+	/>
 	<Metadata
 		listeningTime={presentation.listeningTime}
 		lag={presentation.lag}

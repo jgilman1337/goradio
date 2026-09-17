@@ -24,8 +24,8 @@ import type {
 	PlayerSession,
 	PlayerSnapshot,
 	PlayerSong,
-	PlayerSongChangeEvent,
 	PlayerSongChangeCallback,
+	PlayerSongChangeEvent,
 	PlayerSongChangeRegistration,
 	PlayerStreamMetadataRow,
 	PlayerStreamProfile,
@@ -656,10 +656,7 @@ export function initGoradioPlayer(options: PlayerOptions = {}): PlayerSession {
 		}
 		const remainingMS = trackDurationMS - currentTrackPositionMS(audioElement);
 		for (const [index, registration] of registrations.entries()) {
-			if (
-				beforeSongChangeFired.has(index) ||
-				remainingMS > songChangeHookDelayMS(registration.delayMS)
-			) {
+			if (beforeSongChangeFired.has(index) || remainingMS > songChangeHookDelayMS(registration.delayMS)) {
 				continue;
 			}
 			beforeSongChangeFired.add(index);

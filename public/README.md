@@ -165,7 +165,8 @@ bundled in `dist/assets/index.js`.
 
 ## Development hot reload
 
-Run the Go server, then Vite:
+For live frontend development, run the Go server and Vite in separate
+terminals:
 
 ```bash
 # terminal 1
@@ -176,11 +177,19 @@ cd public
 bun run dev
 ```
 
-Open:
+Open the Vite entrypoint directly:
 
 ```text
 http://localhost:5173/src/pages/station/player/index.html?station=lithu
 ```
 
-Vite proxies `/stations/*` and `/version` to the Go server. The Go-served
-`/stations/{id}/player` route still uses the embedded production bundle.
+The `station` query parameter selects the station because the Vite URL does
+not have the Go server's `/stations/{id}/player` path. Vite proxies
+`/stations/*` and `/version` to the Go server, so playback and station data
+continue to come from the backend.
+
+Edits to Svelte, TypeScript, and CSS files are applied through Vite hot module
+replacement without rebuilding or restarting the Go server. The Go-served
+`/stations/{id}/player` route still uses the embedded production bundle and
+requires `bun run build` followed by a Go server restart to pick up frontend
+changes.

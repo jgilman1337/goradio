@@ -1,6 +1,7 @@
 import { mount } from "svelte";
 
 import "@/components/player";
+
 import PlayerPage from "./PlayerPage.svelte";
 
 /** Find the page mount point declared by the player HTML shell. */
