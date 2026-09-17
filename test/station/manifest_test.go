@@ -54,6 +54,30 @@ func TestLoadManifestAppliesDefaults(t *testing.T) {
 	}
 }
 
+// TestLoadManifestRejectsPlayerHTMLAndStylesheet verifies player UI modes are
+// mutually exclusive.
+func TestLoadManifestRejectsPlayerHTMLAndStylesheet(t *testing.T) {
+	_, err := station.LoadManifest(station.MapStructure{
+		"id":            "invalid-player-ui",
+		"root_data_dir": "/var/lib/goradio/invalid-player-ui",
+		"artwork":       map[string]any{},
+		"audio_stream": map[string]any{
+			"format": "MP3",
+		},
+		"player_ui": map[string]any{
+			"root_dir":   "/var/lib/goradio/invalid-player-ui",
+			"index_name": "index.html",
+			"stylesheet": "theme.css",
+		},
+	})
+	if err == nil {
+		t.Fatal("expected player HTML and stylesheet conflict")
+	}
+	if !strings.Contains(err.Error(), "mutually exclusive") {
+		t.Fatalf("error = %q, want mutually exclusive error", err)
+	}
+}
+
 // TestLoadManifestAudioStreamsSelectsDefaultAndFillsClockRates loads Icecast-style mounts.
 func TestLoadManifestAudioStreamsSelectsDefaultAndFillsClockRates(t *testing.T) {
 	manifest, err := station.LoadManifest(station.MapStructure{

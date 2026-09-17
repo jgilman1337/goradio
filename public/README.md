@@ -163,6 +163,27 @@ Custom station UIs can load `player-sdk.js` at runtime and keep the SDK
 completely outside their own source tree. The default custom element remains
 bundled in `dist/assets/index.js`.
 
+## CSS-only station themes
+
+A station can customize the default player without creating a custom HTML page
+or building a Svelte project. Point `player_ui.root_dir` at a directory
+containing only a stylesheet and set `player_ui.stylesheet`:
+
+```yaml
+player_ui:
+    root_dir: ./player_theme
+    stylesheet: theme.css
+```
+
+`stylesheet` and `index_name` are mutually exclusive: use `stylesheet` for a
+CSS-only theme or `index_name` for a fully custom player site.
+
+The station route serves the embedded player and injects the stylesheet after
+the default player styles. The stylesheet is available below the same
+`/stations/{id}/player/` path. Use the documented `--player-*` CSS variables
+for stable theme customization; custom selectors may depend on the player
+markup.
+
 ## Development hot reload
 
 For live frontend development, run the Go server and Vite in separate

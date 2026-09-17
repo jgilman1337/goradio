@@ -69,6 +69,8 @@ type PlayerUi struct {
 	RootDir string `json:"root_dir" yaml:"root_dir" mapstructure:"root_dir" validate:"required"`
 	// IndexName is the entrypoint file served at the station player URL.
 	IndexName string `json:"index_name" yaml:"index_name" mapstructure:"index_name"`
+	// Stylesheet is an optional stylesheet layered over the embedded player.
+	Stylesheet string `json:"stylesheet,omitempty" yaml:"stylesheet" mapstructure:"stylesheet"`
 }
 
 // Artwork is the artwork for the station. This struct also controls the songs' artwork.
@@ -254,7 +256,6 @@ func loadManifest(data MapStructure, baseDir string, streamOrder []string) (*Man
 		!filepath.IsAbs(manifest.PlayerUi.RootDir) {
 		manifest.PlayerUi.RootDir = filepath.Join(baseDir, manifest.PlayerUi.RootDir)
 	}
-
 	// Apply the defaults.
 	if err := applyDefaults(manifest); err != nil {
 		return nil, err
@@ -282,7 +283,14 @@ func applyDefaults(manifest *Manifest) error {
 	if manifest.Genre == "" {
 		manifest.Genre = "Unknown"
 	}
-	if manifest.PlayerUi != nil && manifest.PlayerUi.IndexName == "" {
+	if manifest.PlayerUi != nil &&
+		manifest.PlayerUi.Stylesheet != "" &&
+		manifest.PlayerUi.IndexName != "" {
+		return fmt.Errorf("station: player_ui.stylesheet and player_ui.index_name are mutually exclusive")
+	}
+	if manifest.PlayerUi != nil &&
+		manifest.PlayerUi.Stylesheet == "" &&
+		manifest.PlayerUi.IndexName == "" {
 		manifest.PlayerUi.IndexName = "index.html"
 	}
 

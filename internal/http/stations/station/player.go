@@ -2,6 +2,7 @@ package station
 
 import (
 	"bytes"
+	"html"
 	"io"
 	"io/fs"
 	"net/http"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/jgilman1337/goradio/internal/http/middleware"
+	stationmodel "github.com/jgilman1337/goradio/internal/station"
 	publicassets "github.com/jgilman1337/goradio/public"
 )
 
@@ -58,6 +60,10 @@ func (h *Handler) ServeStationPlayer(writer http.ResponseWriter, request *http.R
 		ServePlayer(writer, request)
 		return
 	}
+	if current.Manifest.PlayerUi.Stylesheet != "" {
+		h.serveStationPlayerStylesheet(writer, request, current.Manifest.PlayerUi)
+		return
+	}
 
 	// Use the configured entrypoint within the station UI root.
 	indexName := current.Manifest.PlayerUi.IndexName
@@ -83,6 +89,69 @@ func (h *Handler) ServeStationPlayer(writer http.ResponseWriter, request *http.R
 
 	// Serve the configured station entrypoint without FileServer's index redirect.
 	servePlayerFile(writer, request, http.Dir(current.Manifest.PlayerUi.RootDir), indexName)
+}
+
+// serveStationPlayerStylesheet serves the embedded player with a station CSS
+// override layered after the default player stylesheet.
+func (h *Handler) serveStationPlayerStylesheet(
+	writer http.ResponseWriter,
+	request *http.Request,
+	playerUI *stationmodel.PlayerUi,
+) {
+	// Reject incomplete CSS-only configurations and use the default player.
+	if playerUI == nil || playerUI.RootDir == "" || !validRelativePath(playerUI.Stylesheet) {
+		ServePlayer(writer, request)
+		return
+	}
+
+	// Verify that the configured stylesheet exists and is a regular file.
+	stylesheetPath := filepath.Join(playerUI.RootDir, filepath.FromSlash(playerUI.Stylesheet))
+	stylesheetInfo, err := os.Stat(stylesheetPath)
+	if err != nil || stylesheetInfo.IsDir() {
+		h.logger.Warn(
+			"station player stylesheet unavailable; using embedded player",
+			"stylesheet", stylesheetPath,
+			"error", err,
+		)
+		ServePlayer(writer, request)
+		return
+	}
+
+	// Open the embedded default player entrypoint.
+	embeddedRoot, err := fs.Sub(publicassets.EmbeddedAssets, "dist")
+	if err != nil {
+		http.NotFound(writer, request)
+		return
+	}
+	index, err := embeddedRoot.Open("pages/station/player/index.html")
+	if err != nil {
+		http.NotFound(writer, request)
+		return
+	}
+	defer index.Close()
+
+	// Read the entrypoint before injecting the station stylesheet link.
+	content, err := io.ReadAll(index)
+	if err != nil {
+		http.NotFound(writer, request)
+		return
+	}
+	link := []byte(
+		`<link rel="stylesheet" href="./` +
+			html.EscapeString(playerUI.Stylesheet) +
+			`">`,
+	)
+	injectedHead := append(append([]byte{}, link...), []byte("</head>")...)
+	content = bytes.Replace(content, []byte("</head>"), injectedHead, 1)
+
+	// Serve the generated document without redirecting its canonical URL.
+	http.ServeContent(
+		writer,
+		request,
+		"index.html",
+		stylesheetInfo.ModTime(),
+		bytes.NewReader(content),
+	)
 }
 
 // ServeStationPlayerFile serves a file from a station's configured player directory.

@@ -88,6 +88,53 @@ func TestServeStationPlayerServesTheCompleteSite(t *testing.T) {
 	})
 }
 
+// TestServeStationPlayerSupportsStylesheetOnlySites verifies a station can
+// theme the embedded player without supplying a custom HTML entrypoint.
+func TestServeStationPlayerSupportsStylesheetOnlySites(t *testing.T) {
+	const stationID = "player-css-test"
+	root := t.TempDir()
+	writeTestFile(t, root, "theme.css", ":root { --player-accent: red; }")
+
+	store := station.NewStore()
+	current := station.NewStationBuilderWithID(stationID).
+		WithManifest(&station.Manifest{
+			ID: stationID,
+			PlayerUi: &station.PlayerUi{
+				RootDir:    root,
+				Stylesheet: "theme.css",
+			},
+		}).
+		Build()
+	if !store.Add(current) {
+		t.Fatal("failed to add test station")
+	}
+	t.Cleanup(func() {
+		store.Remove(stationID)
+		current.Stop()
+	})
+
+	handler := stationhttp.New(store, nil)
+	router := chi.NewRouter()
+	handler.RegisterRoutes(router)
+
+	t.Run("serves the embedded player with the stylesheet link", func(t *testing.T) {
+		response := serveRequest(router, http.MethodGet, "/stations/"+stationID+"/player/")
+		if response.Code != http.StatusOK {
+			t.Fatalf("status = %d, want %d", response.Code, http.StatusOK)
+		}
+		if !strings.Contains(
+			response.Body.String(),
+			`<link rel="stylesheet" href="./theme.css">`,
+		) {
+			t.Fatalf("response does not link the configured stylesheet: %q", response.Body.String())
+		}
+	})
+	t.Run("serves the stylesheet", func(t *testing.T) {
+		response := serveRequest(router, http.MethodGet, "/stations/"+stationID+"/player/theme.css")
+		assertBody(t, response, http.StatusOK, ":root { --player-accent: red; }")
+	})
+}
+
 // writeTestFile creates a file below root for station site route tests.
 func writeTestFile(t *testing.T, root, name, content string) {
 	t.Helper()
