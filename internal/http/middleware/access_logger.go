@@ -1,12 +1,12 @@
-// Package http provides Chi middleware shared by the goradio HTTP server.
-package http
+// Package middleware provides reusable HTTP middleware and static handlers.
+package middleware
 
 import (
 	"log/slog"
 	"net/http"
 	"time"
 
-	"github.com/go-chi/chi/v5/middleware"
+	chimiddleware "github.com/go-chi/chi/v5/middleware"
 	loggerpkg "github.com/jgilman1337/goradio/internal/logger"
 )
 
@@ -26,7 +26,7 @@ type slogLogEntry struct {
 }
 
 // NewLogEntry creates a new log entry.
-func (f *slogLogFormatter) NewLogEntry(r *http.Request) middleware.LogEntry {
+func (f *slogLogFormatter) NewLogEntry(r *http.Request) chimiddleware.LogEntry {
 	return &slogLogEntry{
 		logger:  f.logger,
 		request: r,
@@ -58,7 +58,7 @@ func (e *slogLogEntry) Panic(value interface{}, stack []byte) {
 // AccessLogger is a middleware that logs the access to the server.
 func AccessLogger(next http.Handler) http.Handler {
 	// Chi's RequestLogger calls NewLogEntry once per request.
-	return middleware.RequestLogger(&slogLogFormatter{
+	return chimiddleware.RequestLogger(&slogLogFormatter{
 		logger: loggerpkg.Get(),
 	})(next)
 }

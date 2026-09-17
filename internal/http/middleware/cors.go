@@ -1,15 +1,15 @@
-package http
+package middleware
 
 import (
-	stdhttp "net/http"
+	"net/http"
 
-	"github.com/go-chi/cors"
+	corslib "github.com/go-chi/cors"
 )
 
 // CORS configures the server's cross-origin request policy.
-func CORS(next stdhttp.Handler) stdhttp.Handler {
+func CORS(next http.Handler) http.Handler {
 	// Radio UIs are often hosted off this origin, including file:// (null).
-	return cors.Handler(cors.Options{
+	return corslib.Handler(corslib.Options{
 		AllowedOrigins:   []string{"*"},
 		AllowedMethods:   []string{"GET", "HEAD", "OPTIONS"},
 		AllowedHeaders:   []string{"*"},

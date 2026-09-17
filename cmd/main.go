@@ -13,7 +13,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/jgilman1337/goradio/internal/args"
-	"github.com/jgilman1337/goradio/internal/http"
+	httpserver "github.com/jgilman1337/goradio/internal/http"
 	"github.com/jgilman1337/goradio/internal/http/middleware"
 	"github.com/jgilman1337/goradio/internal/http/stations"
 	stationhttp "github.com/jgilman1337/goradio/internal/http/stations/station"
@@ -53,8 +53,8 @@ func main() {
 	router := chi.NewRouter()
 
 	// Add middlewares.
-	router.Use(http.AccessLogger)
-	router.Use(http.CORS)
+	router.Use(middleware.AccessLogger)
+	router.Use(middleware.CORS)
 
 	// Create the handlers for station listings and individual stations.
 	stationStore := station.NewStore()
@@ -65,7 +65,7 @@ func main() {
 	stationsHandler.RegisterRoutes(router)
 	stationHandler.RegisterRoutes(router)
 	// Expose the authoritative server version to the player and other clients.
-	router.Get(http.VersionPath, http.ServeVersion)
+	router.Get(httpserver.VersionPath, httpserver.ServeVersion)
 
 	// Register public assets after API routes so the catch-all route does not
 	// intercept station endpoints.

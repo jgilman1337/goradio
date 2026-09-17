@@ -92,8 +92,19 @@ func (h *StaticHandler) ServeHTTP(writer http.ResponseWriter, request *http.Requ
 		requestPath = "pages/station/player/index.html"
 	}
 
+	// Serve the selected embedded or user-provided file.
+	h.ServeFileSystem(writer, request, requestPath, h.filesFor(requestPath))
+}
+
+// ServeFileSystem serves a validated relative path from files.
+func (h *StaticHandler) ServeFileSystem(
+	writer http.ResponseWriter,
+	request *http.Request,
+	requestPath string,
+	files http.FileSystem,
+) {
 	// Reject malformed, blacklisted, missing, symlinked, and directory paths.
-	if h.isDenied(requestPath) {
+	if h.isDenied(requestPath) || files == nil {
 		h.logger.Debug("static file request denied", "path", request.URL.Path)
 		http.NotFound(writer, request)
 		return
@@ -102,7 +113,7 @@ func (h *StaticHandler) ServeHTTP(writer http.ResponseWriter, request *http.Requ
 	// FileServer provides range requests, content types, and conditional
 	// requests after the path passed the checks above.
 	request.URL.Path = "/" + requestPath
-	http.FileServer(h.filesFor(requestPath)).ServeHTTP(writer, request)
+	http.FileServer(files).ServeHTTP(writer, request)
 }
 
 // isDenied reports whether path is malformed or contains a blacklisted

@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/jgilman1337/goradio/internal/http/middleware"
 	publicassets "github.com/jgilman1337/goradio/public"
 )
 
@@ -85,7 +86,7 @@ func (h *Handler) ServeStationPlayerStatic(writer http.ResponseWriter, request *
 		return
 	}
 
-	// Strip the route prefix before handing the request to FileServer.
+	// Strip the route prefix before handing the request to the shared static handler.
 	requestPath := strings.TrimPrefix(request.URL.Path, "/stations/")
 	parts := strings.SplitN(requestPath, "/", 3)
 	if len(parts) != 3 {
@@ -102,8 +103,17 @@ func (h *Handler) ServeStationPlayerStatic(writer http.ResponseWriter, request *
 		http.NotFound(writer, request)
 		return
 	}
-	request.URL.Path = "/" + relativePath
-	http.FileServer(http.Dir(current.Manifest.PlayerUi.RootDir)).ServeHTTP(writer, request)
+	static := h.static
+	// Keep manually constructed handlers safe by lazily restoring the shared handler.
+	if static == nil {
+		static = middleware.NewStaticHandler(h.logger)
+	}
+	static.ServeFileSystem(
+		writer,
+		request,
+		relativePath,
+		http.Dir(current.Manifest.PlayerUi.RootDir),
+	)
 }
 
 // servePlayerFile serves one UI file without FileServer's index redirects.

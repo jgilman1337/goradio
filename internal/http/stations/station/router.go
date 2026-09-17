@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/jgilman1337/goradio/internal/http/middleware"
 	loggerpkg "github.com/jgilman1337/goradio/internal/logger"
 	"github.com/jgilman1337/goradio/internal/station"
 )
@@ -72,6 +73,9 @@ type Handler struct {
 
 	// logger records listen and websocket diagnostics.
 	logger *slog.Logger
+
+	// static serves station UI files with shared path validation.
+	static *middleware.StaticHandler
 }
 
 // New creates a handler for individual station routes.
@@ -86,6 +90,7 @@ func New(store *station.Store, logger *slog.Logger) *Handler {
 	return &Handler{
 		store:  store,
 		logger: logger,
+		static: middleware.NewStaticHandler(logger),
 	}
 }
 
