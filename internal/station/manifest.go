@@ -39,6 +39,8 @@ type Manifest struct {
 	Description string `json:"description" yaml:"description" mapstructure:"description"`
 	// Genre is the genre of the station.
 	Genre string `json:"genre" yaml:"genre" mapstructure:"genre"`
+	// Unlisted is true when the station should not be listed in the station list.
+	Unlisted bool `json:"unlisted" yaml:"unlisted" mapstructure:"unlisted"`
 	// RootDataDir is the root directory for the station's backing audio files.
 	RootDataDir string `json:"root_data_dir" yaml:"root_data_dir" mapstructure:"root_data_dir" validate:"required"`
 	// PlayerUi configures the optional station-specific player UI.

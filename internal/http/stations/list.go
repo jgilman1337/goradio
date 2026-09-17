@@ -28,6 +28,11 @@ func (h *Handler) ServeList(w http.ResponseWriter, _ *http.Request) {
 		if !ok || current == nil || current.Manifest == nil || current.Manifest.ID == "" {
 			continue
 		}
+		// Additionally, skip stations that are unlisted.
+		if current.Manifest.Unlisted {
+			continue
+		}
+
 		manifests[current.Manifest.ID] = *current.Manifest
 	}
 
