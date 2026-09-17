@@ -6,9 +6,9 @@
 	import Metadata from "@/components/player/Metadata.svelte";
 	import NowPlaying from "@/components/player/NowPlaying.svelte";
 	import Progress from "@/components/player/Progress.svelte";
-	import { type PlayerState, emptyPlayerPresentation } from "@/components/player/types";
 	import { initGoradioPlayer } from "@/core/player/session";
 	import type { PlayerOptions, PlayerPlaybackState, PlayerSession } from "@/core/player/types";
+	import { createPlayerStore } from "@/stores/playerStore.svelte";
 
 	let {
 		endpoint = "",
@@ -20,40 +20,21 @@
 		stationName?: string;
 	} = $props();
 
-	/** Local playback state used by the Svelte control. */
-	let playbackState = $state<PlayerState>("idle");
+	/** Reactive state shared by the player component tree. */
+	const playerStore = createPlayerStore();
 
-	/** Station name shown in the document title after /info loads. */
-	let resolvedStationName = $state("");
-
-	/** Authoritative goradio server version from GET /version. */
-	let serverVersion = $state("");
-
-	/** Presentation snapshot published by the playback session. */
-	let presentation = $state(emptyPlayerPresentation());
+	/** Keeps prop-based station identity synchronized with the shared store. */
+	$effect(() => {
+		playerStore.stationId = stationId;
+		playerStore.stationName = stationName;
+	});
 
 	/** Document title using the station name and server version. */
 	const documentTitle = $derived(
-		`Station "${resolvedStationName || stationName || stationId || "goradio"}" | goradio${
-			serverVersion ? ` ${serverVersion}` : ""
+		`Station "${playerStore.stationName || playerStore.stationId || "goradio"}" | goradio${
+			playerStore.serverVersion ? ` ${playerStore.serverVersion}` : ""
 		}`,
 	);
-
-	/** Audio element owned by the Icecast runtime. */
-	let audio = $state<HTMLAudioElement | undefined>(undefined);
-
-	/** Toggles playback on the bound audio element. */
-	const toggle = () => {
-		if (!audio) {
-			return;
-		}
-		if (!audio.paused) {
-			audio.pause();
-			return;
-		}
-		playbackState = "buffering";
-		void audio.play();
-	};
 
 	/** Initialize once the audio element is bound; presentation arrives via callback. */
 	onMount(() => {
@@ -63,7 +44,7 @@
 			.then((response) => (response.ok ? response.json() : null))
 			.then((body: { version?: string } | null) => {
 				if (!cancelled && body?.version) {
-					serverVersion = body.version;
+					playerStore.serverVersion = body.version;
 				}
 			})
 			.catch(() => {});
@@ -75,7 +56,7 @@
 
 	/** Bind the headless session to the audio element without sharing presentation DOM. */
 	$effect(() => {
-		const audioElement = audio;
+		const audioElement = playerStore.audio;
 		const listenURL = endpoint;
 		if (!audioElement || !listenURL) {
 			return;
@@ -85,15 +66,15 @@
 			endpoint: listenURL,
 			audioElement,
 			onPlaybackStateChange: (state: PlayerPlaybackState) => {
-				playbackState = state;
+				playerStore.playbackState = state;
 			},
 			onUpdate: ({ stationName: nextStationName }: { stationName?: string }) => {
 				if (nextStationName) {
-					resolvedStationName = nextStationName;
+					playerStore.stationName = nextStationName;
 				}
 			},
 			onPresentation: (next) => {
-				presentation = next;
+				playerStore.presentation = next;
 			},
 		};
 		const player: PlayerSession = initGoradioPlayer(playerOptions);
@@ -101,8 +82,7 @@
 
 		return () => {
 			player.destroy();
-			playbackState = "idle";
-			presentation = emptyPlayerPresentation();
+			playerStore.resetSession();
 		};
 	});
 </script>
@@ -115,34 +95,16 @@
 <section
 	class="player"
 	data-endpoint={endpoint}
-	aria-label={`${resolvedStationName || stationName || stationId || "goradio"} player`}
+	aria-label={`${playerStore.stationName || playerStore.stationId || "goradio"} player`}
 >
 	<div class="cover-wrapper">
-		<Artwork
-			alt={`${resolvedStationName || stationName || stationId || "goradio"} artwork`}
-			src={presentation.artworkSrc}
-			hidden={presentation.artworkHidden}
-			buffering={presentation.buffering}
-		/>
-		<Controls state={playbackState} onToggle={toggle} />
+		<Artwork />
+		<Controls />
 	</div>
-	<audio bind:this={audio} controls class="audio-player"></audio>
-	<Progress elapsed={presentation.elapsed} duration={presentation.duration} ratio={presentation.progressRatio} />
-	<NowPlaying
-		stationId={stationId}
-		title={presentation.title}
-		byline={presentation.byline}
-	/>
-	<Metadata
-		listeningTime={presentation.listeningTime}
-		lag={presentation.lag}
-		buffer={presentation.buffer}
-		lagDebug={presentation.lagDebug}
-		metadataText={presentation.metadataText}
-		streamMetadata={presentation.streamMetadata}
-		queue={presentation.queue}
-		extraQueueCount={presentation.extraQueueCount}
-	/>
+	<audio bind:this={playerStore.audio} controls class="audio-player"></audio>
+	<Progress />
+	<NowPlaying />
+	<Metadata />
 </section>
 
 <style>

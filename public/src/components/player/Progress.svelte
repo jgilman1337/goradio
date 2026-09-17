@@ -1,19 +1,11 @@
 <script lang="ts">
-	let {
-		elapsed = "--:--",
-		duration = "--:--",
-		ratio = 0,
-	}: {
-		/** Elapsed time label from the presentation snapshot. */
-		elapsed?: string;
-		/** Duration label from the presentation snapshot. */
-		duration?: string;
-		/** Heard position as a 0–1 fill ratio. */
-		ratio?: number;
-	} = $props();
+	import { getPlayerStore } from "@/stores/playerStore.svelte";
+
+	/** Shared player state provided by the player root. */
+	const playerStore = getPlayerStore();
 
 	/** Width applied to the heard-progress fill. */
-	const fillWidth = $derived(`${Math.min(100, Math.max(0, ratio * 100))}%`);
+	const fillWidth = $derived(`${Math.min(100, Math.max(0, playerStore.presentation.progressRatio * 100))}%`);
 </script>
 
 <!-- Progress is derived from session timing, not fill-element style writes. -->
@@ -22,8 +14,8 @@
 		<div class="bar-fill" style:width={fillWidth}></div>
 	</div>
 	<div class="times">
-		<span>{elapsed}</span>
-		<span>{duration}</span>
+		<span>{playerStore.presentation.elapsed}</span>
+		<span>{playerStore.presentation.duration}</span>
 	</div>
 </div>
 

@@ -1,40 +1,39 @@
 <script lang="ts">
 	import MarqueeText from "@/components/player/MarqueeText.svelte";
+	import { getPlayerStore } from "@/stores/playerStore.svelte";
 
 	import DownloadBtn from "./DownloadBtn.svelte";
 
-	let {
-		stationId = "",
-		title = "",
-		byline = "",
-	}: {
-		/** Station identifier associated with the current player. */
-		stationId?: string;
-		/** Current title from the presentation snapshot. */
-		title?: string;
-		/** Current artist/album or status byline. */
-		byline?: string;
-	} = $props();
+	/** Shared player state provided by the player root. */
+	const playerStore = getPlayerStore();
 
-	const onClickDownload = () => {};
+	const onClickDownload = () => {
+		const stationId = playerStore.stationId;
+		if (!stationId) {
+			return;
+		}
+		const downloadURL = new URL(`/stations/${encodeURIComponent(stationId)}/download`, window.location.origin);
+		window.open(downloadURL, "_blank", "noopener,noreferrer");
+	};
 </script>
 
 <!-- Identity text marquees when title or byline is wider than the player. -->
-<section class="identity" data-station-id={stationId} aria-live="polite">
+<section class="identity" data-station-id={playerStore.stationId} aria-live="polite">
 	<div class="title">
 		<div class="title-text">
-			<MarqueeText speedPxPerSecond={67} text={title} />
+			<MarqueeText speedPxPerSecond={67} text={playerStore.presentation.title} />
 		</div>
 		<DownloadBtn
 			size="3em"
 			colorOuter="#000"
-			colorInner="#FFF"
+			colorInner="var(--player-text)"
 			colorOuterHover="var(--player-accent)"
+			disabled={!playerStore.stationId}
 			onClick={onClickDownload}
 		/>
 	</div>
 	<div class="byline">
-		<MarqueeText speedPxPerSecond={67} text={byline} />
+		<MarqueeText speedPxPerSecond={67} text={playerStore.presentation.byline} />
 	</div>
 </section>
 

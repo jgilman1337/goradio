@@ -6,6 +6,7 @@
 		colorOuterHover = colorOuter,
 		colorInnerHover = colorInner,
 		disabled = false,
+		onClick = () => {},
 	}: {
 		size?: string;
 		colorOuter?: string;
@@ -28,6 +29,7 @@
 	style:--download-color-inner={colorInner}
 	style:--download-color-inner-hover={colorInnerHover}
 	{disabled}
+	onclick={onClick}
 >
 	<svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
 		<g fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2">
@@ -41,8 +43,10 @@
 <style>
 	.download-btn {
 		display: flex;
+		flex: 0 0 auto;
 		align-items: center;
 		justify-content: center;
+		aspect-ratio: 1;
 		background-color: var(--download-color-outer);
 		color: var(--download-color-inner);
 		border-radius: 50%;

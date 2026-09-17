@@ -1,24 +1,17 @@
 <script lang="ts">
-	import type { PlayerState } from "@/components/player/types";
+	import { getPlayerStore } from "@/stores/playerStore.svelte";
 
-	let {
-		state = "idle",
-		onToggle = () => {},
-	}: {
-		/** The current state of the player. */
-		state?: PlayerState;
-		/** The function to call when the play/pause button is clicked. */
-		onToggle?: () => void;
-	} = $props();
+	/** Shared player state provided by the player root. */
+	const playerStore = getPlayerStore();
 </script>
 
 <!-- Playback chrome follows PlayerState rather than attributes written by the session. -->
 <button
 	class="play-btn"
-	class:playing={state === "playing" || state === "buffering"}
+	class:playing={playerStore.playbackState === "playing" || playerStore.playbackState === "buffering"}
 	type="button"
-	onclick={onToggle}
-	aria-label={state === "playing" ? "Pause" : "Play"}
+	onclick={() => playerStore.toggle()}
+	aria-label={playerStore.playbackState === "playing" ? "Pause" : "Play"}
 >
 	<span></span>
 </button>

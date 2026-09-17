@@ -1,34 +1,9 @@
 <script lang="ts">
 	import QueueTile from "@/components/player/QueueTile.svelte";
-	import type { PlayerQueueItem, PlayerStreamMetadataRow } from "@/core/player/types";
+	import { getPlayerStore } from "@/stores/playerStore.svelte";
 
-	let {
-		listeningTime = "00:00.0",
-		lag = "0.0s",
-		buffer = "0.0s",
-		lagDebug = "",
-		metadataText = "",
-		streamMetadata = [],
-		queue = [],
-		extraQueueCount = 0,
-	}: {
-		/** Total listening clock. */
-		listeningTime?: string;
-		/** Boundary lag label. */
-		lag?: string;
-		/** Buffered audio label. */
-		buffer?: string;
-		/** Diagnostic live-edge line. */
-		lagDebug?: string;
-		/** Formatted current metadata block. */
-		metadataText?: string;
-		/** Buffered-ahead metadata rows. */
-		streamMetadata?: PlayerStreamMetadataRow[];
-		/** Upcoming songs shown in the queue. */
-		queue?: PlayerQueueItem[];
-		/** Songs omitted from the queue strip. */
-		extraQueueCount?: number;
-	} = $props();
+	/** Shared player state provided by the player root. */
+	const playerStore = getPlayerStore();
 </script>
 
 <!-- Diagnostics and the upcoming queue render from the presentation snapshot. -->
@@ -38,19 +13,19 @@
 		<div class="current-time">
 			<div class="current-time-item">
 				<div class="current-time-label">Current Time</div>
-				<div class="current-time-value">{listeningTime}</div>
+				<div class="current-time-value">{playerStore.presentation.listeningTime}</div>
 			</div>
 			<div class="current-time-item">
 				<div class="current-time-label">Lag</div>
-				<div class="current-time-value">{lag}</div>
+				<div class="current-time-value">{playerStore.presentation.lag}</div>
 			</div>
 			<div class="current-time-item">
 				<div class="current-time-label">Buffer</div>
-				<div class="current-time-value">{buffer}</div>
+				<div class="current-time-value">{playerStore.presentation.buffer}</div>
 			</div>
 		</div>
-		<div class="lag-debug">{lagDebug}</div>
-		<pre class="metadata">{metadataText}</pre>
+		<div class="lag-debug">{playerStore.presentation.lagDebug}</div>
+		<pre class="metadata">{playerStore.presentation.metadataText}</pre>
 		<table>
 			<thead>
 				<tr>
@@ -59,7 +34,7 @@
 				</tr>
 			</thead>
 			<tbody>
-				{#each streamMetadata as row (row.time + row.metadata)}
+				{#each playerStore.presentation.streamMetadata as row (row.time + row.metadata)}
 					<tr>
 						<td class="time">{row.time}</td>
 						<td>
@@ -72,12 +47,12 @@
 	</details>
 	<div class="next-label">Up next</div>
 	<div class="next">
-		{#each queue as song (song.title + song.artworkSrc)}
+		{#each playerStore.presentation.queue as song (song.title + song.artworkSrc)}
 			<QueueTile title={song.title} artworkSrc={song.artworkSrc} />
 		{/each}
-		{#if extraQueueCount > 0}
+		{#if playerStore.presentation.extraQueueCount > 0}
 			<div class="slot">
-				<div class="tile tile-more">+ {extraQueueCount} more</div>
+				<div class="tile tile-more">+ {playerStore.presentation.extraQueueCount} more</div>
 			</div>
 		{/if}
 	</div>
