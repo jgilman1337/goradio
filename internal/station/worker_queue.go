@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/jgilman1337/goradio"
 	"github.com/jgilman1337/goradio/internal/queue"
 	"github.com/jgilman1337/goradio/pkg/stream"
 )
@@ -24,6 +25,12 @@ func (s *Station) Start() {
 	s.startOnce.Do(func() {
 		// Build queue and HTTP mounts once so all workers share them.
 		s.Queue = NewQueueFromManifest(s.Manifest)
+		s.Queue.SetSongCountCallback(func(count int) {
+			if count < 0 {
+				count = 0
+			}
+			s.SongCount.Store(uint64(count))
+		})
 		s.mounts = s.newMounts()
 		if len(s.mounts) > 0 {
 			s.Stream = s.mounts[0].stream
@@ -196,7 +203,7 @@ func newHTTPStream(station *Station, cfg *AudioStream) *stream.HTTPStream {
 		"Cache-Control":  "no-cache, no-store",
 		"Expires":        "0",
 		"Pragma":         "no-cache",
-		"Server":         "goradio 1.0.0-indev",
+		"Server":         "goradio " + goradio.Version,
 		"icy-name":       name,
 		"icy-genre":      manifest.Genre,
 		"icy-br":         strconv.Itoa(bitrate),

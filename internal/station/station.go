@@ -61,4 +61,7 @@ type Station struct {
 
 	// wg waits for queue and stream workers during Stop.
 	wg sync.WaitGroup
+
+	// SongCount is the number of songs discovered by the station. Updated by the queue worker.
+	SongCount atomic.Uint64
 }

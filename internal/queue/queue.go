@@ -50,6 +50,9 @@ type Queue struct {
 	prevQueueSize int
 	// nextQueueSize is the configured next-queue capacity.
 	nextQueueSize int
+
+	// onSongCountChange receives the number of songs found during a library scan.
+	onSongCountChange func(count int)
 }
 
 // Snapshot is a consistent view of the current, upcoming, and previous songs.
@@ -81,6 +84,14 @@ func New(config Config) *Queue {
 		PrevSongs:     prevSongs,
 		NextSongs:     nextSongs,
 	}
+}
+
+// SetSongCountCallback registers a callback for discovered library counts.
+func (q *Queue) SetSongCountCallback(callback func(count int)) {
+	if q == nil {
+		return
+	}
+	q.onSongCountChange = callback
 }
 
 // Current returns the song currently loaded for playback.

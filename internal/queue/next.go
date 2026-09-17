@@ -66,6 +66,14 @@ func (q *Queue) ReconcileLibrary() (dropped bool, err error) {
 	return dropped, q.checkLibrarySize(songs)
 }
 
+// reportSongCount publishes the number of playable files found by a scan.
+func (q *Queue) reportSongCount(count int) {
+	if q == nil || q.onSongCountChange == nil {
+		return
+	}
+	q.onSongCountChange(count)
+}
+
 // PickSongPath selects the next song path from songs without resolving metadata.
 // It refuses any path already on the playhead or in the next queue. A library
 // smaller than one playhead slot plus the next-queue length is an error.
@@ -182,6 +190,7 @@ func (q *Queue) listSongPaths() ([]string, error) {
 		}
 		return nil, fmt.Errorf("station: walk songs: %w", err)
 	}
+	q.reportSongCount(len(songs))
 	return songs, nil
 }
 
