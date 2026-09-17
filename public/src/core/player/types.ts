@@ -115,6 +115,44 @@ export interface PlayerSnapshot {
 export type PlayerPlaybackState = "buffering" | "playing" | "paused";
 
 /**
+ * Phase of a song-change notification.
+ */
+export type PlayerSongChangePhase = "before" | "after";
+
+/**
+ * Event delivered to song-change callbacks and hooks.
+ */
+export interface PlayerSongChangeEvent {
+	/** Whether the event occurs before or after the song boundary. */
+	phase: PlayerSongChangePhase;
+
+	/** Stable key for the song at the boundary. */
+	songKey: string;
+
+	/** Stable key for the previously heard song, when known. */
+	previousSongKey: string;
+
+	/** Metadata for the song associated with the event. */
+	metadata: PlayerMetadata;
+}
+
+/**
+ * Callback invoked for a song-change phase.
+ */
+export type PlayerSongChangeCallback = (event: PlayerSongChangeEvent) => void;
+
+/**
+ * One callback registration in the song-change event registry.
+ */
+export interface PlayerSongChangeRegistration {
+	/** Delay in milliseconds relative to the event phase. */
+	delayMS: number;
+
+	/** Function invoked when the registration reaches its delay. */
+	callback: PlayerSongChangeCallback;
+}
+
+/**
  * DOM bindings and configuration accepted by the playback session.
  */
 export interface PlayerOptions {
@@ -258,6 +296,15 @@ export interface PlayerSession {
 
 	/** Refreshes the station manifest and now-playing response. */
 	refetch: () => Promise<PlayerUpdate>;
+
+	/** Registers a callback before each song boundary. */
+	onBeforeSongChange: (callback: PlayerSongChangeCallback, delayMS?: number) => () => void;
+
+	/** Registers a callback at each song change. */
+	onSongChange: (callback: PlayerSongChangeCallback, delayMS?: number) => () => void;
+
+	/** Registers a callback after each song change. */
+	onAfterSongChange: (callback: PlayerSongChangeCallback, delayMS?: number) => () => void;
 
 	/** Binds presentation elements and begins stream playback. */
 	start: () => void;

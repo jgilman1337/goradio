@@ -24,6 +24,9 @@ import type {
 	PlayerSession,
 	PlayerSnapshot,
 	PlayerSong,
+	PlayerSongChangeEvent,
+	PlayerSongChangeCallback,
+	PlayerSongChangeRegistration,
 	PlayerStreamMetadataRow,
 	PlayerStreamProfile,
 	PlayerStreamSession,
@@ -158,6 +161,13 @@ export function initGoradioPlayer(options: PlayerOptions = {}): PlayerSession {
 	let lastArtworkDisplayKey = "";
 	let lastHeardMetadata: PlayerMetadata | null = null;
 	let pendingHeardMetadata: PlayerMetadata | null = null;
+	let beforeSongChangeSongKey = "";
+	let beforeSongChangeFired = new Set<number>();
+	let afterSongChangeTimers: number[] = [];
+	let songChangeGeneration = 0;
+	const beforeSongChangeRegistry: PlayerSongChangeRegistration[] = [];
+	const songChangeRegistry: PlayerSongChangeRegistration[] = [];
+	const afterSongChangeRegistry: PlayerSongChangeRegistration[] = [];
 	let clientSongEpoch: number | null = null;
 	let serverSnapshot: ServerSnapshot | null = null;
 	let stationID: string | null = null;
@@ -423,8 +433,10 @@ export function initGoradioPlayer(options: PlayerOptions = {}): PlayerSession {
 			if (streamSession) {
 				streamSession.snapshot = snapshot;
 			}
+			stationPlaying = snapshot;
 			updateServerSnapshot(snapshot);
 			renderPlayingQueue(snapshot);
+			notifyStationUpdate();
 			const song = songFromPlayingSnapshot(snapshot, metadata);
 			if (!song || !metadataMatchesSong(song, metadata)) {
 				return;
@@ -565,6 +577,102 @@ export function initGoradioPlayer(options: PlayerOptions = {}): PlayerSession {
 	};
 
 	/**
+	 * Returns a non-negative hook delay in milliseconds.
+	 */
+	const songChangeHookDelayMS = (delayMS: unknown): number => Math.max(0, Number(delayMS) || 0);
+
+	/**
+	 * Adds a callback to a song-change registry and returns its unregister function.
+	 */
+	const registerSongChangeCallback = (
+		registry: PlayerSongChangeRegistration[],
+		callback: PlayerSongChangeCallback,
+		delayMS = 0,
+	) => {
+		const registration: PlayerSongChangeRegistration = { callback, delayMS };
+		registry.push(registration);
+		return () => {
+			const index = registry.indexOf(registration);
+			if (index >= 0) {
+				registry.splice(index, 1);
+			}
+		};
+	};
+
+	/**
+	 * Cancels delayed song-change work for the current session generation.
+	 */
+	const cancelSongChangeHooks = () => {
+		for (const timer of afterSongChangeTimers) {
+			cancelTimeout(timer);
+		}
+		afterSongChangeTimers = [];
+		songChangeGeneration++;
+		beforeSongChangeSongKey = "";
+		beforeSongChangeFired = new Set<number>();
+	};
+
+	/**
+	 * Schedules the configured after-boundary hook.
+	 */
+	const scheduleAfterSongChangeHook = (event: PlayerSongChangeEvent) => {
+		const registrations = [...songChangeRegistry, ...afterSongChangeRegistry];
+		if (registrations.length === 0) {
+			return;
+		}
+		const generation = songChangeGeneration;
+		for (const registration of registrations) {
+			const timer = scheduleTimeout(() => {
+				afterSongChangeTimers = afterSongChangeTimers.filter((handle) => handle !== timer);
+				if (!destroyed && generation === songChangeGeneration) {
+					registration.callback(event);
+				}
+			}, songChangeHookDelayMS(registration.delayMS));
+			afterSongChangeTimers.push(timer);
+		}
+	};
+
+	/**
+	 * Arms the before-boundary hook for the currently heard song.
+	 */
+	const armBeforeSongChangeHook = (songKey: string) => {
+		beforeSongChangeSongKey = songKey;
+		beforeSongChangeFired = new Set<number>();
+	};
+
+	/**
+	 * Runs the before-boundary hook once playback reaches its delay window.
+	 */
+	const maybeInvokeBeforeSongChangeHook = () => {
+		const registrations = beforeSongChangeRegistry;
+		if (
+			registrations.length === 0 ||
+			!beforeSongChangeSongKey ||
+			!lastHeardMetadata ||
+			trackDurationMS <= 0 ||
+			audioElement.paused
+		) {
+			return;
+		}
+		const remainingMS = trackDurationMS - currentTrackPositionMS(audioElement);
+		for (const [index, registration] of registrations.entries()) {
+			if (
+				beforeSongChangeFired.has(index) ||
+				remainingMS > songChangeHookDelayMS(registration.delayMS)
+			) {
+				continue;
+			}
+			beforeSongChangeFired.add(index);
+			registration.callback({
+				phase: "before",
+				songKey: beforeSongChangeSongKey,
+				previousSongKey: "",
+				metadata: lastHeardMetadata,
+			});
+		}
+	};
+
+	/**
 	 * Writes the title and byline presentation values.
 	 */
 	const renderIdentity = (metadata: PlayerMetadata) => {
@@ -645,6 +753,7 @@ export function initGoradioPlayer(options: PlayerOptions = {}): PlayerSession {
 	const commitHeardMetadata = (metadata: PlayerMetadata) => {
 		lastHeardMetadata = metadata;
 		currentMetadataSongKey = metadataSongKey(metadata);
+		const previousSongKey = heardSongKey;
 		const songChanged = applyMetadataPlayback(metadata);
 		const displayKey = metadataDisplayKey(metadata);
 		const artworkChanged = Boolean(displayKey) && displayKey !== lastArtworkDisplayKey;
@@ -653,6 +762,16 @@ export function initGoradioPlayer(options: PlayerOptions = {}): PlayerSession {
 		}
 		if (songChanged) {
 			recordBoundaryLag();
+			armBeforeSongChangeHook(currentMetadataSongKey);
+			if (previousSongKey) {
+				const event: PlayerSongChangeEvent = {
+					phase: "after",
+					songKey: currentMetadataSongKey,
+					previousSongKey,
+					metadata,
+				};
+				scheduleAfterSongChangeHook(event);
+			}
 		}
 		const holding = typeof startupHoldPending !== "undefined" && startupHoldPending;
 		if ((songChanged || artworkChanged) && !holding) {
@@ -1474,6 +1593,7 @@ export function initGoradioPlayer(options: PlayerOptions = {}): PlayerSession {
 				suppressConnectionRetry = true;
 				cancelConnectionRetry();
 				resetConnectionRetry();
+				cancelSongChangeHooks();
 				artworkRequestGeneration++;
 				await stopIcecastMetadataPlayer();
 				displayedArtworkKey = "";
@@ -1576,6 +1696,7 @@ export function initGoradioPlayer(options: PlayerOptions = {}): PlayerSession {
 		maybeRebindEvents();
 		maybeCommitPendingOpusBoundary();
 		updatePlaybackDisplay();
+		maybeInvokeBeforeSongChangeHook();
 		if (!startupHoldPending) {
 			trimOpusLiveBuffer();
 		}
@@ -1618,6 +1739,12 @@ export function initGoradioPlayer(options: PlayerOptions = {}): PlayerSession {
 		get stationID() {
 			return stationID;
 		},
+		onBeforeSongChange: (callback: PlayerSongChangeCallback, delayMS = 0) =>
+			registerSongChangeCallback(beforeSongChangeRegistry, callback, delayMS),
+		onSongChange: (callback: PlayerSongChangeCallback, delayMS = 0) =>
+			registerSongChangeCallback(songChangeRegistry, callback, delayMS),
+		onAfterSongChange: (callback: PlayerSongChangeCallback, delayMS = 0) =>
+			registerSongChangeCallback(afterSongChangeRegistry, callback, delayMS),
 		refetch: async () => {
 			// Refresh both public station endpoints without rebuilding audio.
 			const listenURL = endpoint.value;
@@ -1638,6 +1765,7 @@ export function initGoradioPlayer(options: PlayerOptions = {}): PlayerSession {
 				return;
 			}
 			destroyed = true;
+			cancelSongChangeHooks();
 			artworkRequestGeneration++;
 			started = false;
 			cancelConnectionRetry();

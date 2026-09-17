@@ -1,6 +1,6 @@
 --- a/src/player_ui/types.ts
 +++ b/src/player_ui/types.ts
-@@ -1,4 +1,206 @@
+@@ -1,4 +1,215 @@
 -import type { PlayerPresentation } from "@/core/player/types";
 +/**
 + * Types shared by the headless player runtime and its presentation layers.
@@ -198,6 +198,15 @@
 +
 +	/** Refreshes the station manifest and now-playing response. */
 +	refetch: () => Promise<PlayerUpdate>;
++
++	/** Registers a callback before each song boundary. */
++	onBeforeSongChange: (callback: PlayerSongChangeCallback, delayMS?: number) => () => void;
++
++	/** Registers a callback at each song change. */
++	onSongChange: (callback: PlayerSongChangeCallback, delayMS?: number) => () => void;
++
++	/** Registers a callback after each song change. */
++	onAfterSongChange: (callback: PlayerSongChangeCallback, delayMS?: number) => () => void;
 +
 +	/** Binds presentation elements and begins stream playback. */
 +	start: () => void;
