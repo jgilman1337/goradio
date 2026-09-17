@@ -1,9 +1,0 @@
---- a/src/player_ui/Controls.svelte
-+++ b/src/player_ui/Controls.svelte
-@@ -1,5 +1,5 @@
- <script lang="ts">
--	import type { PlayerState } from "@/components/player/types";
-+	import type { PlayerState } from "@/player_ui/types";
- 
- 	let {
- 		state = "idle",

@@ -104,7 +104,7 @@ func (h *StaticHandler) ServeFileSystem(
 	files http.FileSystem,
 ) {
 	// Reject malformed, blacklisted, missing, symlinked, and directory paths.
-	if h.isDenied(requestPath) || files == nil {
+	if h.isDenied(requestPath) || files == nil || !fileExists(files, requestPath) {
 		h.logger.Debug("static file request denied", "path", request.URL.Path)
 		http.NotFound(writer, request)
 		return

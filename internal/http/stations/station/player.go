@@ -18,14 +18,11 @@ const (
 	// PlayerPath is the URL for the embedded player UI.
 	PlayerPath = "/player"
 
-	// stationPlayerPath is the URL for a station's player entrypoint.
+	// stationPlayerPath is the Chi pattern for a station's player entrypoint.
 	stationPlayerPath = "/{id}/player"
 
-	// stationPlayerStaticPath is the URL prefix for station UI assets.
-	stationPlayerStaticPath = "/{id}/static/*"
-
-	// stationPlayerAssetsPath is the URL prefix emitted by station-local Vite builds.
-	stationPlayerAssetsPath = "/{id}/assets/*"
+	// stationPlayerFilesPath is the URL prefix for every file in a station UI.
+	stationPlayerFilesPath = "/{id}/player/*"
 )
 
 // ServePlayer serves the embedded global player page.
@@ -43,6 +40,14 @@ func ServePlayer(writer http.ResponseWriter, request *http.Request) {
 
 // ServeStationPlayer serves a station's configured player entrypoint.
 func (h *Handler) ServeStationPlayer(writer http.ResponseWriter, request *http.Request) {
+	// Add a trailing slash so relative URLs resolve inside the player directory.
+	if !strings.HasSuffix(request.URL.Path, "/") {
+		target := *request.URL
+		target.Path += "/"
+		http.Redirect(writer, request, target.String(), http.StatusPermanentRedirect)
+		return
+	}
+
 	// Resolve the station referenced by the URL.
 	current, ok := h.store.Get(chi.URLParam(request, "id"))
 	if !ok || current.Manifest == nil {
@@ -60,6 +65,7 @@ func (h *Handler) ServeStationPlayer(writer http.ResponseWriter, request *http.R
 		http.NotFound(writer, request)
 		return
 	}
+
 	// Fall back to the embedded player when the configured custom entrypoint
 	// has not been built or is otherwise unavailable.
 	if _, err := os.Stat(filepath.Join(current.Manifest.PlayerUi.RootDir, indexName)); err != nil {
@@ -74,35 +80,35 @@ func (h *Handler) ServeStationPlayer(writer http.ResponseWriter, request *http.R
 		ServePlayer(writer, request)
 		return
 	}
+
+	// Serve the configured station entrypoint without FileServer's index redirect.
 	servePlayerFile(writer, request, http.Dir(current.Manifest.PlayerUi.RootDir), indexName)
 }
 
-// ServeStationPlayerStatic serves files from a station's configured UI root.
-func (h *Handler) ServeStationPlayerStatic(writer http.ResponseWriter, request *http.Request) {
+// ServeStationPlayerFile serves a file from a station's configured player directory.
+func (h *Handler) ServeStationPlayerFile(writer http.ResponseWriter, request *http.Request) {
+	// Resolve the wildcard path captured after /player/.
+	h.serveStationPlayerFile(writer, request, chi.URLParam(request, "*"))
+}
+
+// serveStationPlayerFile serves one station site file through the shared handler.
+func (h *Handler) serveStationPlayerFile(
+	writer http.ResponseWriter,
+	request *http.Request,
+	relativePath string,
+) {
 	// Resolve the station referenced by the URL.
 	current, ok := h.store.Get(chi.URLParam(request, "id"))
 	if !ok || current.Manifest == nil || current.Manifest.PlayerUi == nil {
 		http.NotFound(writer, request)
 		return
 	}
-
-	// Strip the route prefix before handing the request to the shared static handler.
-	requestPath := strings.TrimPrefix(request.URL.Path, "/stations/")
-	parts := strings.SplitN(requestPath, "/", 3)
-	if len(parts) != 3 {
-		http.NotFound(writer, request)
-		return
-	}
-
-	// Remove the legacy static URL segment while preserving assets subdirectories.
-	relativePath := parts[2]
-	if parts[1] != "static" {
-		relativePath = parts[1] + "/" + parts[2]
-	}
 	if !validRelativePath(relativePath) {
 		http.NotFound(writer, request)
 		return
 	}
+
+	// Serve the requested site file through the shared static handler.
 	static := h.static
 	// Keep manually constructed handlers safe by lazily restoring the shared handler.
 	if static == nil {

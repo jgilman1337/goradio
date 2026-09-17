@@ -66,6 +66,7 @@ The zip flattens the in-repo frontend into:
 src/
 ├── index.html
 ├── main.ts
+├── PlayerPage.svelte
 ├── player_ui/
 │   ├── Artwork.svelte
 │   ├── Controls.svelte
@@ -87,33 +88,31 @@ layout.
 
 ## How export works
 
-1. Copy the current player page, Svelte components, and frontend config from
+1. Copy the current player page shell, `PlayerPage.svelte`, presentation
+   components, and frontend config from
    `public/`.
-2. Apply every file in `patches/` with GNU `patch`.
-3. Zip the result.
+2. Rewrite source imports, inline the current SDK types, and generate the
+   station entrypoint and SDK declarations directly from those sources.
+3. Apply configuration patches with GNU `patch`.
+4. Zip the result.
 
-Patches perform the important transformations:
+Only configuration requires patches:
 
-- move `src/components/player/*` imports to `src/player_ui/*`
-- inline the SDK type surface from `src/core/player/types.ts` into
-  `src/player_ui/types.ts`
-- switch `Player.svelte` to `window.playerSDK.initGoradioPlayer()`
-- load `/static/assets/player-sdk.js` from `src/main.ts`
-- add `src/sdk.d.ts` ambient declarations for the runtime SDK
-- flatten `vite.config.js` for a station-local build with `./` asset base
+- `vite.config.js` is flattened for a station-local build with `./` asset base.
+- `package.json` removes the bundled runtime dependency because the server
+  provides the SDK.
 
 ## Regenerate patches
 
-Run this after changing files under `public/src/components/player/`,
-`public/src/core/player/types.ts`, `public/src/pages/station/player/`, or the
-frontend build config:
+Run this after changing the frontend build config or package dependencies:
 
 ```bash
 python3 public/export_player_ui/regenerate_patches.py
 ```
 
-`regenerate_patches.py` stages the current `public/` sources, computes the
-desired export output, and rewrites the unified diff files in `patches/`.
+`regenerate_patches.py` rewrites the configuration patches in `patches/`.
+Player source changes are picked up directly by the exporter and do not require
+patch regeneration.
 
 Review the regenerated patch diffs before committing them.
 
@@ -127,8 +126,12 @@ bun run build
 ```
 
 The production bundle uses relative asset URLs, which work for any station
-without embedding a station ID. For development, run `bun run dev`; Vite
-proxies `/static`, `/stations`, and `/version` to `http://localhost:9999`.
+without embedding a station ID. Goradio serves the complete build directory
+under `/stations/{id}/player/`, including root files such as `footer.json` and
+nested assets. For development, run `bun run dev`; Vite proxies `/static`,
+`/stations`, and `/version` to `http://localhost:9999`.
 
 Build output lands in `dist/`. Point a station manifest `player_ui.root_dir` at
-that directory.
+that directory. To include additional root-level site files such as
+`footer.json`, place them in the exported project's `public/` directory; Vite
+copies that directory into the root of `dist/`.

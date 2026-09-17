@@ -5,8 +5,9 @@ The archive flattens the goradio frontend source into a station-customizable
 layout that depends on the compiled player SDK served by goradio at
 ``/static/assets/player-sdk.js`` instead of bundling SDK source.
 
-Transformations are defined as patch files in this directory. Regenerate them
-from the current public frontend tree with:
+Configuration transformations are defined as patch files in this directory.
+Source transformations are applied directly from the current public frontend
+tree. Regenerate configuration patches with:
 
     python3 public/export_player_ui/regenerate_patches.py
 
@@ -64,13 +65,16 @@ def resolve_player_page_dir(public_dir: Path) -> Path:
 	)
 
 
-def apply_patches(root: Path) -> None:
-	"""Apply every embedded unified diff patch to the export tree.
+def apply_patches(root: Path, allowed_paths: set[str]) -> None:
+	"""Apply selected configuration patches to the export tree.
 
 	Patches are stored under ``patches/`` and use paths relative to the exported
 	project root, so ``-p1`` strips the diff's ``a/`` prefix correctly.
 	"""
 	for patch_path in sorted(PATCHES_DIR.rglob("*.patch")):
+		relative_path = patch_path.relative_to(PATCHES_DIR).with_suffix("")
+		if relative_path.as_posix() not in allowed_paths:
+			continue
 		result = subprocess.run(
 			["patch", "-p1", "--forward", "-d", str(root), "-i", str(patch_path)],
 			capture_output=True,
@@ -80,6 +84,131 @@ def apply_patches(root: Path) -> None:
 		if result.returncode != 0:
 			details = (result.stdout + result.stderr).strip()
 			raise RuntimeError(f"failed to apply patch {patch_path.name}: {details}")
+
+
+def iter_export_blocks(text: str) -> dict[str, str]:
+	"""Index exported type and interface declarations by name."""
+	lines = text.splitlines(keepends=True)
+	blocks: dict[str, str] = {}
+	index = 0
+	while index < len(lines):
+		start = index
+		while index < len(lines) and not lines[index].startswith("export "):
+			index += 1
+		if index >= len(lines):
+			break
+		header = lines[index]
+		if header.startswith("export interface ") or header.startswith("export type "):
+			name = header.split()[2].split("{")[0].split("=")[0].strip()
+			depth = header.count("{") - header.count("}")
+			index += 1
+			while index < len(lines) and depth > 0:
+				depth += lines[index].count("{") - lines[index].count("}")
+				index += 1
+			blocks[name] = "".join(lines[start:index]).rstrip() + "\n"
+			continue
+		index += 1
+	return blocks
+
+
+def extract_core_types(core_types_path: Path) -> str:
+	"""Return the SDK type surface required by the exported player UI."""
+	type_names = (
+		"PlayerArtwork",
+		"PlayerMetadata",
+		"PlayerSong",
+		"PlayerPlaying",
+		"PlayerPlaybackState",
+		"PlayerSongChangePhase",
+		"PlayerSongChangeEvent",
+		"PlayerSongChangeCallback",
+		"PlayerSongChangeRegistration",
+		"PlayerOptions",
+		"PlayerQueueItem",
+		"PlayerStreamMetadataRow",
+		"PlayerPresentation",
+		"PlayerUpdate",
+		"PlayerSession",
+	)
+	blocks = iter_export_blocks(core_types_path.read_text(encoding="utf-8"))
+	missing = [name for name in type_names if name not in blocks]
+	if missing:
+		raise KeyError(f"missing core player types: {', '.join(missing)}")
+	return "\n".join(blocks[name].rstrip() for name in type_names) + "\n\n"
+
+
+def transform_types(text: str, core_types: str) -> str:
+	"""Inline current core player types into the exported types module."""
+	return text.replace(
+		'import type { PlayerPresentation } from "@/core/player/types";\n\n',
+		core_types,
+	)
+
+
+def transform_player(text: str) -> str:
+	"""Rewrite the player component for the server-provided SDK runtime."""
+	text = text.replace("@/components/player", "@/player_ui")
+	text = text.replace('import { initGoradioPlayer } from "@/core/player/session";\n', "")
+	text = text.replace(
+		'import type { PlayerOptions, PlayerPlaybackState, PlayerSession } from "@/core/player/types";\n',
+		"",
+	)
+	text = text.replace(
+		'import { type PlayerState, emptyPlayerPresentation } from "@/player_ui/types";',
+		'import {\n\t\ttype PlayerOptions,\n\t\ttype PlayerPlaybackState,\n\t\ttype PlayerSession,\n\t\ttype PlayerState,\n\t\temptyPlayerPresentation,\n\t} from "@/player_ui/types";',
+	)
+	return text.replace(
+		"const player: PlayerSession = initGoradioPlayer(playerOptions);",
+		"const player: PlayerSession = window.playerSDK.initGoradioPlayer(playerOptions);",
+	)
+
+
+def transform_main(_: str) -> str:
+	"""Generate the station entrypoint that loads the server-provided SDK."""
+	return """\
+import { mount } from "svelte";
+
+/** Load the server-provided SDK before registering the custom element. */
+const sdkURL = "/static/assets/player-sdk.js";
+await import(/* @vite-ignore */ sdkURL);
+
+/** Register the custom player presentation after the SDK is available. */
+await import("@/player_ui");
+
+import PlayerPage from "./PlayerPage.svelte";
+
+/** Find the page mount point declared by the player HTML shell. */
+const target = document.getElementById("app");
+if (!target) {
+	throw new Error("Missing #app mount target");
+}
+
+/** Mount the station player page component. */
+mount(PlayerPage, { target });
+
+export {};
+"""
+
+
+def generate_sdk_d_ts() -> str:
+	"""Generate declarations for the server-provided player SDK."""
+	return """\
+import type { PlayerOptions, PlayerSession } from "@/player_ui/types";
+
+declare global {
+	interface Window {
+		playerSDK: {
+			initGoradioPlayer(options: PlayerOptions): PlayerSession;
+		};
+	}
+}
+
+declare module "/static/assets/player-sdk.js" {
+	export function initGoradioPlayer(options: PlayerOptions): PlayerSession;
+}
+
+export {};
+"""
 
 
 def copy_extra_paths(src_root: Path, extra_paths: list[Path], dest_src: Path) -> None:
@@ -115,15 +244,29 @@ def build_export_tree(
 	player_ui_dir = src_dir / "player_ui"
 	player_ui_dir.mkdir(parents=True)
 
-	# Page entrypoints are flattened to src/index.html and src/main.ts.
+	# Page entrypoints are flattened to src/index.html and generated src/main.ts.
 	index_source = index_html or (player_page_dir / "index.html")
 	shutil.copy2(index_source, src_dir / "index.html")
 	shutil.copy2(public_dir / "src/vite-env.d.ts", src_dir / "vite-env.d.ts")
-	shutil.copy2(player_page_dir / "main.ts", src_dir / "main.ts")
+	(src_dir / "main.ts").write_text(transform_main(""), encoding="utf-8")
+	shutil.copy2(player_page_dir / "PlayerPage.svelte", src_dir / "PlayerPage.svelte")
 
-	# Presentation components keep their source content; patches rewrite imports.
+	# Copy current presentation sources and adapt station-local import boundaries.
+	core_types = extract_core_types(public_dir / "src/core/player/types.ts")
 	for source in sorted(player_ui_source.iterdir()):
-		shutil.copy2(source, player_ui_dir / source.name)
+		text = source.read_text(encoding="utf-8")
+		if source.name == "types.ts":
+			text = transform_types(text, core_types)
+		elif source.name == "Player.svelte":
+			text = transform_player(text)
+		else:
+			text = text.replace("@/components/player", "@/player_ui")
+			if source.name == "Metadata.svelte":
+				text = text.replace("@/core/player/types", "@/player_ui/types")
+		(player_ui_dir / source.name).write_text(text, encoding="utf-8")
+
+	# The SDK declaration is generated from the current external runtime boundary.
+	(src_dir / "sdk.d.ts").write_text(generate_sdk_d_ts(), encoding="utf-8")
 
 	for config_name in ROOT_CONFIG_FILES:
 		source = public_dir / config_name
@@ -133,8 +276,8 @@ def build_export_tree(
 
 	shutil.copy2(public_dir / "vite.config.js", temp_dir / "vite.config.js")
 
-	# Patches flatten paths, inline SDK types, and wire up the external runtime.
-	apply_patches(temp_dir)
+	# Only configuration patches remain; source files are copied and transformed above.
+	apply_patches(temp_dir, {"package.json", "vite.config.js"})
 
 	if extra_paths:
 		copy_extra_paths(public_dir, extra_paths, src_dir)

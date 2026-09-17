@@ -1,9 +1,0 @@
---- a/src/player_ui/NowPlaying.svelte
-+++ b/src/player_ui/NowPlaying.svelte
-@@ -1,5 +1,5 @@
- <script lang="ts">
--	import MarqueeText from "@/components/player/MarqueeText.svelte";
-+	import MarqueeText from "@/player_ui/MarqueeText.svelte";
- 
- 	let {
- 		title = "",

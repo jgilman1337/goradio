@@ -163,9 +163,11 @@
 		display: grid;
 		place-items: center;
 		min-height: 100vh;
-		max-width: 36rem;
+		min-width: 0;
+		width: 100%;
+		max-width: none;
 		margin: 0 auto;
-		padding: 2rem 1.25rem 3rem;
+		padding: 0;
 	}
 
 	:global(*),
@@ -176,8 +178,16 @@
 
 	:global(goradio-player) {
 		display: block;
+		min-width: 0;
 		width: 100%;
 		max-width: 36rem;
+	}
+
+	:global(#app) {
+		display: flex;
+		justify-content: center;
+		min-width: 0;
+		width: 100%;
 	}
 
 	.audio-player {

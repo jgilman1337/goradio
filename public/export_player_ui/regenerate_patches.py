@@ -251,62 +251,8 @@ def main() -> int:
 	staging = Path(tempfile.mkdtemp())
 	after = Path(tempfile.mkdtemp())
 	try:
-		# Stage the unmodified player UI sources from public/.
-		player_ui = staging / "src/player_ui"
-		player_ui.mkdir(parents=True)
-		for source in sorted((PUBLIC_DIR / "src/components/player").iterdir()):
-			if source.is_file():
-				shutil.copy2(source, player_ui / source.name)
-
-		shutil.copytree(staging, after, dirs_exist_ok=True)
-
-		# Simple path rewrites become their own patch files.
-		for name in ("Controls.svelte", "index.ts", "NowPlaying.svelte", "QueueTile.svelte"):
-			path = after / "src/player_ui" / name
-			path.write_text(path.read_text(encoding="utf-8").replace("@/components/player", "@/player_ui"))
-
-		metadata = after / "src/player_ui/Metadata.svelte"
-		metadata.write_text(
-			metadata.read_text(encoding="utf-8")
-			.replace("@/components/player", "@/player_ui")
-			.replace("@/core/player/types", "@/player_ui/types")
-		)
-
-		player = after / "src/player_ui/Player.svelte"
-		player.write_text(transform_player(player.read_text(encoding="utf-8")))
-
-		core_types = extract_core_types(PUBLIC_DIR / "src/core/player/types.ts")
-		types_after = after / "src/player_ui/types.ts"
-		types_after.write_text(
-			transform_types((staging / "src/player_ui/types.ts").read_text(encoding="utf-8"), core_types)
-		)
-
-		for relative in (
-			"src/player_ui/Controls.svelte",
-			"src/player_ui/index.ts",
-			"src/player_ui/Metadata.svelte",
-			"src/player_ui/NowPlaying.svelte",
-			"src/player_ui/QueueTile.svelte",
-			"src/player_ui/Player.svelte",
-			"src/player_ui/types.ts",
-		):
-			write_patch(staging / relative, after / relative, relative)
-
-		# main.ts is flattened from the station player page entrypoint.
-		(staging / "src").mkdir(parents=True, exist_ok=True)
-		shutil.copy2(PUBLIC_DIR / "src/pages/station/player/main.ts", staging / "src/main.ts")
-		(after / "src/main.ts").write_text(
-			transform_main((staging / "src/main.ts").read_text(encoding="utf-8")),
-			encoding="utf-8",
-		)
-		write_patch(staging / "src/main.ts", after / "src/main.ts", "src/main.ts")
-
-		# sdk.d.ts is export-only and therefore added via an add-file patch.
-		sdk_after = after / "src/sdk.d.ts"
-		sdk_after.parent.mkdir(parents=True, exist_ok=True)
-		sdk_after.write_text(generate_sdk_d_ts(), encoding="utf-8")
-		write_add_patch(sdk_after, "src/sdk.d.ts")
-
+		# Only configuration files need patches; source transformations happen
+		# directly in export_player_ui.py so they cannot drift from public/.
 		shutil.copy2(PUBLIC_DIR / "vite.config.js", staging / "vite.config.js")
 		(after / "vite.config.js").write_text(
 			transform_vite((PUBLIC_DIR / "vite.config.js").read_text(encoding="utf-8")),
