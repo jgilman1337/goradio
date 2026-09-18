@@ -1,0 +1,13 @@
+.git
+.cursor
+research
+node_modules
+**/node_modules
+public/dist
+public/dist-svelte-spike
+build
+*.zip
+demo
+config.yml
+__pycache__
+player_ui_template-svelte-*

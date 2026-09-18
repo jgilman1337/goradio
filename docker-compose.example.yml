@@ -1,0 +1,50 @@
+# Example Compose file for running the goradio image locally.
+#
+# Copy this file, then start from the repository root (the same directory as
+# the Dockerfile and your config.yml):
+#
+#   cp docker-compose.example.yml docker-compose.yml
+#   cp config.example.yml config.yml   # if you do not already have one
+#   docker compose up --build
+#
+# This file defines ONE service. The Dockerfile uses extra build stages (bun
+# and golang) only to compile the binary; they are not extra running containers.
+#
+# The process working directory inside the image is /app. goradio loads
+# /app/config.yml by default ($PWD/config.yml). Relative stations_root values
+# in that file are resolved against /app, which is why the demo tree is mounted
+# at /app/demo when config.yml says stations_root: demo.
+#
+# Create config.yml BEFORE the first `compose up`. If the host path does not
+# exist, Docker creates a directory at ./config.yml and the server cannot
+# load it as a YAML file.
+#
+# GORADIO_* environment variables still override values from the mounted file.
+# Do not put secrets only in the image; keep them in the host config or env.
+
+services:
+  # HTTP radio server. Encodes with FFmpeg and uses ImageMagick for artwork conversion.
+  goradio:
+    # Build the image from the Dockerfile in this directory.
+    build: .
+    # Tag applied to the image this service runs.
+    image: goradio:1.0.0
+    ports:
+      # HOST:CONTAINER. The container port MUST match listen.port in the
+      # mounted config.yml. The image EXPOSE metadata is 8080; that does not
+      # change which port the process binds. This example uses 9999 to match
+      # a typical local config.yml (listen.port: 9999). If you use
+      # config.example.yml defaults, change this to "8080:8080".
+      - "9999:9999"
+    volumes:
+      # Process config. Read-only so the container cannot rewrite host settings.
+      # Path inside the container is the default $PWD/config.yml load path.
+      - ./config.yml:/app/config.yml:ro
+      # Station manifests and audio. Read-only: encoding reads files; it does
+      # not write the library. The mount destination must match stations_root
+      # after it is joined to /app. For stations_root: stations, mount at /app/stations.
+      # For stations_root: stations, use ./stations:/app/stations:ro instead.
+      - ./stations:/app/stations:ro
+    # Restart on crash and after Docker daemon reboot, but not after a
+    # manual `compose stop`.
+    restart: unless-stopped
