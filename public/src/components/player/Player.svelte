@@ -122,7 +122,7 @@
 		min-height: 100%;
 		background: var(--player-bg);
 		color: var(--player-text);
-		font-family: system-ui, sans-serif;
+		font-family: "Noto Sans", "Noto Sans Arabic", "Noto Sans JP", sans-serif;
 	}
 
 	:global(body) {
