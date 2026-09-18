@@ -31,10 +31,8 @@ services:
     image: goradio:1.0.0
     ports:
       # HOST:CONTAINER. The container port MUST match listen.port in the
-      # mounted config.yml. The image EXPOSE metadata is 8080; that does not
-      # change which port the process binds. This example uses 9999 to match
-      # a typical local config.yml (listen.port: 9999). If you use
-      # config.example.yml defaults, change this to "8080:8080".
+      # mounted config.yml. This example uses 9999 to match a typical local
+      # config.yml. If you use config.example.yml defaults, use "8080:8080".
       - "9999:9999"
     volumes:
       # Process config. Read-only so the container cannot rewrite host settings.

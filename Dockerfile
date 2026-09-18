@@ -29,5 +29,4 @@ WORKDIR /app
 COPY --from=build /src/build/goradio /app/goradio
 RUN chown goradio:goradio /app/goradio
 USER goradio
-EXPOSE 8080
 ENTRYPOINT ["/app/goradio"]
