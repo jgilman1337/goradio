@@ -10,6 +10,14 @@ import (
 	"strings"
 )
 
+const (
+	// defaultWordmarkFont is the ImageMagick font family used when
+	// GORADIO_WORDMARK_FONT is unset.
+	defaultWordmarkFont = "sans-serif"
+	// wordmarkFontEnv overrides the ImageMagick font name for wordmarks.
+	wordmarkFontEnv = "GORADIO_WORDMARK_FONT"
+)
+
 // GenerateWordmarkOptions are the options for generating a wordmark.
 type GenerateWordmarkOptions struct {
 	// SquareSize is the output width and height in pixels.
@@ -71,7 +79,7 @@ func GenerateWordmark(text string, options *GenerateWordmarkOptions) ([]byte, er
 		"-background", colorValue,
 		"-fill", "#ffffff",
 		"-gravity", "center",
-		"-font", "sans-serif",
+		"-font", wordmarkFont(),
 		"-pointsize", fontSize,
 		"label:" + text,
 		"-trim", "+repage",
@@ -86,4 +94,16 @@ func GenerateWordmark(text string, options *GenerateWordmarkOptions) ([]byte, er
 	}
 
 	return os.ReadFile(output)
+}
+
+// wordmarkFont is the ImageMagick -font value. Alpine images set
+// GORADIO_WORDMARK_FONT because magick does not resolve the CSS family
+// sans-serif to DejaVu there.
+func wordmarkFont() string {
+	font := strings.TrimSpace(os.Getenv(wordmarkFontEnv))
+	// Keep the desktop default when the override is omitted.
+	if font == "" {
+		return defaultWordmarkFont
+	}
+	return font
 }

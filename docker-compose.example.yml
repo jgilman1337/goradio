@@ -1,4 +1,5 @@
 # Example Compose file for running the goradio image locally.
+# Quick run: docker compose -f docker-compose.example.yml up --build
 #
 # Copy this file, then start from the repository root (the same directory as
 # the Dockerfile and your config.yml):

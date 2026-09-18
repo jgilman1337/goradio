@@ -1,5 +1,6 @@
 research/
 config.yml
+docker-compose.yml
 node_modules/
 demo/*
 *.zip
