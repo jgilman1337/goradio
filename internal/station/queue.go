@@ -1,15 +1,17 @@
 package station
 
 import (
+	"log/slog"
+
 	"github.com/jgilman1337/goradio/internal/queue"
 	"github.com/jgilman1337/goradio/pkg/ffmpeg"
 )
 
 // NewQueueFromManifest creates a queue from a station manifest.
-func NewQueueFromManifest(manifest *Manifest) *queue.Queue {
+func NewQueueFromManifest(manifest *Manifest, log *slog.Logger) *queue.Queue {
 	// A missing manifest still yields a usable empty queue for tests.
 	if manifest == nil {
-		return queue.New(queue.Config{})
+		return queue.New(queue.Config{Logger: log})
 	}
 
 	// Queue sizes default to zero when the YAML omitted the queues block.
@@ -33,6 +35,8 @@ func NewQueueFromManifest(manifest *Manifest) *queue.Queue {
 		Artwork:       artwork,
 		IsAudioFile:   queue.IsAcceptedSongExtension,
 		StreamMime:    streamMimeFromManifest(manifest),
+		StationID:     manifest.ID,
+		Logger:        log,
 	})
 }
 

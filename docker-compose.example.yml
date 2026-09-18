@@ -42,8 +42,19 @@ services:
       # Station manifests and audio. Read-only: encoding reads files; it does
       # not write the library. The mount destination must match stations_root
       # after it is joined to /app. For stations_root: stations, mount at /app/stations.
-      # For stations_root: stations, use ./stations:/app/stations:ro instead.
       - ./stations:/app/stations:ro
+      # Bind mounts do not follow host symlinks. If a station's songs dir is a
+      # symlink, mount the real path on top of that dir. The destination MUST
+      # already exist as a real directory on the first mount (not a symlink).
+      # Docker cannot mkdir it under a :ro parent:
+      #
+      #   mkdir -p stations/mystation/songs
+      #   # songs/ is an empty dir on the host, not a symlink
+      #
+      # Then overlay the library (use the path from `readlink -f`, not the
+      # symlink, and not ./stations again):
+      #
+      #   - /real/path/to/library:/app/stations/mystation/songs:ro
     # Restart on crash and after Docker daemon reboot, but not after a
     # manual `compose stop`.
     restart: unless-stopped

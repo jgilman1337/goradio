@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"math/big"
+	"os"
 	"path/filepath"
 	"strings"
 
@@ -40,6 +41,19 @@ var (
 	// and the next queue without repeating a path.
 	ErrTooFewSongs = errors.New("station: not enough songs to fill the playhead and next queue")
 )
+
+// IsRetryableLibraryError is true when workers should wait EmptyLibraryRetry
+// instead of logging an error on every poll.
+func IsRetryableLibraryError(err error) bool {
+	if err == nil {
+		return false
+	}
+	// Empty and undersized libraries are polled again after EmptyLibraryRetry.
+	if errors.Is(err, ErrNoSongs) || errors.Is(err, ErrTooFewSongs) {
+		return true
+	}
+	return errors.Is(err, os.ErrPermission)
+}
 
 // Song is a wrapper around the ffmpeg.Metadata type.
 // The FFmpeg library in use is 1 layer deep, and is not intended to be used directly.

@@ -5,10 +5,15 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"time"
 
 	iopkg "github.com/jgilman1337/goradio/pkg/io"
 	"github.com/jgilman1337/goradio/pkg/ringbuffer"
 )
+
+// EmptyLibraryRetry is how long to wait after a scan finds no playable files
+// before walking the data directory again.
+const EmptyLibraryRetry = 10 * time.Second
 
 // FillNextQueue loads songs until the next-song queue is full.
 func (q *Queue) FillNextQueue() error {
@@ -177,6 +182,12 @@ func keepLiveSongs(buf *ringbuffer.RingBuffer[*Song], live map[string]bool) bool
 
 // listSongPaths walks the station data directory for playable audio files.
 func (q *Queue) listSongPaths() ([]string, error) {
+	// Two workers share this scan. Do not walk or warn again until the
+	// empty-library retry elapses.
+	if q.skipEmptyRescan() {
+		return nil, ErrNoSongs
+	}
+
 	songs, err := iopkg.WalkRecursive(q.songDir, func(path string) bool {
 		if q.isAudioFile == nil {
 			// Tests that never set IsAudioFile have no playable files.
@@ -185,13 +196,56 @@ func (q *Queue) listSongPaths() ([]string, error) {
 		return q.isAudioFile(filepath.Ext(path))
 	})
 	if err != nil {
+		// A missing data directory is an empty library, not a walk bug.
 		if errors.Is(err, os.ErrNotExist) {
+			q.reportSongCount(0)
+			q.logLibraryScan(0, true)
 			return nil, ErrNoSongs
 		}
 		return nil, fmt.Errorf("station: walk songs: %w", err)
 	}
 	q.reportSongCount(len(songs))
+	q.logLibraryScan(len(songs), false)
 	return songs, nil
+}
+
+// skipEmptyRescan is true when a recent walk already found no songs.
+func (q *Queue) skipEmptyRescan() bool {
+	if q == nil {
+		return false
+	}
+	ns := q.lastEmptyScan.Load()
+	// Zero means songs were found or no empty scan has run yet.
+	if ns == 0 {
+		return false
+	}
+	return time.Since(time.Unix(0, ns)) < EmptyLibraryRetry
+}
+
+// logLibraryScan records a library walk. Empty results warn at most once per
+// EmptyLibraryRetry. The station logger already includes station id.
+func (q *Queue) logLibraryScan(count int, missingDir bool) {
+	if q == nil {
+		return
+	}
+	if count == 0 {
+		q.lastEmptyScan.Store(time.Now().UnixNano())
+	} else {
+		q.lastEmptyScan.Store(0)
+	}
+	if q.logger == nil {
+		return
+	}
+	args := []any{"dir", q.songDir, "songs", count}
+	// Distinguish a missing folder from a folder that has no audio files.
+	if missingDir {
+		args = append(args, "reason", "directory does not exist")
+	}
+	if count == 0 {
+		q.logger.Warn("library scan found no songs", args...)
+		return
+	}
+	q.logger.Debug("library scan", args...)
 }
 
 // checkLibrarySize errors when unique files cannot fill the playhead and next queue.

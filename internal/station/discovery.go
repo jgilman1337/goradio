@@ -15,11 +15,19 @@ import (
 func DiscoverStations(rootDir string) error {
 	// Get the process-wide station store. A new store is created if one does not exist.
 	store := NewStore()
+	log := logger.Get()
 
 	// Walk the root directory and discover all the stations.
 	return filepath.Walk(rootDir, func(path string, info os.FileInfo, err error) error {
-		// If there is an error, return it.
+		// A mode-600 album inside a station data dir must not abort discovery
+		// or Docker will restart the process in a tight loop.
 		if err != nil {
+			if os.IsPermission(err) {
+				if info != nil && info.IsDir() {
+					return filepath.SkipDir
+				}
+				return nil
+			}
 			return err
 		}
 
@@ -42,14 +50,14 @@ func DiscoverStations(rootDir string) error {
 			return fmt.Errorf("station: load manifest %q: %w", path, err)
 		}
 
-		// Build the station and add it to the store.
-		// The singleton logger is attached to the station for logging.
-		logger := logger.Get()
-		station := NewStationBuilderFromManifest(manifest).WithLogger(logger).Build()
-		station.Start()
+		// Build the station and add it to the store before Start so a
+		// duplicate ID cannot launch a second pair of queue workers.
+		station := NewStationBuilderFromManifest(manifest).WithLogger(log).Build()
 		if !store.Add(station) {
-			return fmt.Errorf("station: duplicate station ID %q from %q", station.ID, path)
+			log.Warn("skipping duplicate station ID", "id", station.ID, "path", path)
+			return nil
 		}
+		station.Start()
 		return nil
 	})
 }

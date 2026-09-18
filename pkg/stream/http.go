@@ -460,6 +460,8 @@ func (s *HTTPStream) Close() {
 // or its queue overflows. It writes the configured headers and flushes every
 // published chunk. ServeHTTP is intended to be used as an http.Handler.
 //
+// Status 200 is flushed before the first audio byte so SSH port-forwards
+// and browsers do not abort a silent TCP connection while FFmpeg starts.
 // A new client first receives the current preamble (Opus codec headers) or,
 // for MP3 and AAC, the latest encoded chunk FFmpeg already framed. Live audio
 // follows. If the client cannot consume data quickly enough to fill its queue,
@@ -551,6 +553,12 @@ func (s *HTTPStream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	s.mu.Unlock()
 	s.notifyClientCount(previous, count)
 
+	// Flush 200 before FFmpeg publishes. Holding headers until the first
+	// chunk leaves the TCP connection silent; SSH forwards and browsers
+	// abort that as NS_BINDING_ABORTED (chi then logs status 0, bytes 0).
+	w.WriteHeader(http.StatusOK)
+	flusher.Flush()
+
 	// Headers-only or leftover intros look like a finished file for MP3,
 	// AAC, and Opus. Wait for Publish before writing the HTTP body.
 	if len(intro) == 0 {
@@ -565,9 +573,6 @@ func (s *HTTPStream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			intro = append([]byte(nil), audio...)
 		}
 	}
-
-	w.WriteHeader(http.StatusOK)
-	flusher.Flush()
 
 	// One clock per /listen body so a late joiner's Ogg timestamps start at 0.
 	var joinClock opusJoinClock
@@ -591,6 +596,21 @@ func (s *HTTPStream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if len(intro) > 0 {
 		if err := writeAudio(intro); err != nil {
 			return
+		}
+	}
+
+	// snapshotIntroLocked may already hold a complete Ogg page in pending.
+	// Flush it before Receive; a late joiner will not see another Publish.
+	if alignOgg && len(pending) > 0 {
+		joined, done := alignOpusJoin(pending)
+		if done {
+			alignOgg = false
+			pending = nil
+			if len(joined) > 0 {
+				if err := writeAudio(joined); err != nil {
+					return
+				}
+			}
 		}
 	}
 

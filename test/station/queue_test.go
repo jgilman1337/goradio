@@ -415,7 +415,7 @@ func TestLoadNextResolvesDemoSong(t *testing.T) {
 		t.Fatalf("load manifest: %v", err)
 	}
 
-	q := station.NewQueueFromManifest(manifest)
+	q := station.NewQueueFromManifest(manifest, nil)
 	if err := q.LoadNext(); err != nil {
 		t.Fatalf("load next song: %v", err)
 	}

@@ -1,7 +1,6 @@
 package station
 
 import (
-	"errors"
 	"fmt"
 	"log/slog"
 	"strconv"
@@ -24,7 +23,7 @@ func (s *Station) Start() {
 
 	s.startOnce.Do(func() {
 		// Build queue and HTTP mounts once so all workers share them.
-		s.Queue = NewQueueFromManifest(s.Manifest)
+		s.Queue = NewQueueFromManifest(s.Manifest, s.Logger)
 		s.Queue.SetSongCountCallback(func(count int) {
 			if count < 0 {
 				count = 0
@@ -89,19 +88,27 @@ func (s *Station) runQueueFiller() {
 			if dropped {
 				s.NotifyPlaying()
 			}
-			if err != nil && !errors.Is(err, queue.ErrNoSongs) && !errors.Is(err, queue.ErrTooFewSongs) {
+			if err != nil && !queue.IsRetryableLibraryError(err) {
 				logger.Error("failed to scan library", "error", err)
 			}
-			time.Sleep(queuePollInterval)
+			sleep := queuePollInterval
+			if queue.IsRetryableLibraryError(err) {
+				sleep = queue.EmptyLibraryRetry
+			}
+			time.Sleep(sleep)
 			continue
 		}
 
 		if err := s.Queue.LoadNext(); err != nil {
-			// Empty or undersized libraries are retried; other errors are logged.
-			if !errors.Is(err, queue.ErrNoSongs) && !errors.Is(err, queue.ErrTooFewSongs) {
+			// Empty, unreadable, or undersized libraries are retried.
+			if !queue.IsRetryableLibraryError(err) {
 				logger.Error("failed to load next song", "error", err)
 			}
-			time.Sleep(queuePollInterval)
+			sleep := queuePollInterval
+			if queue.IsRetryableLibraryError(err) {
+				sleep = queue.EmptyLibraryRetry
+			}
+			time.Sleep(sleep)
 			continue
 		}
 		// Upcoming queue membership changed; push now-playing to websocket clients.
@@ -117,11 +124,11 @@ func (s *Station) runQueueWorker() {
 
 	// Load and play the first track so the station is not silent after Start.
 	if err := s.Queue.LoadNext(); err != nil {
-		if !errors.Is(err, queue.ErrNoSongs) && !errors.Is(err, queue.ErrTooFewSongs) {
+		if !queue.IsRetryableLibraryError(err) {
 			logger.Error("failed to load first song", "error", err)
 		}
 	} else if err := s.Queue.Play(s.Playhead); err != nil {
-		if !errors.Is(err, queue.ErrNoSongs) && !errors.Is(err, queue.ErrTooFewSongs) {
+		if !queue.IsRetryableLibraryError(err) {
 			logger.Error("failed to start playback", "error", err)
 		}
 	} else {
@@ -150,13 +157,13 @@ func (s *Station) maintainQueue(logger *slog.Logger) {
 	}
 
 	if err := s.Queue.LoadNext(); err != nil {
-		if !errors.Is(err, queue.ErrNoSongs) && !errors.Is(err, queue.ErrTooFewSongs) {
+		if !queue.IsRetryableLibraryError(err) {
 			logger.Error("failed to load song", "error", err)
 		}
 		return
 	}
 	if err := s.Queue.Play(s.Playhead); err != nil {
-		if !errors.Is(err, queue.ErrNoSongs) && !errors.Is(err, queue.ErrTooFewSongs) {
+		if !queue.IsRetryableLibraryError(err) {
 			logger.Error("failed to start playback", "error", err)
 		}
 		return
@@ -198,9 +205,8 @@ func newHTTPStream(station *Station, cfg *AudioStream) *stream.HTTPStream {
 		name = manifest.DisplayName + " (" + cfg.DisplayName + ")"
 	}
 	headers := map[string]string{
-		"Content-Type":   cfg.Format.MimeType(),
-		"Connection":     "Close",
-		"Cache-Control":  "no-cache, no-store",
+		"Content-Type":  cfg.Format.MimeType(),
+		"Cache-Control": "no-cache, no-store",
 		"Expires":        "0",
 		"Pragma":         "no-cache",
 		"Server":         "goradio " + goradio.Version,

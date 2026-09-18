@@ -53,8 +53,8 @@ audio_stream: {}
 	}
 }
 
-// TestDiscoverStationsRejectsDuplicateIDs fails discovery when two manifests share an ID.
-func TestDiscoverStationsRejectsDuplicateIDs(t *testing.T) {
+// TestDiscoverStationsSkipsDuplicateIDs keeps the first manifest and ignores later copies.
+func TestDiscoverStationsSkipsDuplicateIDs(t *testing.T) {
 	root := t.TempDir()
 	manifest := []byte(`id: duplicate-station
 root_data_dir: .
@@ -71,10 +71,12 @@ audio_stream: {}
 		}
 	}
 
-	if err := station.DiscoverStations(root); err == nil {
-		t.Fatal("expected duplicate station IDs to return an error")
+	if err := station.DiscoverStations(root); err != nil {
+		t.Fatalf("discover stations: %v", err)
 	}
-	if loaded, ok := station.NewStore().Get("duplicate-station"); ok {
-		t.Cleanup(loaded.Stop)
+	loaded, ok := station.NewStore().Get("duplicate-station")
+	if !ok {
+		t.Fatal("first station was not registered")
 	}
+	t.Cleanup(loaded.Stop)
 }

@@ -459,6 +459,55 @@ func TestHTTPStreamClientCountTracksOpenBodies(t *testing.T) {
 	}
 }
 
+// TestHTTPStreamFlushesHeadersBeforeFirstPublish verifies /listen returns
+// 200 while FFmpeg has not yet published a chunk.
+func TestHTTPStreamFlushesHeadersBeforeFirstPublish(t *testing.T) {
+	s := NewHTTPStream(HTTPConfig{BitrateKbps: 128, Format: atypes.FormatMP3})
+	defer s.Close()
+
+	srv := httptest.NewServer(s)
+	defer srv.Close()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	errCh := make(chan error, 1)
+	go func() {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, srv.URL, nil)
+		if err != nil {
+			errCh <- err
+			return
+		}
+		req.Header.Set("Icy-MetaData", "1")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			errCh <- err
+			return
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			errCh <- errRead{n: resp.StatusCode, b: []byte("status")}
+			return
+		}
+		if resp.Header.Get("Icy-Metaint") == "" {
+			errCh <- errRead{n: 0, b: []byte("missing Icy-Metaint")}
+			return
+		}
+		errCh <- nil
+		_, _ = io.Copy(io.Discard, resp.Body)
+	}()
+
+	select {
+	case err := <-errCh:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("headers not flushed before first Publish")
+	}
+	cancel()
+}
+
 // TestClientSocketIDUsesRemoteAddress verifies listener identity follows the
 // peer TCP address rather than a random request ID.
 func TestClientSocketIDUsesRemoteAddress(t *testing.T) {

@@ -1,7 +1,9 @@
 package queue
 
 import (
+	"log/slog"
 	"sync"
+	"sync/atomic"
 
 	"github.com/jgilman1337/goradio/pkg/ffmpeg"
 	"github.com/jgilman1337/goradio/pkg/ringbuffer"
@@ -22,6 +24,10 @@ type Config struct {
 	// IsAudioFile reports whether a file extension is a library audio type.
 	// Station queues use IsAcceptedSongExtension, not pkg/atypes.
 	IsAudioFile func(ext string) bool
+	// StationID is the station that owns this queue; used in scan logs.
+	StationID string
+	// Logger receives library-scan debug and empty-library warnings.
+	Logger *slog.Logger
 }
 
 // Queue is a queue of songs containing the current song and the next and
@@ -53,6 +59,13 @@ type Queue struct {
 
 	// onSongCountChange receives the number of songs found during a library scan.
 	onSongCountChange func(count int)
+	// stationID is copied onto library-scan log records.
+	stationID string
+	// logger is optional; nil skips scan logs (tests).
+	logger *slog.Logger
+	// lastEmptyScan is Unix nano of the last empty library walk. Zero means
+	// the library has never been empty or songs were found since.
+	lastEmptyScan atomic.Int64
 }
 
 // Snapshot is a consistent view of the current, upcoming, and previous songs.
@@ -81,6 +94,8 @@ func New(config Config) *Queue {
 		isAudioFile:   config.IsAudioFile,
 		prevQueueSize: config.PrevQueueSize,
 		nextQueueSize: config.NextQueueSize,
+		stationID:     config.StationID,
+		logger:        config.Logger,
 		PrevSongs:     prevSongs,
 		NextSongs:     nextSongs,
 	}
