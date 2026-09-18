@@ -1,0 +1,151 @@
+package config
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+// TestDefaultFillsBindAndLogLeavesStationsRootEmpty is the process baseline.
+func TestDefaultFillsBindAndLogLeavesStationsRootEmpty(t *testing.T) {
+	cfg := Default()
+	if cfg.StationsRoot != "" {
+		t.Fatalf("StationsRoot = %q, want empty", cfg.StationsRoot)
+	}
+	if cfg.Listen.Addr != DefaultListenAddr {
+		t.Fatalf("Listen.Addr = %q, want %q", cfg.Listen.Addr, DefaultListenAddr)
+	}
+	if cfg.Listen.Port != DefaultListenPort {
+		t.Fatalf("Listen.Port = %d, want %d", cfg.Listen.Port, DefaultListenPort)
+	}
+	if cfg.Log.Level != DefaultLogLevel {
+		t.Fatalf("Log.Level = %q, want %q", cfg.Log.Level, DefaultLogLevel)
+	}
+}
+
+// TestValidateRequiresStationsRootAndRejectsBadPortAndLevel covers the checks
+// applied after CLI and YAML overlays.
+func TestValidateRequiresStationsRootAndRejectsBadPortAndLevel(t *testing.T) {
+	cfg := Default()
+	if err := cfg.Validate(); err == nil {
+		t.Fatal("Validate() = nil, want stations_root error")
+	}
+
+	cfg.StationsRoot = filepath.Join(t.TempDir(), "missing")
+	if err := cfg.Validate(); err == nil {
+		t.Fatal("Validate() = nil, want missing stations_root error")
+	}
+
+	filePath := filepath.Join(t.TempDir(), "not-a-dir")
+	if err := os.WriteFile(filePath, []byte("nope"), 0o600); err != nil {
+		t.Fatalf("WriteFile() error = %v", err)
+	}
+	cfg.StationsRoot = filePath
+	if err := cfg.Validate(); err == nil {
+		t.Fatal("Validate() = nil, want stations_root not a directory error")
+	}
+
+	cfg.StationsRoot = t.TempDir()
+	if err := cfg.Validate(); err != nil {
+		t.Fatalf("Validate() = %v, want nil", err)
+	}
+
+	cfg.Listen.Port = 0
+	if err := cfg.Validate(); err == nil {
+		t.Fatal("Validate() = nil, want listen.port error")
+	}
+	cfg.Listen.Port = DefaultListenPort
+
+	cfg.Log.Level = "nope"
+	if err := cfg.Validate(); err == nil {
+		t.Fatal("Validate() = nil, want log.level error")
+	}
+}
+
+// TestListenAddressJoinsHostAndPort formats the HTTP bind string.
+func TestListenAddressJoinsHostAndPort(t *testing.T) {
+	cfg := Default()
+	got := cfg.ListenAddress()
+	want := "0.0.0.0:8080"
+	if got != want {
+		t.Fatalf("ListenAddress() = %q, want %q", got, want)
+	}
+}
+
+// TestLoadKeepsDefaultsForOmittedYAMLKeys lets a partial server file work.
+func TestLoadKeepsDefaultsForOmittedYAMLKeys(t *testing.T) {
+	cfg := Default()
+	err := cfg.Load([]byte("stations_root: /radio\nlisten:\n  port: 9999\n"))
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+	if cfg.StationsRoot != "/radio" {
+		t.Fatalf("StationsRoot = %q, want /radio", cfg.StationsRoot)
+	}
+	if cfg.Listen.Addr != DefaultListenAddr {
+		t.Fatalf("Listen.Addr = %q, want %q", cfg.Listen.Addr, DefaultListenAddr)
+	}
+	if cfg.Listen.Port != 9999 {
+		t.Fatalf("Listen.Port = %d, want 9999", cfg.Listen.Port)
+	}
+	if cfg.Log.Level != DefaultLogLevel {
+		t.Fatalf("Log.Level = %q, want %q", cfg.Log.Level, DefaultLogLevel)
+	}
+}
+
+// TestLoadFileResolvesRelativeStationsRootAgainstTheYAMLDirectory matches
+// station manifest path handling.
+func TestLoadFileResolvesRelativeStationsRootAgainstTheYAMLDirectory(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "goradio.yml")
+	body := []byte("stations_root: ./stations\nlog:\n  level: debug\n")
+	if err := os.WriteFile(path, body, 0o600); err != nil {
+		t.Fatalf("WriteFile() error = %v", err)
+	}
+	if err := os.Mkdir(filepath.Join(dir, "stations"), 0o755); err != nil {
+		t.Fatalf("Mkdir() error = %v", err)
+	}
+
+	cfg := Default()
+	if err := cfg.LoadFile(path); err != nil {
+		t.Fatalf("LoadFile() error = %v", err)
+	}
+	wantRoot := filepath.Join(dir, "stations")
+	if cfg.StationsRoot != wantRoot {
+		t.Fatalf("StationsRoot = %q, want %q", cfg.StationsRoot, wantRoot)
+	}
+	if cfg.Log.Level != "debug" {
+		t.Fatalf("Log.Level = %q, want debug", cfg.Log.Level)
+	}
+	if err := cfg.Validate(); err != nil {
+		t.Fatalf("Validate() = %v, want nil", err)
+	}
+}
+
+// TestLoadEnvAppliesNestedEnvPrefixTags proves env/v11 concatenates
+// envPrefix on Listen/Log with the nested env names, so GORADIO_LISTEN_PORT
+// maps to Listen.Port and unprefixed decoys are ignored.
+func TestLoadEnvAppliesNestedEnvPrefixTags(t *testing.T) {
+	unsetConfigEnv(t)
+
+	t.Setenv("ADDR", "8.8.8.8")
+	t.Setenv("PORT", "1111")
+	t.Setenv("LEVEL", "error")
+	t.Setenv("GORADIO_LISTEN_ADDR", "127.0.0.1")
+	t.Setenv("GORADIO_LISTEN_PORT", "9090")
+	t.Setenv("GORADIO_LOG_LEVEL", "debug")
+
+	cfg := Default()
+	if err := cfg.LoadEnv(); err != nil {
+		t.Fatalf("LoadEnv() error = %v", err)
+	}
+	if cfg.Listen.Addr != "127.0.0.1" {
+		t.Fatalf("Listen.Addr = %q, want 127.0.0.1 from GORADIO_LISTEN_ADDR", cfg.Listen.Addr)
+	}
+	if cfg.Listen.Port != 9090 {
+		t.Fatalf("Listen.Port = %d, want 9090 from GORADIO_LISTEN_PORT", cfg.Listen.Port)
+	}
+	if cfg.Log.Level != "debug" {
+		t.Fatalf("Log.Level = %q, want debug from GORADIO_LOG_LEVEL", cfg.Log.Level)
+	}
+}

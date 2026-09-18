@@ -5,6 +5,7 @@ go 1.25.0
 require (
 	github.com/argcv/ringbuffer v0.0.0-20260606111901-34db2b7aa983
 	github.com/bogem/id3v2/v2 v2.1.4
+	github.com/caarlos0/env/v11 v11.4.1
 	github.com/go-chi/chi/v5 v5.2.1
 	github.com/go-chi/cors v1.2.1
 	github.com/go-flac/flacpicture/v2 v2.0.1
@@ -12,7 +13,6 @@ require (
 	github.com/go-viper/mapstructure/v2 v2.5.0
 	github.com/google/uuid v1.6.0
 	github.com/gorilla/websocket v1.5.3
-	github.com/jessevdk/go-flags v1.6.1
 	github.com/lmittmann/tint v1.2.0
 	github.com/mattn/go-isatty v0.0.24
 	github.com/mccoyst/ogg v0.0.0-20160329013035-74f95136384d

@@ -1,0 +1,22 @@
+# Copy to config.yml and adjust. Station broadcasts are configured separately
+# in *.goradio.yml manifests under stations_root.
+#
+#   cp config.example.yml config.yml
+#   go run ./cmd
+#
+# ./config.yml is loaded from the working directory by default.
+# -config and GORADIO_CONFIG override that path. GORADIO_* environment
+# variables override values from the file.
+
+# Directory containing station manifests (*.goradio.yml) and audio.
+stations_root: stations
+
+listen:
+  # Bind address. Empty defaults to 0.0.0.0.
+  addr: 0.0.0.0
+  # TCP port. Empty defaults to 8080.
+  port: 8080
+
+log:
+  # slog level: debug, info, warn, or error. Empty defaults to info.
+  level: info

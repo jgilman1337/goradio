@@ -4,7 +4,6 @@ package main
 import (
 	"context"
 	"errors"
-	"fmt"
 	stdhttp "net/http"
 	"os"
 	"os/signal"
@@ -12,7 +11,7 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
-	"github.com/jgilman1337/goradio/internal/args"
+	"github.com/jgilman1337/goradio/internal/config"
 	httpserver "github.com/jgilman1337/goradio/internal/http"
 	"github.com/jgilman1337/goradio/internal/http/middleware"
 	"github.com/jgilman1337/goradio/internal/http/stations"
@@ -26,28 +25,28 @@ func main() {
 	// Get the default logger.
 	log := logger.Get()
 
-	// Perform argparsing.
-	opts, err := args.Parse()
+	// Load process configuration from YAML and GORADIO_* environment variables.
+	cfg, err := config.Parse()
 	if err != nil {
-		log.Error("unable to parse command-line options", "error", err)
+		log.Error("unable to load configuration", "error", err)
 		os.Exit(2)
 	}
-	if opts == nil {
+	if cfg == nil {
 		return
 	}
 
-	if err := logger.Configure(opts.LogLevel); err != nil {
-		log.Error("invalid log level", "level", opts.LogLevel, "error", err)
+	if err := logger.Configure(cfg.Log.Level); err != nil {
+		log.Error("invalid log level", "level", cfg.Log.Level, "error", err)
 		os.Exit(2)
 	}
 	log = logger.Get()
 
 	// Discover the stations to be served.
-	if err := station.DiscoverStations(opts.StationsRoot); err != nil {
-		log.Error("unable to discover stations", "root", opts.StationsRoot, "error", err)
+	if err := station.DiscoverStations(cfg.StationsRoot); err != nil {
+		log.Error("unable to discover stations", "root", cfg.StationsRoot, "error", err)
 		os.Exit(1)
 	}
-	log.Info("stations discovered", "root", opts.StationsRoot, "count", station.NewStore().Len())
+	log.Info("stations discovered", "root", cfg.StationsRoot, "count", station.NewStore().Len())
 
 	// Create the Chi router.
 	router := chi.NewRouter()
@@ -72,8 +71,8 @@ func main() {
 	middleware.NewStaticHandler(log).RegisterStaticRoutes(router)
 
 	// Create the HTTP server.
-	listenAddress := fmt.Sprintf("%s:%d", opts.ListenAddr, opts.ListenPort)
-	log.Info("starting server", "address", listenAddress, "log_level", opts.LogLevel)
+	listenAddress := cfg.ListenAddress()
+	log.Info("starting server", "address", listenAddress, "log_level", cfg.Log.Level)
 	server := &stdhttp.Server{
 		Addr:    listenAddress,
 		Handler: router,
