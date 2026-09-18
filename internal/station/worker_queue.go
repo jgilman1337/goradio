@@ -35,6 +35,7 @@ func (s *Station) Start() {
 			s.Stream = s.mounts[0].stream
 		}
 		s.stop = make(chan struct{})
+		s.fillWake = make(chan struct{}, 1)
 
 		s.wg.Add(2 + len(s.mounts))
 		go s.runQueueFiller()
@@ -42,6 +43,7 @@ func (s *Station) Start() {
 		for _, m := range s.mounts {
 			go s.runStreamWorker(m)
 		}
+		s.NotifyFillNext()
 	})
 }
 
@@ -78,41 +80,26 @@ func (s *Station) runQueueFiller() {
 		case <-s.stop:
 			return
 		default:
-			// Keep filling; stop is checked every loop, not only on sleep.
 		}
 
-		// Sleep when the upcoming queue is already full, but still scan so
-		// deleted files are dropped and new files can be picked on the next gap.
-		if s.Queue.NextSongs.IsFull() {
-			dropped, err := s.Queue.ReconcileLibrary()
-			if dropped {
-				s.NotifyPlaying()
+		for !s.Queue.NextSongs.IsFull() {
+			if err := s.Queue.LoadNext(); err != nil {
+				if !queue.IsRetryableLibraryError(err) {
+					logger.Error("failed to load next song", "error", err)
+					time.Sleep(queuePollInterval)
+					break
+				}
+				time.Sleep(queue.EmptyLibraryRetry)
+				continue
 			}
-			if err != nil && !queue.IsRetryableLibraryError(err) {
-				logger.Error("failed to scan library", "error", err)
-			}
-			sleep := queuePollInterval
-			if queue.IsRetryableLibraryError(err) {
-				sleep = queue.EmptyLibraryRetry
-			}
-			time.Sleep(sleep)
-			continue
+			s.NotifyPlaying()
 		}
 
-		if err := s.Queue.LoadNext(); err != nil {
-			// Empty, unreadable, or undersized libraries are retried.
-			if !queue.IsRetryableLibraryError(err) {
-				logger.Error("failed to load next song", "error", err)
-			}
-			sleep := queuePollInterval
-			if queue.IsRetryableLibraryError(err) {
-				sleep = queue.EmptyLibraryRetry
-			}
-			time.Sleep(sleep)
-			continue
+		select {
+		case <-s.stop:
+			return
+		case <-s.fillWake:
 		}
-		// Upcoming queue membership changed; push now-playing to websocket clients.
-		s.NotifyPlaying()
 	}
 }
 
@@ -133,6 +120,7 @@ func (s *Station) runQueueWorker() {
 		}
 	} else {
 		logger.Info("now playing", "song", s.Queue.CurrentSongPath())
+		s.NotifyFillNext()
 	}
 
 	ticker := time.NewTicker(queuePollInterval)
@@ -169,6 +157,7 @@ func (s *Station) maintainQueue(logger *slog.Logger) {
 		return
 	}
 	logger.Info("now playing", "song", s.Queue.CurrentSongPath())
+	s.NotifyFillNext()
 }
 
 // newMounts builds one HTTP fan-out per audio_streams entry.

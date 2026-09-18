@@ -11,8 +11,8 @@ import (
 	"github.com/jgilman1337/goradio/pkg/ringbuffer"
 )
 
-// EmptyLibraryRetry is how long to wait after a scan finds no playable files
-// before walking the data directory again.
+// EmptyLibraryRetry is how long LoadNext waits before retrying after an empty
+// or undersized library error.
 const EmptyLibraryRetry = 10 * time.Second
 
 // FillNextQueue loads songs until the next-song queue is full.
@@ -30,7 +30,7 @@ func (q *Queue) FillNextQueue() error {
 // LoadNext scans the library, drops queued paths that vanished, then enqueues
 // a song that is not on the playhead or already in the next queue.
 func (q *Queue) LoadNext() error {
-	songs, err := q.listSongPaths()
+	songs, err := q.scanSongPaths()
 	if err != nil {
 		return err
 	}
@@ -63,7 +63,7 @@ func (q *Queue) LoadNext() error {
 // are gone, and errors when the live library cannot fill the playhead and next
 // queue without repeats.
 func (q *Queue) ReconcileLibrary() (dropped bool, err error) {
-	songs, err := q.listSongPaths()
+	songs, err := q.scanSongPaths()
 	if err != nil {
 		return false, err
 	}
@@ -180,8 +180,8 @@ func keepLiveSongs(buf *ringbuffer.RingBuffer[*Song], live map[string]bool) bool
 	return true
 }
 
-// listSongPaths walks the station data directory for playable audio files.
-func (q *Queue) listSongPaths() ([]string, error) {
+// scanSongPaths walks the station data directory for playable audio files.
+func (q *Queue) scanSongPaths() ([]string, error) {
 	// Two workers share this scan. Do not walk or warn again until the
 	// empty-library retry elapses.
 	if q.skipEmptyRescan() {

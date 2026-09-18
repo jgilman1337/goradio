@@ -374,6 +374,7 @@ func (s *Station) advanceAfterSong(fromPath string) bool {
 			logger.Error("failed to move song to previous queue", "error", retireErr)
 		}
 		s.NotifyPlaying()
+		s.NotifyFillNext()
 		return false
 	}
 	if err != nil && !errors.Is(err, queue.ErrNoSongs) && !errors.Is(err, queue.ErrTooFewSongs) {
@@ -382,6 +383,7 @@ func (s *Station) advanceAfterSong(fromPath string) bool {
 	}
 	if advanced {
 		logger.Info("now playing", "song", s.Queue.CurrentSongPath())
+		s.NotifyFillNext()
 	}
 	return advanced
 }

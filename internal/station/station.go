@@ -59,6 +59,9 @@ type Station struct {
 	// stop is closed to ask background workers to exit.
 	stop chan struct{}
 
+	// fillWake tells the queue filler that the next queue may have a free slot.
+	fillWake chan struct{}
+
 	// wg waits for queue and stream workers during Stop.
 	wg sync.WaitGroup
 
