@@ -18,9 +18,11 @@ RUN --mount=type=cache,target=/go/pkg/mod \
 	go mod download
 COPY . .
 COPY --from=bun /src/public/dist /src/public/dist
+ARG GOAMD64
 ENV CGO_ENABLED=0
 RUN --mount=type=cache,target=/go/pkg/mod \
 	--mount=type=cache,target=/root/.cache/go-build \
+	if [ -z "$GOAMD64" ]; then unset GOAMD64; fi && \
 	make build-backend
 
 # Stage 3: Runtime with FFmpeg and ImageMagick.
