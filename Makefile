@@ -38,7 +38,7 @@ build-frontend:
 .PHONY: build-backend
 build-backend:
 	@$(MKDIR)
-	$(GO) build -o $(BIN_DIR)/$(NAME)$(EXE) $(MAIN_DIR)
+	$(GO) build -o $(BIN_DIR)/$(NAME)$(EXE) $(MAIN_DIR)/main.go
 
 # Cleans up Go and frontend build directories.
 .PHONY: clean
@@ -53,4 +53,4 @@ enum:
 # Runs the project
 .PHONY: run
 run:
-	$(GO) run $(MAIN_DIR)
+	$(GO) run $(MAIN_DIR)/main.go
