@@ -4,6 +4,7 @@ docker-compose.yml
 node_modules/
 demo/*
 *.zip
+*.tar.gz
 public/dist/
 public/dist-svelte-spike/
 build/
