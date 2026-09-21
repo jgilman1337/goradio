@@ -81,6 +81,9 @@ type Artwork struct {
 	// FallbackPath is the path to the fallback artwork.
 	// It is YAML-only; listeners get the resolved cover bytes, not a filesystem path.
 	FallbackPath string `json:"-" yaml:"fallback_path" mapstructure:"fallback_path"`
+
+	// AlwaysFallback is true when the fallback artwork should be used for all songs.
+	AlwaysFallback bool `json:"always_fallback" yaml:"always_fallback" mapstructure:"always_fallback"`
 }
 
 // AudioStream is one encoded listener mount. Omitted codec fields default to

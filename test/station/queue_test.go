@@ -378,6 +378,29 @@ func TestEnqueueAppliesFallbackArtwork(t *testing.T) {
 	}
 }
 
+// TestEnqueueAlwaysFallbackArtwork replaces embedded cover art with station art.
+func TestEnqueueAlwaysFallbackArtwork(t *testing.T) {
+	fallback := &ffmpeg.Artwork{MimeType: "image/png", Width: 320, Height: 180, Data: []byte("png")}
+	q := queue.New(queue.Config{
+		PrevQueueSize:  1,
+		NextQueueSize:  1,
+		Artwork:        fallback,
+		AlwaysFallback: true,
+	})
+
+	q.SetCurrent(&queue.Song{
+		Path:    "embedded.mp3",
+		Artwork: &ffmpeg.Artwork{MimeType: "image/jpeg", Width: 100, Height: 100, Data: []byte("jpeg")},
+	})
+
+	if q.CurrentSong.Artwork == nil || q.CurrentSong.Artwork.MimeType != "image/png" {
+		t.Fatalf("current artwork = %+v, want fallback", q.CurrentSong.Artwork)
+	}
+	if string(q.CurrentSong.Artwork.Data) != "png" {
+		t.Fatalf("current artwork.data = %q, want fallback bytes", q.CurrentSong.Artwork.Data)
+	}
+}
+
 // TestEnqueueStampsBasenameAndStationMime keeps Path as the library file and
 // Filename as its base name, and sets mime_type from the station stream.
 func TestEnqueueStampsBasenameAndStationMime(t *testing.T) {

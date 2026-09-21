@@ -45,7 +45,7 @@ func (q *Queue) LoadNext() error {
 	}
 
 	// Resolve the song metadata.
-	song, err := resolveSong(path, q.artwork)
+	song, err := resolveSong(path, q.artwork, q.alwaysFallback)
 	if err != nil {
 		return fmt.Errorf("station: resolve song %q: %w", path, err)
 	}

@@ -29,14 +29,15 @@ func NewQueueFromManifest(manifest *Manifest, log *slog.Logger) *queue.Queue {
 	}
 
 	return queue.New(queue.Config{
-		SongDir:       manifest.RootDataDir,
-		PrevQueueSize: prevQueueSize,
-		NextQueueSize: nextQueueSize,
-		Artwork:       artwork,
-		IsAudioFile:   queue.IsAcceptedSongExtension,
-		StreamMime:    streamMimeFromManifest(manifest),
-		StationID:     manifest.ID,
-		Logger:        log,
+		SongDir:        manifest.RootDataDir,
+		PrevQueueSize:  prevQueueSize,
+		NextQueueSize:  nextQueueSize,
+		Artwork:        artwork,
+		AlwaysFallback: manifest.Artwork != nil && manifest.Artwork.AlwaysFallback,
+		IsAudioFile:    queue.IsAcceptedSongExtension,
+		StreamMime:     streamMimeFromManifest(manifest),
+		StationID:      manifest.ID,
+		Logger:         log,
 	})
 }
 

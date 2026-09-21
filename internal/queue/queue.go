@@ -19,6 +19,8 @@ type Config struct {
 	NextQueueSize int
 	// Artwork is optional station fallback cover copied onto songs that have none.
 	Artwork *ffmpeg.Artwork
+	// AlwaysFallback replaces embedded song artwork with Artwork when true.
+	AlwaysFallback bool
 	// StreamMime is the station /listen Content-Type stamped onto each song.
 	StreamMime string
 	// IsAudioFile reports whether a file extension is a library audio type.
@@ -48,6 +50,8 @@ type Queue struct {
 	songDir string
 	// artwork is station fallback cover copied onto songs without art.
 	artwork *ffmpeg.Artwork
+	// alwaysFallback replaces embedded song artwork with the station artwork.
+	alwaysFallback bool
 	// streamMime is the station output MIME type copied onto queued songs.
 	streamMime string
 	// isAudioFile reports whether a path extension is playable.
@@ -88,16 +92,17 @@ func New(config Config) *Queue {
 	nextSongs := ringbuffer.New[*Song](config.NextQueueSize).SetOverwrite(true)
 
 	return &Queue{
-		songDir:       config.SongDir,
-		artwork:       config.Artwork,
-		streamMime:    config.StreamMime,
-		isAudioFile:   config.IsAudioFile,
-		prevQueueSize: config.PrevQueueSize,
-		nextQueueSize: config.NextQueueSize,
-		stationID:     config.StationID,
-		logger:        config.Logger,
-		PrevSongs:     prevSongs,
-		NextSongs:     nextSongs,
+		songDir:        config.SongDir,
+		artwork:        config.Artwork,
+		alwaysFallback: config.AlwaysFallback,
+		streamMime:     config.StreamMime,
+		isAudioFile:    config.IsAudioFile,
+		prevQueueSize:  config.PrevQueueSize,
+		nextQueueSize:  config.NextQueueSize,
+		stationID:      config.StationID,
+		logger:         config.Logger,
+		PrevSongs:      prevSongs,
+		NextSongs:      nextSongs,
 	}
 }
 

@@ -80,7 +80,16 @@ func (q *Queue) finalizeSong(song *Song) {
 // LoadNext already runs resolveArtwork through ImageMagick. This path is
 // for songs stuffed into the queue without Analyze (tests and SetCurrent).
 func (q *Queue) ensureArtwork(song *Song) {
-	if q == nil || song == nil || hasArtwork(song.Artwork) || !hasArtwork(q.artwork) {
+	if q == nil || song == nil {
+		return
+	}
+	if !q.alwaysFallback && hasArtwork(song.Artwork) {
+		return
+	}
+	if !hasArtwork(q.artwork) {
+		if q.alwaysFallback {
+			song.Artwork = nil
+		}
 		return
 	}
 	// Copy the struct so a later mutation of song.Artwork cannot change
@@ -200,9 +209,12 @@ func randomIndex(count int) (int, error) {
 }
 
 // resolveArtwork resolves the artwork for a song.
-func resolveArtwork(source *ffmpeg.Artwork, fallback *ffmpeg.Artwork) (*ffmpeg.Artwork, error) {
+func resolveArtwork(source *ffmpeg.Artwork, fallback *ffmpeg.Artwork, alwaysFallback bool) (*ffmpeg.Artwork, error) {
 	if fallback == nil {
-		// No station cover to convert into; keep embedded art as Analyze left it.
+		// No station cover exists; keep embedded art unless it is explicitly disabled.
+		if alwaysFallback {
+			return nil, nil
+		}
 		return source, nil
 	}
 
@@ -213,7 +225,7 @@ func resolveArtwork(source *ffmpeg.Artwork, fallback *ffmpeg.Artwork) (*ffmpeg.A
 
 	var input []byte
 	switch {
-	case source != nil && len(source.Data) > 0:
+	case !alwaysFallback && source != nil && len(source.Data) > 0:
 		input = source.Data
 	case len(fallback.Data) > 0:
 		input = fallback.Data
@@ -235,7 +247,7 @@ func resolveArtwork(source *ffmpeg.Artwork, fallback *ffmpeg.Artwork) (*ffmpeg.A
 }
 
 // resolveSong resolves the metadata for a song.
-func resolveSong(path string, artwork *ffmpeg.Artwork) (*Song, error) {
+func resolveSong(path string, artwork *ffmpeg.Artwork, alwaysFallback bool) (*Song, error) {
 	song, err := ffmpeg.Analyze(path, nil)
 	if err != nil {
 		return nil, err
@@ -244,7 +256,7 @@ func resolveSong(path string, artwork *ffmpeg.Artwork) (*Song, error) {
 	song.Path = path
 	song.Filename = filepath.Base(path)
 
-	song.Artwork, err = resolveArtwork(song.Artwork, artwork)
+	song.Artwork, err = resolveArtwork(song.Artwork, artwork, alwaysFallback)
 	if err != nil {
 		return nil, err
 	}
