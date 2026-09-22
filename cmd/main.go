@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
+	corslib "github.com/go-chi/cors"
 	"github.com/jgilman1337/goradio/internal/config"
 	httpserver "github.com/jgilman1337/goradio/internal/http"
 	"github.com/jgilman1337/goradio/internal/http/middleware"
@@ -53,7 +54,17 @@ func main() {
 
 	// Add middlewares.
 	router.Use(middleware.AccessLogger)
-	router.Use(middleware.CORS)
+	router.Use(func(next stdhttp.Handler) stdhttp.Handler {
+		// Apply the configured cross-origin request policy to every route.
+		return middleware.CORSWithOptions(corslib.Options{
+			AllowedOrigins:   cfg.CORS.AllowedOrigins,
+			AllowedMethods:   cfg.CORS.AllowedMethods,
+			AllowedHeaders:   cfg.CORS.AllowedHeaders,
+			ExposedHeaders:   cfg.CORS.ExposedHeaders,
+			AllowCredentials: cfg.CORS.AllowCredentials,
+			MaxAge:           cfg.CORS.MaxAge,
+		}, next)
+	})
 
 	// Create the handlers for station listings and individual stations.
 	stationStore := station.NewStore()

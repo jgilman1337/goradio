@@ -283,6 +283,8 @@ func unsetConfigEnv(t *testing.T) {
 		"GORADIO_LISTEN_ADDR",
 		"GORADIO_LISTEN_PORT",
 		"GORADIO_LOG_LEVEL",
+		"GORADIO_CORS_ALLOWED_ORIGINS",
+		"GORADIO_CORS_ALLOWED_METHODS",
 	}
 	for _, key := range keys {
 		orig, ok := os.LookupEnv(key)

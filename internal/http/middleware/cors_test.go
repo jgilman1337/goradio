@@ -38,3 +38,37 @@ func TestCORSAllowsMetadataPreflight(t *testing.T) {
 		t.Fatalf("allow headers = %q, want %q", got, "Icy-Metadata")
 	}
 }
+
+// TestCORSWithOriginsRestrictsPreflight verifies configured origins are used.
+func TestCORSWithOriginsRestrictsPreflight(t *testing.T) {
+	handler := CORSWithOrigins([]string{"https://radio.example"}, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusTeapot)
+	}))
+	request := httptest.NewRequest(http.MethodOptions, "/stations/lithu/listen", nil)
+	request.Header.Set("Origin", "https://other.example")
+	request.Header.Set("Access-Control-Request-Method", http.MethodGet)
+	response := httptest.NewRecorder()
+
+	handler.ServeHTTP(response, request)
+
+	if got := response.Header().Get("Access-Control-Allow-Origin"); got != "" {
+		t.Fatalf("allow origin = %q, want empty", got)
+	}
+}
+
+// TestCORSWithConfigUsesConfiguredMethods verifies method customization.
+func TestCORSWithConfigUsesConfiguredMethods(t *testing.T) {
+	handler := CORSWithConfig([]string{"https://radio.example"}, []string{http.MethodGet}, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusTeapot)
+	}))
+	request := httptest.NewRequest(http.MethodOptions, "/stations/lithu/listen", nil)
+	request.Header.Set("Origin", "https://radio.example")
+	request.Header.Set("Access-Control-Request-Method", http.MethodPost)
+	response := httptest.NewRecorder()
+
+	handler.ServeHTTP(response, request)
+
+	if got := response.Header().Get("Access-Control-Allow-Methods"); got != "" {
+		t.Fatalf("allow methods = %q, want empty", got)
+	}
+}

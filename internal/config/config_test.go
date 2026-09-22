@@ -1,6 +1,7 @@
 package config
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -20,6 +21,13 @@ func TestDefaultFillsBindAndLogLeavesStationsRootEmpty(t *testing.T) {
 	}
 	if cfg.Log.Level != DefaultLogLevel {
 		t.Fatalf("Log.Level = %q, want %q", cfg.Log.Level, DefaultLogLevel)
+	}
+	if len(cfg.CORS.AllowedOrigins) != 1 || cfg.CORS.AllowedOrigins[0] != DefaultCORSOrigin {
+		t.Fatalf("CORS.AllowedOrigins = %#v, want [%q]", cfg.CORS.AllowedOrigins, DefaultCORSOrigin)
+	}
+	wantMethods := []string{"GET", "HEAD", "OPTIONS"}
+	if fmt.Sprint(cfg.CORS.AllowedMethods) != fmt.Sprint(wantMethods) {
+		t.Fatalf("CORS.AllowedMethods = %#v, want %#v", cfg.CORS.AllowedMethods, wantMethods)
 	}
 }
 
@@ -122,6 +130,40 @@ func TestLoadFileResolvesRelativeStationsRootAgainstTheYAMLDirectory(t *testing.
 	}
 }
 
+// TestLoadReadsCORSOrigins verifies the cross-origin policy is configurable.
+func TestLoadReadsCORSOrigins(t *testing.T) {
+	cfg := Default()
+	err := cfg.Load([]byte("stations_root: /radio\ncors:\n  allowed_origins:\n    - https://radio.example\n    - https://admin.example\n  allowed_methods:\n    - GET\n    - OPTIONS\n  allowed_headers:\n    - Icy-Metadata\n  exposed_headers:\n    - Icy-MetaInt\n  allow_credentials: true\n  max_age: 600\n"))
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+	want := []string{"https://radio.example", "https://admin.example"}
+	if len(cfg.CORS.AllowedOrigins) != len(want) {
+		t.Fatalf("CORS.AllowedOrigins = %#v, want %#v", cfg.CORS.AllowedOrigins, want)
+	}
+	for index, origin := range want {
+		if cfg.CORS.AllowedOrigins[index] != origin {
+			t.Fatalf("CORS.AllowedOrigins[%d] = %q, want %q", index, cfg.CORS.AllowedOrigins[index], origin)
+		}
+	}
+	wantMethods := []string{"GET", "OPTIONS"}
+	if fmt.Sprint(cfg.CORS.AllowedMethods) != fmt.Sprint(wantMethods) {
+		t.Fatalf("CORS.AllowedMethods = %#v, want %#v", cfg.CORS.AllowedMethods, wantMethods)
+	}
+	if fmt.Sprint(cfg.CORS.AllowedHeaders) != fmt.Sprint([]string{"Icy-Metadata"}) {
+		t.Fatalf("CORS.AllowedHeaders = %#v, want [Icy-Metadata]", cfg.CORS.AllowedHeaders)
+	}
+	if fmt.Sprint(cfg.CORS.ExposedHeaders) != fmt.Sprint([]string{"Icy-MetaInt"}) {
+		t.Fatalf("CORS.ExposedHeaders = %#v, want [Icy-MetaInt]", cfg.CORS.ExposedHeaders)
+	}
+	if !cfg.CORS.AllowCredentials {
+		t.Fatal("CORS.AllowCredentials = false, want true")
+	}
+	if cfg.CORS.MaxAge != 600 {
+		t.Fatalf("CORS.MaxAge = %d, want 600", cfg.CORS.MaxAge)
+	}
+}
+
 // TestLoadEnvAppliesNestedEnvPrefixTags proves env/v11 concatenates
 // envPrefix on Listen/Log with the nested env names, so GORADIO_LISTEN_PORT
 // maps to Listen.Port and unprefixed decoys are ignored.
@@ -134,6 +176,8 @@ func TestLoadEnvAppliesNestedEnvPrefixTags(t *testing.T) {
 	t.Setenv("GORADIO_LISTEN_ADDR", "127.0.0.1")
 	t.Setenv("GORADIO_LISTEN_PORT", "9090")
 	t.Setenv("GORADIO_LOG_LEVEL", "debug")
+	t.Setenv("GORADIO_CORS_ALLOWED_ORIGINS", "https://radio.example,https://admin.example")
+	t.Setenv("GORADIO_CORS_ALLOWED_METHODS", "GET,OPTIONS")
 
 	cfg := Default()
 	if err := cfg.LoadEnv(); err != nil {
@@ -147,5 +191,18 @@ func TestLoadEnvAppliesNestedEnvPrefixTags(t *testing.T) {
 	}
 	if cfg.Log.Level != "debug" {
 		t.Fatalf("Log.Level = %q, want debug from GORADIO_LOG_LEVEL", cfg.Log.Level)
+	}
+	wantOrigins := []string{"https://radio.example", "https://admin.example"}
+	if len(cfg.CORS.AllowedOrigins) != len(wantOrigins) {
+		t.Fatalf("CORS.AllowedOrigins = %#v, want %#v", cfg.CORS.AllowedOrigins, wantOrigins)
+	}
+	for index, origin := range wantOrigins {
+		if cfg.CORS.AllowedOrigins[index] != origin {
+			t.Fatalf("CORS.AllowedOrigins[%d] = %q, want %q", index, cfg.CORS.AllowedOrigins[index], origin)
+		}
+	}
+	wantMethods := []string{"GET", "OPTIONS"}
+	if fmt.Sprint(cfg.CORS.AllowedMethods) != fmt.Sprint(wantMethods) {
+		t.Fatalf("CORS.AllowedMethods = %#v, want %#v", cfg.CORS.AllowedMethods, wantMethods)
 	}
 }

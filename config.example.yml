@@ -20,3 +20,46 @@ listen:
 log:
   # slog level: debug, info, warn, or error. Empty defaults to info.
   level: info
+
+cors:
+  # Comma-separated origins are also supported through
+  # GORADIO_CORS_ALLOWED_ORIGINS. Empty defaults to all origins.
+  #
+  # Allow every origin, useful when the stream is public:
+  allowed_origins:
+    - "*"
+  # Allowed methods default to GET, HEAD, and OPTIONS.
+  allowed_methods:
+    - GET
+    - HEAD
+    - OPTIONS
+  # Request headers allowed during preflight. "*" allows any header.
+  allowed_headers:
+    - "*"
+  # Response headers visible to browser clients. This can be omitted for usual use.
+  exposed_headers:
+    - Icy-MetaInt
+    - Icy-Metaint
+    - icy-name
+    - icy-genre
+    - icy-br
+    - icy-description
+    - icy-url
+    - icy-pub
+    - ice-audio-info
+  # Credentials are disabled by default.
+  allow_credentials: false
+  # Preflight cache duration in seconds.
+  max_age: 300
+  #
+  # For a browser app running locally, replace the value above with:
+  # allowed_origins:
+  #   - http://localhost:3000
+  #
+  # For a deployed app, list each permitted origin explicitly:
+  # allowed_origins:
+  #   - https://radio.example
+  #   - https://admin.example
+  #
+  # Methods can also be overridden with:
+  # GORADIO_CORS_ALLOWED_METHODS=GET,HEAD,OPTIONS

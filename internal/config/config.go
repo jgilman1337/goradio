@@ -23,6 +23,12 @@ const (
 	// DefaultConfigFile is the YAML file loaded from the working directory
 	// when --config and GORADIO_CONFIG are omitted.
 	DefaultConfigFile = "config.yml"
+	// DefaultCORSOrigin permits requests from every origin when no CORS
+	// origins are configured.
+	DefaultCORSOrigin = "*"
+	// DefaultCORSMaxAge is the duration in seconds that browsers cache
+	// successful CORS preflight requests.
+	DefaultCORSMaxAge = 300
 	// maxListenPort is the largest valid TCP port.
 	maxListenPort = 65535
 	// stationsRootEnv is the environment variable for the station manifest tree.
@@ -40,6 +46,18 @@ const (
 //	  port: 8080
 //	log:
 //	  level: info
+//	cors:
+//	  allowed_origins:
+//	    - https://radio.example
+//	  allowed_methods:
+//	    - GET
+//	    - OPTIONS
+//	  allowed_headers:
+//	    - "*"
+//	  exposed_headers:
+//	    - Icy-MetaInt
+//	  allow_credentials: false
+//	  max_age: 300
 type Config struct {
 	// StationsRoot is the root directory containing station manifests and audio.
 	StationsRoot string `json:"stations_root" yaml:"stations_root" mapstructure:"stations_root" env:"GORADIO_STATIONS_ROOT"`
@@ -47,6 +65,8 @@ type Config struct {
 	Listen Listen `json:"listen" yaml:"listen" mapstructure:"listen" envPrefix:"GORADIO_LISTEN_"`
 	// Log is process-wide logging.
 	Log Log `json:"log" yaml:"log" mapstructure:"log" envPrefix:"GORADIO_LOG_"`
+	// CORS is the HTTP cross-origin request policy.
+	CORS CORS `json:"cors" yaml:"cors" mapstructure:"cors" envPrefix:"GORADIO_CORS_"`
 }
 
 // Listen is the HTTP server bind configuration.
@@ -61,6 +81,22 @@ type Listen struct {
 type Log struct {
 	// Level is the slog level name (debug, info, warn, error).
 	Level string `json:"level" yaml:"level" mapstructure:"level" env:"LEVEL"`
+}
+
+// CORS is HTTP cross-origin request policy configuration.
+type CORS struct {
+	// AllowedOrigins lists origins that may make cross-origin requests.
+	AllowedOrigins []string `json:"allowed_origins" yaml:"allowed_origins" mapstructure:"allowed_origins" env:"ALLOWED_ORIGINS" envSeparator:","`
+	// AllowedMethods lists HTTP methods permitted for cross-origin requests.
+	AllowedMethods []string `json:"allowed_methods" yaml:"allowed_methods" mapstructure:"allowed_methods" env:"ALLOWED_METHODS" envSeparator:","`
+	// AllowedHeaders lists request headers permitted in cross-origin requests.
+	AllowedHeaders []string `json:"allowed_headers" yaml:"allowed_headers" mapstructure:"allowed_headers" env:"ALLOWED_HEADERS" envSeparator:","`
+	// ExposedHeaders lists response headers visible to cross-origin clients.
+	ExposedHeaders []string `json:"exposed_headers" yaml:"exposed_headers" mapstructure:"exposed_headers" env:"EXPOSED_HEADERS" envSeparator:","`
+	// AllowCredentials permits browsers to include credentials in requests.
+	AllowCredentials bool `json:"allow_credentials" yaml:"allow_credentials" mapstructure:"allow_credentials" env:"ALLOW_CREDENTIALS"`
+	// MaxAge is the number of seconds browsers cache CORS preflight results.
+	MaxAge int `json:"max_age" yaml:"max_age" mapstructure:"max_age" env:"MAX_AGE"`
 }
 
 // Default returns a Config with bind and log defaults and no stations root.
@@ -91,6 +127,34 @@ func (c *Config) ApplyDefaults() {
 	if strings.TrimSpace(c.Log.Level) == "" {
 		c.Log.Level = DefaultLogLevel
 	}
+
+	// Permit all origins when the CORS policy is omitted.
+	if len(c.CORS.AllowedOrigins) == 0 {
+		c.CORS.AllowedOrigins = []string{DefaultCORSOrigin}
+	}
+
+	// Permit the methods required by the radio API when the CORS policy is omitted.
+	if len(c.CORS.AllowedMethods) == 0 {
+		c.CORS.AllowedMethods = defaultCORSMethods()
+	}
+
+	// Permit all request headers when the CORS policy is omitted.
+	if len(c.CORS.AllowedHeaders) == 0 {
+		c.CORS.AllowedHeaders = []string{"*"}
+	}
+
+	// Expose the radio metadata headers required by stream clients.
+	if len(c.CORS.ExposedHeaders) == 0 {
+		c.CORS.ExposedHeaders = defaultCORSExposedHeaders()
+	}
+
+	// Keep credentials disabled unless explicitly enabled.
+	// The zero value already provides this default.
+
+	// Cache preflight responses for five minutes when omitted.
+	if c.CORS.MaxAge == 0 {
+		c.CORS.MaxAge = DefaultCORSMaxAge
+	}
 }
 
 // Validate reports whether required fields are present and in range, and
@@ -117,6 +181,16 @@ func (c *Config) Validate() error {
 	}
 
 	return nil
+}
+
+// defaultCORSMethods returns the HTTP methods used by the default CORS policy.
+func defaultCORSMethods() []string {
+	return []string{"GET", "HEAD", "OPTIONS"}
+}
+
+// defaultCORSExposedHeaders returns response headers visible to stream clients.
+func defaultCORSExposedHeaders() []string {
+	return []string{"Icy-MetaInt", "Icy-Metaint", "icy-name", "icy-genre", "icy-br", "icy-description", "icy-url", "icy-pub", "ice-audio-info"}
 }
 
 // ListenAddress returns the HTTP bind string in host:port form.
