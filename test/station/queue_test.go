@@ -410,11 +410,11 @@ func TestEnqueueStampsBasenameAndStationMime(t *testing.T) {
 		StreamMime:    "audio/ogg",
 	})
 	q.SetCurrent(&queue.Song{
-		Path:     "demo/lithu_songs/album/track.mp3",
-		Filename: "demo/lithu_songs/album/track.mp3",
+		Path:     "demo/lithu/lithu_songs/album/track.mp3",
+		Filename: "demo/lithu/lithu_songs/album/track.mp3",
 		MimeType: "audio/mpeg",
 	})
-	if q.CurrentSong.Path != "demo/lithu_songs/album/track.mp3" {
+	if q.CurrentSong.Path != "demo/lithu/lithu_songs/album/track.mp3" {
 		t.Fatalf("path = %q", q.CurrentSong.Path)
 	}
 	if q.CurrentSong.Filename != "track.mp3" {
@@ -432,7 +432,7 @@ func TestLoadNextResolvesDemoSong(t *testing.T) {
 		t.Fatal("could not locate the test file")
 	}
 
-	manifestPath := filepath.Join(filepath.Dir(testFile), "..", "..", "demo", "lithu.goradio.yml")
+	manifestPath := filepath.Join(filepath.Dir(testFile), "..", "..", "demo", "lithu", "lithu.goradio.yml")
 	manifest, err := station.LoadManifestFromYaml(manifestPath)
 	if err != nil {
 		t.Fatalf("load manifest: %v", err)

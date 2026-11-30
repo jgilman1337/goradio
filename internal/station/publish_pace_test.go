@@ -29,14 +29,14 @@ type encodePaceCase struct {
 	chunkSize int
 }
 
-// firstDemoMP3 returns the first MP3 under demo/lithu_songs when present.
+// firstDemoMP3 returns the first MP3 under demo/lithu/lithu_songs when present.
 func firstDemoMP3(t *testing.T) string {
 	t.Helper()
 	_, testFile, _, ok := runtime.Caller(0)
 	if !ok {
 		t.Fatal("could not locate test file")
 	}
-	root := filepath.Join(filepath.Dir(testFile), "..", "..", "demo", "lithu_songs")
+	root := filepath.Join(filepath.Dir(testFile), "..", "..", "demo", "lithu", "lithu_songs")
 	var found string
 	err := filepath.Walk(root, func(path string, info os.FileInfo, err error) error {
 		if err != nil || found != "" {

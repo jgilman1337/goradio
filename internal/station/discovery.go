@@ -10,8 +10,11 @@ import (
 )
 
 // DiscoverStations builds up a registry of stations from the given root
-// directory, storing them in the process-wide station store. Only files whose
-// names end in goradio.yml or goradio.yaml are treated as station manifests.
+// directory, storing them in the process-wide station store. It walks the tree
+// recursively, so each station may live in its own subdirectory. Only files
+// whose names end in goradio.yml or goradio.yaml are treated as manifests;
+// root_data_dir, artwork, and player_ui paths in a manifest are resolved
+// relative to that file's directory.
 func DiscoverStations(rootDir string) error {
 	// Get the process-wide station store. A new store is created if one does not exist.
 	store := NewStore()

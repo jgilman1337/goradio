@@ -9,6 +9,7 @@
 # variables override values from the file.
 
 # Directory containing station manifests (*.goradio.yml) and audio.
+# Put each station in its own subdirectory (manifest, songs, player UI, art).
 stations_root: stations
 
 listen:
