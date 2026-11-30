@@ -12,6 +12,7 @@ import (
 	"github.com/jgilman1337/goradio/internal/queue"
 	"github.com/jgilman1337/goradio/internal/station"
 	"github.com/jgilman1337/goradio/pkg/ffmpeg"
+	"github.com/jgilman1337/goradio/test/fixture"
 )
 
 // TestRequiredLibrarySize is one playhead slot plus the next-queue length.
@@ -409,12 +410,13 @@ func TestEnqueueStampsBasenameAndStationMime(t *testing.T) {
 		NextQueueSize: 1,
 		StreamMime:    "audio/ogg",
 	})
+	const libraryPath = "/music/album/track.mp3"
 	q.SetCurrent(&queue.Song{
-		Path:     "demo/lithu/lithu_songs/album/track.mp3",
-		Filename: "demo/lithu/lithu_songs/album/track.mp3",
+		Path:     libraryPath,
+		Filename: libraryPath,
 		MimeType: "audio/mpeg",
 	})
-	if q.CurrentSong.Path != "demo/lithu/lithu_songs/album/track.mp3" {
+	if q.CurrentSong.Path != libraryPath {
 		t.Fatalf("path = %q", q.CurrentSong.Path)
 	}
 	if q.CurrentSong.Filename != "track.mp3" {
@@ -425,14 +427,40 @@ func TestEnqueueStampsBasenameAndStationMime(t *testing.T) {
 	}
 }
 
-// TestLoadNextResolvesDemoSong loads a real demo track with duration, silence, and art.
-func TestLoadNextResolvesDemoSong(t *testing.T) {
-	_, testFile, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("could not locate the test file")
+// TestLoadNextResolvesSongMetadata loads a fixture track with duration, silence, and art.
+func TestLoadNextResolvesSongMetadata(t *testing.T) {
+	sourceMP3 := fixture.RequireMP3(t)
+	stationDir := t.TempDir()
+
+	fallbackSrc := testDataPath(t, "fallback.jpg")
+	fallbackBytes, err := os.ReadFile(fallbackSrc)
+	if err != nil {
+		t.Fatalf("read fallback fixture: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(stationDir, "fallback.jpg"), fallbackBytes, 0o600); err != nil {
+		t.Fatalf("write fallback: %v", err)
 	}
 
-	manifestPath := filepath.Join(filepath.Dir(testFile), "..", "..", "demo", "lithu", "lithu.goradio.yml")
+	libraryMP3 := filepath.Join(stationDir, "track.mp3")
+	if src, err := os.ReadFile(sourceMP3); err != nil {
+		t.Fatalf("read fixture mp3: %v", err)
+	} else if err := os.WriteFile(libraryMP3, src, 0o600); err != nil {
+		t.Fatalf("write library mp3: %v", err)
+	}
+
+	manifestPath := filepath.Join(stationDir, "station.goradio.yml")
+	manifestYAML := []byte(`id: resolve-metadata
+root_data_dir: .
+artwork:
+  fallback_path: ./fallback.jpg
+  width: 512
+  height: 512
+audio_stream: {}
+`)
+	if err := os.WriteFile(manifestPath, manifestYAML, 0o600); err != nil {
+		t.Fatalf("write manifest: %v", err)
+	}
+
 	manifest, err := station.LoadManifestFromYaml(manifestPath)
 	if err != nil {
 		t.Fatalf("load manifest: %v", err)

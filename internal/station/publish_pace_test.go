@@ -2,9 +2,6 @@ package station
 
 import (
 	"io"
-	"os"
-	"path/filepath"
-	"runtime"
 	"testing"
 	"time"
 
@@ -12,10 +9,11 @@ import (
 	"github.com/jgilman1337/goradio/pkg/atypes"
 	"github.com/jgilman1337/goradio/pkg/ffmpeg"
 	"github.com/jgilman1337/goradio/pkg/stream"
+	"github.com/jgilman1337/goradio/test/fixture"
 )
 
-// encodePaceCase is one station output format exercised against the lithu demo
-// library through the same ReadFull loop the stream worker uses.
+// encodePaceCase is one station output format exercised against a fixture MP3
+// through the same ReadFull loop the stream worker uses.
 type encodePaceCase struct {
 	// name is the subtest label.
 	name string
@@ -29,40 +27,10 @@ type encodePaceCase struct {
 	chunkSize int
 }
 
-// firstDemoMP3 returns the first MP3 under demo/lithu/lithu_songs when present.
-func firstDemoMP3(t *testing.T) string {
-	t.Helper()
-	_, testFile, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("could not locate test file")
-	}
-	root := filepath.Join(filepath.Dir(testFile), "..", "..", "demo", "lithu", "lithu_songs")
-	var found string
-	err := filepath.Walk(root, func(path string, info os.FileInfo, err error) error {
-		if err != nil || found != "" {
-			return nil
-		}
-		if info.IsDir() {
-			return nil
-		}
-		if filepath.Ext(path) == ".mp3" {
-			found = path
-		}
-		return nil
-	})
-	if err != nil {
-		t.Fatalf("walk demo songs: %v", err)
-	}
-	if found == "" {
-		t.Skipf("no demo MP3 fixtures under %s", root)
-	}
-	return found
-}
-
 // TestEncodePublishPaceDeliversNominalWireRate simulates the stream worker
 // ReadFull loop with deadline pacing against a live FFmpeg encode.
 func TestEncodePublishPaceDeliversNominalWireRate(t *testing.T) {
-	path := firstDemoMP3(t)
+	path := fixture.RequireMP3(t)
 	meta, err := ffmpeg.Analyze(path, nil)
 	if err != nil {
 		t.Fatalf("Analyze(%s): %v", path, err)
@@ -120,10 +88,10 @@ func TestEncodePublishPaceDeliversNominalWireRate(t *testing.T) {
 }
 
 // TestEncodePublishPaceUsesNominalByteRate simulates the stream worker against
-// lithu demo sources for AAC, MP3, and Opus. Pacing must follow configured kbps
+// fixture MP3 sources for AAC, MP3, and Opus. Pacing must follow configured kbps
 // (chunk bytes per wall second), not parsed frame or granule totals alone.
 func TestEncodePublishPaceUsesNominalByteRate(t *testing.T) {
-	path := firstDemoMP3(t)
+	path := fixture.RequireMP3(t)
 	meta, err := ffmpeg.Analyze(path, nil)
 	if err != nil {
 		t.Fatalf("Analyze(%s): %v", path, err)

@@ -9,13 +9,14 @@ import (
 	"github.com/jgilman1337/goradio/pkg/atypes"
 	"github.com/jgilman1337/goradio/pkg/ffmpeg"
 	"github.com/jgilman1337/goradio/pkg/stream"
+	"github.com/jgilman1337/goradio/test/fixture"
 )
 
 // TestOpusWorkerLoopPaceMatchesMP3 simulates runStreamWorker publish + pace.
 // Listener buffers are filled at 1× decoded audio. Incomplete Opus pages that
 // are not sent do not wait.
 func TestOpusWorkerLoopPaceMatchesMP3(t *testing.T) {
-	path := firstDemoMP3(t)
+	path := fixture.RequireMP3(t)
 	meta, err := ffmpeg.Analyze(path, nil)
 	if err != nil {
 		t.Fatalf("Analyze: %v", err)

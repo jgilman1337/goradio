@@ -13,16 +13,15 @@ import (
 )
 
 const (
-	// defaultListenURL is the lithu demo stream used when GORADIO_LISTEN_URL
-	// is unset.
+	// defaultListenURL is used when GORADIO_LISTEN_URL is unset.
 	defaultListenURL = "http://127.0.0.1:9999/stations/lithu/listen"
-	// defaultListenBitrateKbps is the lithu demo nominal bitrate when
+	// defaultListenBitrateKbps is the nominal stream bitrate when
 	// GORADIO_LISTEN_BITRATE_KBPS is unset.
 	defaultListenBitrateKbps = 192
 )
 
 // listenURL returns the integration listen endpoint from GORADIO_LISTEN_URL
-// or the lithu demo default.
+// or defaultListenURL.
 func listenURL() string {
 	if v := os.Getenv("GORADIO_LISTEN_URL"); v != "" {
 		return v

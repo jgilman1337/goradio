@@ -8,13 +8,14 @@ import (
 	"github.com/jgilman1337/goradio/pkg/atypes"
 	"github.com/jgilman1337/goradio/pkg/ffmpeg"
 	"github.com/jgilman1337/goradio/pkg/stream"
+	"github.com/jgilman1337/goradio/test/fixture"
 )
 
-// TestOpenAudioCBRMatchesConfiguredBitrate encodes a demo track as AAC, MP3,
+// TestOpenAudioCBRMatchesConfiguredBitrate encodes a fixture MP3 as AAC, MP3,
 // and Opus at 192 kbps and checks that listener bytes per decoded second
 // match that rate. A 5% window covers muxer framing; VBR would miss it.
 func TestOpenAudioCBRMatchesConfiguredBitrate(t *testing.T) {
-	path := firstDemoMP3(t)
+	path := fixture.RequireMP3(t)
 	meta, err := ffmpeg.Analyze(path, nil)
 	if err != nil {
 		t.Fatalf("Analyze: %v", err)

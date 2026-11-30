@@ -1,0 +1,3 @@
+Optional MP3 fixtures for integration tests. Add one or more .mp3 files here,
+or set GORADIO_TEST_MP3 to a file path when running tests that analyze or
+transcode real audio.
