@@ -1,6 +1,6 @@
--- youtube_rebroadcast selects videos from one or more YouTube channels,
--- downloads the audio with yt-dlp, and optionally cuts SponsorBlock segments
--- while the file is still downloading.
+-- youtube_rebroadcast selects videos from YouTube channels, playlists, or single videos
+-- and downloads the audio with yt-dlp. When sponsorblock is on, yt-dlp removes those
+-- segments with --sponsorblock-remove after the file is on disk.
 
 -- catalog is the flat { id, date } list from the last refresh.
 local catalog = nil
@@ -10,7 +10,8 @@ local catalog_at = 0
 -- dials declares the station manifest fields for this plugin.
 function dials()
 	return {
-		-- channel_ids is the required list of channel ids, @handles, or URLs.
+		-- channel_ids accepts channel ids, @handles, and full URLs.
+		-- A URL may be a channel, a playlist, or one video.
 		{ key = "channel_ids", type = "string_list", required = true },
 		-- sponsorblock turns SponsorBlock cutting on. It defaults to on.
 		{ key = "sponsorblock", type = "bool", default = true },
@@ -21,29 +22,75 @@ function dials()
 		{ key = "oldest", type = "string" },
 		-- ready_queue_size is how many captures may be ready or downloading at once.
 		{ key = "ready_queue_size", type = "int", default = 2 },
+		-- playback_speed is the FFmpeg tempo for this plugin's items.
+		-- Filler uses the station playback_speed. Omit or 1 for normal speed.
+		-- A trailing x, as in 1.25x, is optional.
+		{ key = "playback_speed", type = "rate" },
 	}
 end
 
--- channel_url accepts a channel id, an @handle, or a full URL.
--- The result is the /videos tab, which is the flat playlist yt-dlp lists.
-local function channel_url(value)
-	-- A full URL is used as given, with /videos appended when it is missing.
+-- video_url reports a link to one watch page, short, or youtu.be id.
+local function video_url(value)
+	if string.find(value, "youtu%.be/") then
+		return true
+	end
+	if string.find(value, "/watch%?") or string.find(value, "/watch$") then
+		return true
+	end
+	if string.find(value, "/shorts/") or string.find(value, "/embed/") or string.find(value, "/live/") then
+		return true
+	end
+	return false
+end
+
+-- playlist_url reports a playlist link that is not also a single watch page.
+local function playlist_url(value)
+	if video_url(value) then
+		return false
+	end
+	if string.find(value, "/playlist") then
+		return true
+	end
+	if string.find(value, "[%?&]list=") then
+		return true
+	end
+	return false
+end
+
+-- channel_tab points a channel home page at its uploads.
+-- A tab the URL already names, such as /videos or /streams, is left alone.
+local function channel_tab(value)
+	local base = string.match(value, "^([^%?#]+)") or value
+	local suffix = string.match(value, "([%?#].*)$") or ""
+	if string.find(base, "/videos/?$") or string.find(base, "/streams/?$")
+		or string.find(base, "/shorts/?$") or string.find(base, "/podcasts/?$") then
+		return value
+	end
+	if string.sub(base, -1) == "/" then
+		return base .. "videos" .. suffix
+	end
+	return base .. "/videos" .. suffix
+end
+
+-- source_url accepts a channel id, an @handle, or a full URL.
+-- It returns the yt-dlp URL and a kind of "channel", "playlist", or "video".
+local function source_url(value)
 	if string.find(value, "^https?://") then
-		-- The tab is already present.
-		if string.sub(value, -7) == "/videos" then
-			return value
+		-- A watch page stays one video, even when the query also carries a list id.
+		if video_url(value) then
+			return value, "video"
 		end
-		-- Keep a single slash before the tab name.
-		if string.sub(value, -1) == "/" then
-			return value .. "videos"
+		-- Playlist links are already a flat list of videos.
+		if playlist_url(value) then
+			return value, "playlist"
 		end
-		return value .. "/videos"
+		return channel_tab(value), "channel"
 	end
 	-- An @handle is a channel path, not a channel id.
 	if string.sub(value, 1, 1) == "@" then
-		return "https://www.youtube.com/" .. value .. "/videos"
+		return "https://www.youtube.com/" .. value .. "/videos", "channel"
 	end
-	return "https://www.youtube.com/channel/" .. value .. "/videos"
+	return "https://www.youtube.com/channel/" .. value .. "/videos", "channel"
 end
 
 -- oldest_cutoff accepts YYYYMMDD, YYYY-MM-DD, or a duration such as 10d,
@@ -83,9 +130,9 @@ local function playlist_row(line)
 	return { id = id, date = date }
 end
 
--- list_channels builds one flat list of { id, date } from every channel.
--- Each channel is its own flat playlist so --break-on-reject stops that
--- channel only. The rows are then one catalog the picker chooses from.
+-- list_channels builds one flat list of { id, date } from every source.
+-- A channel scan stops at the first video older than the cutoff. A playlist
+-- is ordered by its owner, so the date filter keeps walking that list.
 local function list_channels(channels, oldest)
 	-- Resolve the cutoff once per refresh. "" means do not pass --dateafter.
 	local cutoff = oldest_cutoff(oldest)
@@ -95,6 +142,7 @@ local function list_channels(channels, oldest)
 	-- failure remembers the last channel that produced no rows.
 	local failure = nil
 	for _, channel in ipairs(channels) do
+		local url, kind = source_url(channel)
 		local argv = {
 			"yt-dlp",
 			"--flat-playlist",
@@ -103,13 +151,20 @@ local function list_channels(channels, oldest)
 			"--print",
 			"%(id)s\t%(upload_date)s\t%(availability)s",
 		}
-		-- A cutoff keeps uploads on or after that day and stops once they are older.
+		-- A watch URL must not expand into the playlist attached to it.
+		if kind == "video" then
+			table.insert(argv, "--no-playlist")
+		end
+		-- A cutoff keeps uploads on or after that day.
 		if cutoff ~= "" then
 			table.insert(argv, "--dateafter")
 			table.insert(argv, cutoff)
-			table.insert(argv, "--break-on-reject")
+			-- Channel uploads are newest first. A playlist is not.
+			if kind == "channel" then
+				table.insert(argv, "--break-on-reject")
+			end
 		end
-		table.insert(argv, channel_url(channel))
+		table.insert(argv, url)
 		local result = goradio.exec({ argv = argv, timeout_sec = 180 })
 		local stdout = result.stdout or ""
 		-- A failed channel with no rows is reported only if nothing else was listed.
@@ -205,65 +260,13 @@ local function video_info(id)
 	return info
 end
 
--- merge_segments sorts and collapses overlapping SponsorBlock ranges.
--- Each range is { start_seconds, end_seconds }.
-local function merge_segments(raw)
-	table.sort(raw, function(a, b)
-		return a[1] < b[1]
-	end)
-	local merged = {}
-	for _, seg in ipairs(raw) do
-		-- A gap starts a new range.
-		if #merged == 0 or seg[1] > merged[#merged][2] then
-			table.insert(merged, { seg[1], seg[2] })
-		-- An overlap extends the current range.
-		elseif seg[2] > merged[#merged][2] then
-			merged[#merged][2] = seg[2]
-		end
-	end
-	return merged
-end
-
--- sponsor_segments returns merged ranges for the configured categories.
--- A video with no segments is an empty list, not an error.
-local function sponsor_segments(id, categories)
-	local query = "https://sponsor.ajay.app/api/skipSegments?videoID=" .. goradio.url_escape(id)
-	for _, category in ipairs(categories) do
-		query = query .. "&category=" .. goradio.url_escape(category)
-	end
-	local body, status = goradio.http_get(query)
-	-- 404 means SponsorBlock has nothing for this video.
-	if status == 404 then
-		return {}
-	end
-	if status ~= 200 then
-		error("sponsorblock status " .. tostring(status))
-	end
-	local decoded = goradio.json_decode(body)
-	local raw = {}
-	-- Each item carries one [start, end] pair in seconds.
-	if type(decoded) == "table" then
-		for _, item in ipairs(decoded) do
-			if type(item.segment) == "table" and item.segment[1] and item.segment[2] then
-				table.insert(raw, { item.segment[1], item.segment[2] })
-			end
-		end
-	end
-	return merge_segments(raw)
-end
-
--- cut_filter builds an aselect expression that drops every merged range.
--- An empty filter leaves the audio intact.
-local function cut_filter(segments)
-	if #segments == 0 then
+-- sponsor_remove_arg is the comma-separated category list for --sponsorblock-remove.
+-- An empty list leaves the flag off, so yt-dlp downloads the whole video.
+local function sponsor_remove_arg(categories)
+	if type(categories) ~= "table" or #categories == 0 then
 		return ""
 	end
-	local parts = {}
-	for _, seg in ipairs(segments) do
-		table.insert(parts, string.format("between(t,%.3f,%.3f)", seg[1], seg[2]))
-	end
-	-- asetpts rebuilds timestamps so the kept audio plays without gaps.
-	return "aselect='not(" .. table.concat(parts, "+") .. ")',asetpts=N/SR/TB"
+	return table.concat(categories, ",")
 end
 
 -- upload_year reads the year from a YYYYMMDD upload or release date.
@@ -293,25 +296,28 @@ local function queue_one(config)
 	local chosen = pick(config)
 	local info = video_info(chosen.id)
 	local duration = info.duration or 0
-	local segments = {}
-	-- Sponsor lookups are skipped when the dial is off.
-	if config.sponsorblock then
-		segments = sponsor_segments(chosen.id, config.sponsorblock_categories)
-	end
-	-- Playable length is the video duration minus every cut range.
-	local removed = 0
-	for _, seg in ipairs(segments) do
-		removed = removed + (seg[2] - seg[1])
-	end
-	local playable = duration - removed
-	-- A video that is entirely sponsors cannot be queued.
-	if playable < 1 then
+	-- A metadata duration of zero cannot fill the playhead. The host replaces
+	-- this with the finished file length after SponsorBlock cuts.
+	if duration < 1 then
 		error("nothing left to play for " .. tostring(chosen.id))
 	end
-	local filter = ""
-	if config.sponsorblock then
-		filter = cut_filter(segments)
+	local argv = {
+		"yt-dlp",
+		"-f",
+		"bestaudio/best",
+		"--no-playlist",
+		"--no-warnings",
+	}
+	-- --sponsorblock-remove runs only after yt-dlp has a file. The host sees
+	-- the flag, rewrites "-o -" to a path, and encodes that file to WAV.
+	local categories = sponsor_remove_arg(config.sponsorblock_categories)
+	if config.sponsorblock and categories ~= "" then
+		table.insert(argv, "--sponsorblock-remove")
+		table.insert(argv, categories)
 	end
+	table.insert(argv, "-o")
+	table.insert(argv, "-")
+	table.insert(argv, "https://www.youtube.com/watch?v=" .. chosen.id)
 	goradio.submit({
 		id = chosen.id,
 		title = info.title or chosen.title or chosen.id,
@@ -319,23 +325,14 @@ local function queue_one(config)
 		album = info.channel or "",
 		genre = video_genre(info),
 		year = upload_year(info),
-		duration_ms = math.floor(playable * 1000),
+		duration_ms = math.floor(duration * 1000),
+		-- playback_speed is this plugin's tempo. The station rate is for filler.
+		playback_speed = config.playback_speed,
 		-- artwork_url is downloaded by the host. artwork_base64 can be used
 		-- instead when the plugin already has the image bytes.
 		artwork_url = info.thumbnail or "",
 		capture = {
-			-- Stdout is the audio stream. The host encodes it to a WAV file.
-			argv = {
-				"yt-dlp",
-				"-f",
-				"bestaudio/best",
-				"--no-playlist",
-				"--no-warnings",
-				"-o",
-				"-",
-				"https://www.youtube.com/watch?v=" .. chosen.id,
-			},
-			ffmpeg_filter = filter,
+			argv = argv,
 			sample_rate = 48000,
 		},
 	})

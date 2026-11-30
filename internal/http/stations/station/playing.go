@@ -41,6 +41,11 @@ type PlayingResponse struct {
 	Playing bool `json:"playing"`
 	// Listeners is how many HTTP /listen bodies are open across the station.
 	Listeners int `json:"listeners"`
+	// VoteSkips is how many listeners have voted to skip the current song.
+	VoteSkips int `json:"vote_skips"`
+	// VoteSkipsRequired is the vote count that skips the song. It is two thirds
+	// of the listener count, rounded up.
+	VoteSkipsRequired int `json:"vote_skips_required"`
 	// StreamListeners is the /listen count keyed by audio_streams name.
 	StreamListeners map[string]int `json:"stream_listeners,omitempty"`
 	// SongEpoch increments each time a new song is rewound onto the playhead.
@@ -129,6 +134,7 @@ func NewPlayingResponse(current *station.Station) PlayingResponse {
 	}
 	resp.StreamListeners = current.StreamListenerCounts()
 	resp.Listeners = current.ListenerCount()
+	resp.VoteSkips, resp.VoteSkipsRequired = current.VoteSkipProgress()
 
 	resp.Current = copySong(songs.Current)
 	if resp.Current != nil && current.Manifest != nil {

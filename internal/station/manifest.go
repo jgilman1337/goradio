@@ -5,13 +5,16 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/go-playground/validator/v10"
 	"github.com/go-viper/mapstructure/v2"
 	"github.com/jgilman1337/goradio/pkg/atypes"
 	"github.com/jgilman1337/goradio/pkg/ffmpeg"
 	"github.com/jgilman1337/goradio/pkg/imagemagick"
+	"github.com/jgilman1337/goradio/pkg/util/duration"
 	"go.yaml.in/yaml/v4"
 )
 
@@ -39,8 +42,17 @@ type Manifest struct {
 	Description string `json:"description" yaml:"description" mapstructure:"description"`
 	// Genre is the genre of the station.
 	Genre string `json:"genre" yaml:"genre" mapstructure:"genre"`
+	// PlaybackSpeed is the FFmpeg atempo rate for library and filler tracks.
+	// Plugin items use the playback_speed dial on the plugin. 1 leaves audio unchanged.
+	// Listeners still play the stream at 1x; the encoded audio is already faster.
+	PlaybackSpeed float64 `json:"playback_speed,omitempty" yaml:"playback_speed" mapstructure:"-"`
 	// Unlisted is true when the station should not be listed in the station list.
 	Unlisted bool `json:"unlisted" yaml:"unlisted" mapstructure:"unlisted"`
+	// AutoSkipIdle is how long the station must have zero listeners before the
+	// next listener starts the following song instead of the paused one.
+	// Zero, the default, resumes the paused song. Years and months are rejected;
+	// use weeks, days, or hours, as in 1w or 12h.
+	AutoSkipIdle time.Duration `json:"auto_skip_idle,omitempty" yaml:"-" mapstructure:"-"`
 	// RootDataDir is the root directory for the station's backing audio files.
 	// When plugins are enabled this library is filler until a plugin item is ready.
 	RootDataDir string `json:"root_data_dir" yaml:"root_data_dir" mapstructure:"root_data_dir" validate:"required"`
@@ -270,6 +282,16 @@ func loadManifest(data MapStructure, baseDir string, streamOrder []string) (*Man
 		return nil, err
 	}
 	manifest.Plugins = plugins
+	speed, err := parsePlaybackSpeed(data["playback_speed"])
+	if err != nil {
+		return nil, err
+	}
+	manifest.PlaybackSpeed = speed
+	idle, err := parseAutoSkipIdle(data["auto_skip_idle"])
+	if err != nil {
+		return nil, err
+	}
+	manifest.AutoSkipIdle = idle
 	if manifest.PlayerUi != nil &&
 		manifest.PlayerUi.RootDir != "" &&
 		baseDir != "" &&
@@ -289,6 +311,69 @@ func loadManifest(data MapStructure, baseDir string, streamOrder []string) (*Man
 
 	// Return the manifest.
 	return manifest, nil
+}
+
+// parsePlaybackSpeed reads a manifest playback_speed value.
+// Empty means 1. A trailing x, as in 1.25x, is optional. The rate must be positive.
+func parsePlaybackSpeed(value any) (float64, error) {
+	if value == nil {
+		return 1, nil
+	}
+	var parsed float64
+	switch item := value.(type) {
+	case string:
+		text := strings.TrimSpace(strings.ToLower(item))
+		text = strings.TrimSuffix(text, "x")
+		if text == "" {
+			return 1, nil
+		}
+		number, err := strconv.ParseFloat(text, 64)
+		if err != nil || number <= 0 {
+			return 0, fmt.Errorf("station: playback_speed must be a positive rate such as 1.25x")
+		}
+		parsed = number
+	case float64:
+		parsed = item
+	case float32:
+		parsed = float64(item)
+	case int:
+		parsed = float64(item)
+	case int64:
+		parsed = float64(item)
+	case uint64:
+		parsed = float64(item)
+	default:
+		return 0, fmt.Errorf("station: playback_speed must be a positive rate such as 1.25x")
+	}
+	if parsed <= 0 {
+		return 0, fmt.Errorf("station: playback_speed must be a positive rate such as 1.25x")
+	}
+	return parsed, nil
+}
+
+// parseAutoSkipIdle reads a manifest auto_skip_idle value.
+// Empty and zero disable the skip. A value such as 12h, 1d, or 1w is how long
+// the station must be empty before a returning listener hears the next song.
+func parseAutoSkipIdle(value any) (time.Duration, error) {
+	// Omitted means resume the paused song.
+	if value == nil {
+		return 0, nil
+	}
+	text, ok := value.(string)
+	if !ok {
+		return 0, fmt.Errorf("station: auto_skip_idle must be a duration such as 12h or 1w")
+	}
+	text = strings.TrimSpace(text)
+	// An explicit zero keeps the paused song.
+	if text == "" || text == "0" || text == "0s" {
+		return 0, nil
+	}
+	span, err := duration.Parse(text)
+	// Years and months have no single length, so they cannot be an idle timeout.
+	if err != nil || span.Years != 0 || span.Months != 0 || span.Fixed <= 0 || !span.Positive() {
+		return 0, fmt.Errorf("station: auto_skip_idle must be a duration such as 12h or 1w")
+	}
+	return span.Fixed, nil
 }
 
 // applyDefaults applies the defaults to the manifest.

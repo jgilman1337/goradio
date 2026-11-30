@@ -22,6 +22,8 @@ const (
 	// wsCaughtUp is sent by a listener after its audio HTTP body reaches EOF
 	// so the server can reply with a fresh now-playing snapshot.
 	wsCaughtUp = "caught_up"
+	// wsVoteSkip records one listener's vote to skip the current song.
+	wsVoteSkip = "voteskip"
 )
 
 // playingUpgrader accepts websocket clients from any origin, matching the
@@ -32,8 +34,11 @@ var playingUpgrader = websocket.Upgrader{
 
 // playingClientMessage is a JSON frame from a now-playing websocket client.
 type playingClientMessage struct {
-	// Type is the client event name, currently only "caught_up".
+	// Type is the client event name. "caught_up" asks for a fresh snapshot.
+	// "voteskip" records one vote toward skipping the current song.
 	Type string `json:"type"`
+	// Voter identifies the browser casting a voteskip. One voter counts once per song.
+	Voter string `json:"voter,omitempty"`
 }
 
 // ServePlayingWS upgrades to a websocket and pushes the same now-playing
@@ -110,6 +115,11 @@ func (h *Handler) ServePlayingWS(w http.ResponseWriter, r *http.Request) {
 				// stall the write loop.
 				continue
 			}
+			if msg.Type == wsVoteSkip {
+				// Count the vote before waking this socket, so the snapshot
+				// written below includes the new tally.
+				_, _ = current.VoteSkip(msg.Voter)
+			}
 			select {
 			case incoming <- msg.Type:
 				// Hand the event to the write loop; only one writer is allowed.
@@ -132,6 +142,13 @@ func (h *Handler) ServePlayingWS(w http.ResponseWriter, r *http.Request) {
 			// Client closed the websocket or the read deadline expired.
 			return
 		case kind := <-incoming:
+			if kind == wsVoteSkip {
+				// The vote already updated the station. Push the tally now.
+				if err := writePlaying(conn, current, streamName); err != nil {
+					return
+				}
+				continue
+			}
 			if kind != wsCaughtUp {
 				// Unknown client events are ignored so a future type cannot
 				// be treated as speaker EOF.

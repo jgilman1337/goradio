@@ -59,6 +59,46 @@ func TestYouTubeDialsAllowOmittedOrNilOldest(t *testing.T) {
 	}
 }
 
+// TestYouTubeDialsAcceptPlaybackRate allows 1.25x, a bare number, and an omission.
+func TestYouTubeDialsAcceptPlaybackRate(t *testing.T) {
+	channels := []any{"UCLe_q9axMaeTbjN0hy1Z9xA"}
+	withSuffix := Validate(youtubePluginDir(t), map[string]map[string]any{
+		"youtube_rebroadcast": {
+			"channel_ids":    channels,
+			"playback_speed": "1.25x",
+		},
+	})
+	if withSuffix != nil {
+		t.Fatalf("1.25x: %v", withSuffix)
+	}
+	withNumber := Validate(youtubePluginDir(t), map[string]map[string]any{
+		"youtube_rebroadcast": {
+			"channel_ids":    channels,
+			"playback_speed": 1.5,
+		},
+	})
+	if withNumber != nil {
+		t.Fatalf("1.5: %v", withNumber)
+	}
+	omitted := Validate(youtubePluginDir(t), map[string]map[string]any{
+		"youtube_rebroadcast": {
+			"channel_ids": channels,
+		},
+	})
+	if omitted != nil {
+		t.Fatalf("omitted: %v", omitted)
+	}
+	invalid := Validate(youtubePluginDir(t), map[string]map[string]any{
+		"youtube_rebroadcast": {
+			"channel_ids":    channels,
+			"playback_speed": "fast",
+		},
+	})
+	if invalid == nil {
+		t.Fatal("expected an invalid playback_speed to fail")
+	}
+}
+
 // TestValidateRejectsWrongDialType reports an int dial given a string.
 func TestValidateRejectsWrongDialType(t *testing.T) {
 	dir := t.TempDir()

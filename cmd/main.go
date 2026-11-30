@@ -15,7 +15,7 @@ import (
 	"github.com/jgilman1337/goradio/internal/config"
 	httpserver "github.com/jgilman1337/goradio/internal/http"
 	"github.com/jgilman1337/goradio/internal/http/middleware"
-	"github.com/jgilman1337/goradio/internal/http/stations"
+	"github.com/jgilman1337/goradio/internal/http/pages"
 	stationhttp "github.com/jgilman1337/goradio/internal/http/stations/station"
 	"github.com/jgilman1337/goradio/internal/logger"
 	"github.com/jgilman1337/goradio/internal/station"
@@ -66,13 +66,13 @@ func main() {
 		}, next)
 	})
 
-	// Create the handlers for station listings and individual stations.
+	// Create the handler for individual stations and the public station list.
 	stationStore := station.NewStore()
-	stationsHandler := stations.New(stationStore)
 	stationHandler := stationhttp.New(stationStore, log)
 
-	// Register station routes through their respective handlers.
-	stationsHandler.RegisterRoutes(router)
+	// Register the about page and station routes. The public station list is
+	// registered with the station routes because that group owns /stations.
+	pages.RegisterRoutes(router)
 	stationHandler.RegisterRoutes(router)
 	// Expose the authoritative server version to the player and other clients.
 	router.Get(httpserver.VersionPath, httpserver.ServeVersion)

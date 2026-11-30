@@ -19,8 +19,12 @@ func (s *Station) runPluginFiller(logger *slog.Logger) {
 		s.pullReadyPlugins(logger)
 		// One library song bridges the gap when the ready queue is empty.
 		if s.Queue.HasCurrentSong() && s.Queue.NextSongs.IsEmpty() {
+			// A loaded filler song is a new queue item, so listeners see it now.
 			if err := s.Queue.LoadFiller(); err != nil && !queue.IsRetryableLibraryError(err) {
 				logger.Error("failed to load filler", "error", err)
+			} else if err == nil {
+				// Filler landed in the next queue. Push it to open players.
+				s.NotifyPlaying()
 			}
 		}
 
@@ -44,8 +48,48 @@ func (s *Station) pullReadyPlugins(logger *slog.Logger) {
 			logger.Error("failed to enqueue plugin song", "error", err)
 			return
 		}
+		// A library song already on the playhead is only a bridge. Drop it
+		// as soon as a plugin item is queued so listeners hear that item.
+		s.skipPlayingFiller(logger)
 		s.NotifyPlaying()
 	}
+}
+
+// skipPlayingFiller promotes a queued plugin song when library filler is current.
+// A plugin song that is already playing is left alone. It returns true when
+// the playhead moved.
+func (s *Station) skipPlayingFiller(logger *slog.Logger) bool {
+	current := s.Queue.Current()
+	// Nothing is playing, or the current song is already from a plugin.
+	if current == nil || current.Plugin {
+		return false
+	}
+	next := s.Queue.PeekNext()
+	// The upcoming song has to be the plugin item we just queued.
+	if next == nil || !next.Plugin {
+		return false
+	}
+	// The stream worker advances under the same lock when a song ends.
+	s.advanceMu.Lock()
+	defer s.advanceMu.Unlock()
+	current = s.Queue.Current()
+	// The stream may have moved off the filler while we waited for the lock.
+	if current == nil || current.Plugin {
+		return false
+	}
+	next = s.Queue.PeekNext()
+	if next == nil || !next.Plugin {
+		return false
+	}
+	if err := s.Queue.Play(s.Playhead); err != nil {
+		logger.Error("failed to skip filler", "error", err)
+		return false
+	}
+	if s.plugins != nil {
+		s.plugins.NoteCurrent(s.Queue.Current())
+	}
+	logger.Info("now playing", "song", s.Queue.CurrentSongPath())
+	return true
 }
 
 // startPluginOrFiller puts a ready plugin song on the playhead, or one library

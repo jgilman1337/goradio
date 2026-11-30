@@ -114,6 +114,34 @@ func TestTranscodeKwArgsAddsStartOffsetIntoAudibleWindow(t *testing.T) {
 	}
 }
 
+// TestTranscodeKwArgsSpeedsAudioWithAtempo checks that 1.25x shortens the
+// heard window and seeks the source by the sped-up playhead.
+func TestTranscodeKwArgsSpeedsAudioWithAtempo(t *testing.T) {
+	source := &Metadata{
+		Path:          "track.mp3",
+		Duration:      125 * time.Second,
+		PlaybackSpeed: 1.25,
+	}
+	if got := source.PlayableDuration(); got != 100*time.Second {
+		t.Fatalf("playable = %s, want 100s", got)
+	}
+	kwargs, err := transcodeKwArgs(source, TranscodeOptions{
+		Format:      atypes.FormatMP3,
+		Bitrate:     atypes.Bitrate128,
+		SampleRate:  atypes.SampleRate44100,
+		StartOffset: 10 * time.Second,
+	})
+	if err != nil {
+		t.Fatalf("transcodeKwArgs: %v", err)
+	}
+	if kwargs["af"] != "atempo=1.25" {
+		t.Fatalf("af = %v, want atempo=1.25", kwargs["af"])
+	}
+	if kwargs["ss"] != "12.500000" {
+		t.Fatalf("ss = %v, want 12.500000", kwargs["ss"])
+	}
+}
+
 // TestTranscodeKwArgsUsesCBRForAllFormats locks MP3, AAC, and Opus to
 // constant bitrate so listener bytes match the configured kbps.
 func TestTranscodeKwArgsUsesCBRForAllFormats(t *testing.T) {

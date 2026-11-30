@@ -6,6 +6,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jgilman1337/goradio/internal/station"
 	"github.com/jgilman1337/goradio/pkg/atypes"
@@ -223,6 +224,36 @@ func TestLoadManifestRejectsBothAudioStreamKeys(t *testing.T) {
 	}
 }
 
+// TestLoadManifestParsesPlaybackSpeed accepts 1.25x and a bare number.
+func TestLoadManifestParsesPlaybackSpeed(t *testing.T) {
+	base := station.MapStructure{
+		"id":            "tempo",
+		"root_data_dir": "/tmp/songs",
+		"artwork":       map[string]any{},
+		"audio_stream":  map[string]any{},
+	}
+	base["playback_speed"] = "1.25x"
+	withSuffix, err := station.LoadManifest(base)
+	if err != nil {
+		t.Fatalf("1.25x: %v", err)
+	}
+	if withSuffix.PlaybackSpeed != 1.25 {
+		t.Fatalf("speed = %v, want 1.25", withSuffix.PlaybackSpeed)
+	}
+	base["playback_speed"] = 1.5
+	withNumber, err := station.LoadManifest(base)
+	if err != nil {
+		t.Fatalf("1.5: %v", err)
+	}
+	if withNumber.PlaybackSpeed != 1.5 {
+		t.Fatalf("speed = %v, want 1.5", withNumber.PlaybackSpeed)
+	}
+	base["playback_speed"] = "fast"
+	if _, err := station.LoadManifest(base); err == nil {
+		t.Fatal("expected an invalid playback_speed to fail")
+	}
+}
+
 // TestLoadManifestKeepsPluginDials resolves plugins_dir and keeps dial values
 // as they appeared in YAML.
 func TestLoadManifestKeepsPluginDials(t *testing.T) {
@@ -267,6 +298,48 @@ plugins:
 	case int, int64, uint64:
 	default:
 		t.Fatalf("ready_queue_size = %#v, want a whole number", dials["ready_queue_size"])
+	}
+}
+
+// TestLoadManifestAutoSkipIdleParsesDurations accepts an opt-in idle skip and
+// rejects calendar units that do not have a fixed length.
+func TestLoadManifestAutoSkipIdleParsesDurations(t *testing.T) {
+	manifest, err := station.LoadManifest(station.MapStructure{
+		"id":             "idle-skip",
+		"root_data_dir":  "/var/lib/goradio/idle-skip",
+		"artwork":        map[string]any{},
+		"audio_stream":   map[string]any{},
+		"auto_skip_idle": "1w12h",
+	})
+	if err != nil {
+		t.Fatalf("load manifest: %v", err)
+	}
+	if manifest.AutoSkipIdle != 7*24*time.Hour+12*time.Hour {
+		t.Fatalf("auto_skip_idle = %s", manifest.AutoSkipIdle)
+	}
+
+	omitted, err := station.LoadManifest(station.MapStructure{
+		"id":            "no-idle-skip",
+		"root_data_dir": "/var/lib/goradio/no-idle-skip",
+		"artwork":       map[string]any{},
+		"audio_stream":  map[string]any{},
+	})
+	if err != nil {
+		t.Fatalf("load manifest: %v", err)
+	}
+	if omitted.AutoSkipIdle != 0 {
+		t.Fatalf("auto_skip_idle = %s, want 0", omitted.AutoSkipIdle)
+	}
+
+	_, err = station.LoadManifest(station.MapStructure{
+		"id":             "bad-idle-skip",
+		"root_data_dir":  "/var/lib/goradio/bad-idle-skip",
+		"artwork":        map[string]any{},
+		"audio_stream":   map[string]any{},
+		"auto_skip_idle": "1y",
+	})
+	if err == nil || !strings.Contains(err.Error(), "auto_skip_idle") {
+		t.Fatalf("error = %v, want an auto_skip_idle error", err)
 	}
 }
 

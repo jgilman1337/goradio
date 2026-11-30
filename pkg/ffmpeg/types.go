@@ -69,6 +69,10 @@ type Metadata struct {
 	// Plugin is true when a source plugin produced this song. The queue prefers
 	// it over library filler and deletes its file after playback.
 	Plugin bool `json:"-" yaml:"-" mapstructure:"-"`
+
+	// PlaybackSpeed is the FFmpeg atempo rate for this song.
+	// 0 and 1 leave the audio unchanged. Listeners still play the stream at 1x.
+	PlaybackSpeed float64 `json:"-" yaml:"-" mapstructure:"-"`
 }
 
 // Artwork represents the artwork for a media file.
@@ -187,7 +191,13 @@ func (m *Metadata) PlayableDuration() time.Duration {
 	if end <= start {
 		return 0
 	}
-	return end - start
+	span := end - start
+	speed := m.PlaybackSpeed
+	// Unset and 1x report the source window. A faster rate shortens what listeners hear.
+	if speed <= 0 || speed == 1 {
+		return span
+	}
+	return time.Duration(float64(span) / speed)
 }
 
 // playbackBounds maps container duration and silencedetect results onto the

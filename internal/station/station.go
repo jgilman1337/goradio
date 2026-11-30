@@ -69,6 +69,17 @@ type Station struct {
 	// plugins runs Lua source plugins. Nil when the manifest has no plugins_dir.
 	plugins *plugin.Host
 
+	// voteMu guards the vote-skip tally for the current song.
+	voteMu sync.Mutex
+	// voteEpoch is the playhead song epoch the tally belongs to.
+	voteEpoch uint64
+	// voters is one entry per browser that has voted on voteEpoch.
+	voters map[string]struct{}
+	// voteSkipped is set once this epoch has already been skipped.
+	voteSkipped bool
+	// voteListeners overrides ListenerCount in tests.
+	voteListeners func() int
+
 	// SongCount is the number of songs discovered by the station. Updated by the queue worker.
 	SongCount atomic.Uint64
 }

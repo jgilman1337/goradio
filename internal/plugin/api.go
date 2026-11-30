@@ -150,6 +150,12 @@ func (s *script) lSubmit(state *lua.LState) int {
 		Filter:        lua.LVAsString(captureTable.RawGetString("ffmpeg_filter")),
 		SampleRate:    int(lua.LVAsNumber(captureTable.RawGetString("sample_rate"))),
 	}
+	speed, err := luaPlaybackRate(table.RawGetString("playback_speed"))
+	if err != nil {
+		state.RaiseError("%s", err.Error())
+		return 0
+	}
+	item.PlaybackSpeed = speed
 	if err := s.host.submit(item); err != nil {
 		state.RaiseError("%s", err.Error())
 		return 0
@@ -211,6 +217,18 @@ func (s *script) lOldestCutoff(state *lua.LState) int {
 	}
 	state.Push(lua.LString(cutoff))
 	return 1
+}
+
+// luaPlaybackRate reads an optional tempo from a submit field.
+// Nil plays at normal speed. A non-positive number is rejected.
+func luaPlaybackRate(value lua.LValue) (float64, error) {
+	if value == nil || value == lua.LNil {
+		return 1, nil
+	}
+	if number, ok := value.(lua.LNumber); ok {
+		return parsePlaybackRate(float64(number))
+	}
+	return parsePlaybackRate(value.String())
 }
 
 // stringFieldList reads an array of strings from a table field.

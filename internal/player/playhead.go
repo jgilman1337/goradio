@@ -15,7 +15,9 @@ const NilRemaining time.Duration = -1
 //
 // The position advances only while at least one listener is connected. A
 // listener transition from zero to one resumes playback, and a transition
-// from one to zero starts the configured idle pause timer.
+// from one to zero starts the configured idle pause timer. When SkipAfterIdle
+// is set, a return after that long with nobody listening is a signal for the
+// station to start the next song before playback resumes.
 type Playhead struct {
 	// mu protects all mutable playhead state.
 	mu sync.Mutex
@@ -32,6 +34,11 @@ type Playhead struct {
 	running bool
 	// listeners is the number of active consumers of this station.
 	listeners int
+	// absentSince is when the listener count last fell to zero, or when the
+	// playhead was created already idle. It is zero while someone is connected
+	// or when idle skip is disabled. The first returning listener is compared
+	// against SkipAfterIdle.
+	absentSince time.Time
 	// pauseTimer announces an idle pause after the grace period.
 	pauseTimer *time.Timer
 	// idleToken invalidates timers from previous idle periods.
@@ -112,19 +119,26 @@ func NewPlayheadWithConfig(config Config) *Playhead {
 	// listener. A negative policy explicitly disables idle pausing, so the
 	// station starts playing immediately even before a listener connects.
 	running := config.PauseAfter < 0
+	now := config.Clock.Now()
 	var runningAt time.Time
 	var startedAt time.Time
+	var absentSince time.Time
 	if running {
-		runningAt = config.Clock.Now()
+		runningAt = now
 		startedAt = runningAt.Add(-config.InitialPosition)
+	} else if config.SkipAfterIdle > 0 {
+		// Count the quiet period from creation so a station that never had a
+		// listener still skips once that silence exceeds SkipAfterIdle.
+		absentSince = now
 	}
 
 	return &Playhead{
-		config:    config,
-		position:  config.InitialPosition,
-		runningAt: runningAt,
-		running:   running,
-		startedAt: startedAt,
+		config:      config,
+		position:    config.InitialPosition,
+		runningAt:   runningAt,
+		running:     running,
+		startedAt:   startedAt,
+		absentSince: absentSince,
 	}
 }
 
@@ -149,6 +163,10 @@ func (p *Playhead) AddListener() {
 		p.reanchorLocked()
 		resumed = true
 	}
+	if p.listeners == 0 {
+		// Someone is connected again, so the idle skip window closes.
+		p.absentSince = time.Time{}
+	}
 	p.listeners++
 	listeners := p.listeners
 	position := p.positionLocked()
@@ -162,6 +180,47 @@ func (p *Playhead) AddListener() {
 	if resumed {
 		p.notifyResumed(position, totalLength, remaining)
 	}
+}
+
+// IdleSkipDue reports whether the station has had zero listeners for at least
+// SkipAfterIdle. elapsed is how long it has been empty. due is false when
+// idle skip is disabled, a listener is connected, or the quiet period is
+// still shorter than the threshold. It does not consume the window.
+func (p *Playhead) IdleSkipDue() (elapsed time.Duration, due bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.idleSkipDueLocked()
+}
+
+// TakeIdleSkip reports the same condition as IdleSkipDue and, when due, clears
+// the quiet period so a second mount connecting at the same time cannot skip
+// again.
+func (p *Playhead) TakeIdleSkip() (elapsed time.Duration, due bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+
+	elapsed, due = p.idleSkipDueLocked()
+	if due {
+		// One returning audience skips once, even if two mounts connect together.
+		p.absentSince = time.Time{}
+	}
+	return elapsed, due
+}
+
+// idleSkipDueLocked is the shared check for IdleSkipDue and TakeIdleSkip.
+// p.mu must be held by the caller.
+func (p *Playhead) idleSkipDueLocked() (elapsed time.Duration, due bool) {
+	// A non-positive threshold means the station resumes the paused song.
+	if p.config.SkipAfterIdle <= 0 || p.listeners != 0 || p.absentSince.IsZero() {
+		return 0, false
+	}
+	elapsed = p.config.Clock.Now().Sub(p.absentSince)
+	// The quiet period has to meet the configured threshold before a new
+	// listener is given the next song.
+	if elapsed < p.config.SkipAfterIdle {
+		return elapsed, false
+	}
+	return elapsed, true
 }
 
 // ListenerCount returns the number of currently registered listeners.
@@ -288,6 +347,12 @@ func (p *Playhead) RemoveListener() {
 	// advancing so the station continues playing without listeners.
 	if p.config.PauseAfter < 0 {
 		return
+	}
+
+	// The quiet period starts when the last listener leaves, including the
+	// pause grace, so a later return can be measured against SkipAfterIdle.
+	if p.config.SkipAfterIdle > 0 {
+		p.absentSince = p.config.Clock.Now()
 	}
 
 	// If the grace period is zero, pause immediately.

@@ -23,6 +23,12 @@ type Config struct {
 	// Zero pauses immediately. A negative value disables idle pausing.
 	PauseAfter time.Duration
 
+	// SkipAfterIdle advances to the next song when the first listener returns
+	// after the station has had nobody connected for at least this long.
+	// Zero disables that skip. It has no effect when PauseAfter is negative,
+	// because the station keeps playing with zero listeners.
+	SkipAfterIdle time.Duration
+
 	// Logger receives the position when an idle playhead pauses. If nil,
 	// logging is disabled.
 	Logger *slog.Logger

@@ -74,6 +74,38 @@ func TestEnqueuePluginKeepsMetadataAndArtwork(t *testing.T) {
 	}
 }
 
+// TestEnqueuePluginKeepsItsPlaybackSpeed leaves a plugin tempo in place while
+// filler takes the station tempo.
+func TestEnqueuePluginKeepsItsPlaybackSpeed(t *testing.T) {
+	q := queue.New(queue.Config{
+		PrevQueueSize: 2,
+		NextQueueSize: 2,
+		PlaybackSpeed: 1.1,
+	})
+	pluginSong := &queue.Song{
+		Title:         "Show",
+		Plugin:        true,
+		PlaybackSpeed: 1.5,
+	}
+	if err := q.EnqueuePlugin(pluginSong); err != nil {
+		t.Fatalf("enqueue plugin: %v", err)
+	}
+	if got := q.PeekNext(); got == nil || got.PlaybackSpeed != 1.5 {
+		t.Fatalf("plugin speed = %+v", got)
+	}
+	filler := &queue.Song{Path: "bed.mp3", Title: "Bed"}
+	if err := q.EnqueueNext(filler); err != nil {
+		t.Fatalf("enqueue filler: %v", err)
+	}
+	next := q.Snapshot().Next
+	if len(next) != 2 {
+		t.Fatalf("next = %+v", next)
+	}
+	if next[1].PlaybackSpeed != 1.1 {
+		t.Fatalf("filler speed = %v", next[1].PlaybackSpeed)
+	}
+}
+
 // TestLoadFillerUsesLibraryFile plays a library song when no plugin item is ready.
 func TestLoadFillerUsesLibraryFile(t *testing.T) {
 	dir := t.TempDir()

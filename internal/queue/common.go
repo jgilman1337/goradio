@@ -70,6 +70,11 @@ func (q *Queue) finalizeSong(song *Song) {
 	// that is about to be replaced by station fallback.
 	q.ensureArtwork(song)
 	ensureMetadata(song)
+	// Filler and library tracks use the station rate. A plugin item keeps the
+	// tempo its script submitted, so the two can differ.
+	if !song.Plugin && q.playbackSpeed > 0 {
+		song.PlaybackSpeed = q.playbackSpeed
+	}
 	if q.streamMime != "" {
 		// Listeners hear the station codec, not the library file container.
 		song.MimeType = q.streamMime

@@ -211,6 +211,69 @@ func TestPlayheadPausesAfterGracePeriod(t *testing.T) {
 	}
 }
 
+// TestPlayheadIdleSkipDueAfterQuietPeriod is true only once the station has
+// been empty for SkipAfterIdle, and a listener clears that window.
+func TestPlayheadIdleSkipDueAfterQuietPeriod(t *testing.T) {
+	clock := &testClock{now: time.Unix(0, 0)}
+	p := player.NewPlayheadWithConfig(player.Config{
+		PauseAfter:    0,
+		SkipAfterIdle: time.Hour,
+		Clock:         clock,
+	})
+
+	clock.Advance(59 * time.Minute)
+	if _, due := p.IdleSkipDue(); due {
+		t.Fatal("idle skip due before the threshold")
+	}
+	clock.Advance(time.Minute)
+	if _, due := p.IdleSkipDue(); !due {
+		t.Fatal("idle skip not due after the threshold")
+	}
+
+	p.AddListener()
+	clock.Advance(2 * time.Hour)
+	if _, due := p.IdleSkipDue(); due {
+		t.Fatal("idle skip due while a listener is connected")
+	}
+
+	p.RemoveListener()
+	clock.Advance(30 * time.Minute)
+	if _, due := p.IdleSkipDue(); due {
+		t.Fatal("idle skip due before a full quiet period after disconnect")
+	}
+	clock.Advance(30 * time.Minute)
+	elapsed, due := p.IdleSkipDue()
+	if !due || elapsed < time.Hour {
+		t.Fatalf("idle skip after disconnect = %s due=%v, want at least 1h", elapsed, due)
+	}
+}
+
+// TestPlayheadIdleSkipDisabledWithoutThreshold keeps the paused song when
+// SkipAfterIdle is unset, and when the station never pauses.
+func TestPlayheadIdleSkipDisabledWithoutThreshold(t *testing.T) {
+	clock := &testClock{now: time.Unix(0, 0)}
+	paused := player.NewPlayheadWithConfig(player.Config{
+		PauseAfter: 0,
+		Clock:      clock,
+	})
+	clock.Advance(48 * time.Hour)
+	if _, due := paused.IdleSkipDue(); due {
+		t.Fatal("idle skip due when the station did not opt in")
+	}
+
+	alwaysOn := player.NewPlayheadWithConfig(player.Config{
+		PauseAfter:    -time.Second,
+		SkipAfterIdle: time.Hour,
+		Clock:         clock,
+	})
+	alwaysOn.AddListener()
+	alwaysOn.RemoveListener()
+	clock.Advance(2 * time.Hour)
+	if _, due := alwaysOn.IdleSkipDue(); due {
+		t.Fatal("idle skip due while idle pausing is disabled")
+	}
+}
+
 // TestPlayheadNegativePauseAfterDisablesIdlePause checks that a negative
 // PauseAfter keeps the playhead advancing with zero listeners.
 func TestPlayheadNegativePauseAfterDisablesIdlePause(t *testing.T) {

@@ -344,17 +344,18 @@ func (h *Host) submit(item submitItem) error {
 	}
 
 	song := &ffmpeg.Metadata{
-		Title:       item.Title,
-		Artist:      item.Artist,
-		Album:       item.Album,
-		Genre:       item.Genre,
-		Year:        item.Year,
-		TrackNumber: item.TrackNumber,
-		Duration:    time.Duration(item.DurationMS) * time.Millisecond,
-		Path:        path,
-		Filename:    item.Title,
-		Plugin:      true,
-		Artwork:     h.artworkFor(item),
+		Title:         item.Title,
+		Artist:        item.Artist,
+		Album:         item.Album,
+		Genre:         item.Genre,
+		Year:          item.Year,
+		TrackNumber:   item.TrackNumber,
+		Duration:      time.Duration(item.DurationMS) * time.Millisecond,
+		PlaybackSpeed: item.PlaybackSpeed,
+		Path:          path,
+		Filename:      item.Title,
+		Plugin:        true,
+		Artwork:       h.artworkFor(item),
 	}
 	capture.song = song
 	capture.id = item.ID
@@ -382,6 +383,11 @@ func (h *Host) watch(capture *runningCapture) {
 			info, err := os.Stat(capture.path)
 			// A completed non-empty WAV is a normal station input.
 			if err == nil && info.Size() > 0 && !capture.failed() {
+				// The file length wins over the submitted duration. SponsorBlock
+				// cuts happen inside yt-dlp, so the metadata duration is too long.
+				if duration, probeErr := probeAudioDuration(capture.path); probeErr == nil {
+					capture.song.Duration = duration
+				}
 				h.markReady(capture)
 			}
 			return
@@ -549,6 +555,8 @@ type submitItem struct {
 	TrackNumber int
 	// DurationMS is the playable length after cuts.
 	DurationMS int
+	// PlaybackSpeed is the FFmpeg tempo for this item. 1 leaves it unchanged.
+	PlaybackSpeed float64
 	// ArtworkURL is an optional thumbnail the host downloads.
 	ArtworkURL string
 	// ArtworkBase64 is optional raw image bytes, standard base64.

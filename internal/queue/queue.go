@@ -23,6 +23,9 @@ type Config struct {
 	AlwaysFallback bool
 	// StreamMime is the station /listen Content-Type stamped onto each song.
 	StreamMime string
+	// PlaybackSpeed is the FFmpeg tempo for library and filler tracks.
+	// Plugin items keep the rate stored on the song. 0 and 1 leave audio unchanged.
+	PlaybackSpeed float64
 	// IsAudioFile reports whether a file extension is a library audio type.
 	// Station queues use IsAcceptedSongExtension, not pkg/atypes.
 	IsAudioFile func(ext string) bool
@@ -54,6 +57,8 @@ type Queue struct {
 	alwaysFallback bool
 	// streamMime is the station output MIME type copied onto queued songs.
 	streamMime string
+	// playbackSpeed is copied onto library and filler songs so the encoder and playhead agree.
+	playbackSpeed float64
 	// isAudioFile reports whether a path extension is playable.
 	isAudioFile func(ext string) bool
 	// prevQueueSize is the configured previous-queue capacity.
@@ -101,6 +106,7 @@ func New(config Config) *Queue {
 		artwork:        config.Artwork,
 		alwaysFallback: config.AlwaysFallback,
 		streamMime:     config.StreamMime,
+		playbackSpeed:  config.PlaybackSpeed,
 		isAudioFile:    config.IsAudioFile,
 		prevQueueSize:  config.PrevQueueSize,
 		nextQueueSize:  config.NextQueueSize,

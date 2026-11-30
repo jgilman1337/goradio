@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	lua "github.com/yuin/gopher-lua"
@@ -18,13 +19,15 @@ const (
 	dialInt = "int"
 	// dialStringList is an ordered list of strings.
 	dialStringList = "string_list"
+	// dialRate is a playback tempo such as 1.25 or 1.25x.
+	dialRate = "rate"
 )
 
 // dial is one configuration field declared by a script.
 type dial struct {
 	// Key is the YAML name under the script.
 	Key string
-	// Type is string, bool, int, or string_list.
+	// Type is string, bool, int, string_list, or rate.
 	Type string
 	// Required rejects a missing or empty value after defaults.
 	Required bool
@@ -133,7 +136,7 @@ func callDials(state *lua.LState) ([]dial, error) {
 			return
 		}
 		switch item.Type {
-		case dialString, dialBool, dialInt, dialStringList:
+		case dialString, dialBool, dialInt, dialStringList, dialRate:
 		default:
 			parseErr = fmt.Errorf("dial %q has unknown type %q", item.Key, item.Type)
 			return
@@ -203,6 +206,9 @@ func normalizeDial(item dial, value any) (any, error) {
 			return 0, nil
 		case dialStringList:
 			return []string{}, nil
+		case dialRate:
+			// An omitted tempo plays the plugin item at normal speed.
+			return float64(1), nil
 		default:
 			return nil, fmt.Errorf("dial %q has unknown type %q", item.Key, item.Type)
 		}
@@ -239,9 +245,53 @@ func normalizeDial(item dial, value any) (any, error) {
 			return nil, fmt.Errorf("dial %q is required", item.Key)
 		}
 		return list, nil
+	case dialRate:
+		rate, err := parsePlaybackRate(value)
+		if err != nil {
+			return nil, fmt.Errorf("dial %q %w", item.Key, err)
+		}
+		return rate, nil
 	default:
 		return nil, fmt.Errorf("dial %q has unknown type %q", item.Key, item.Type)
 	}
+}
+
+// parsePlaybackRate reads a tempo from a string such as 1.25x or from a number.
+// Empty means 1. The rate must be positive.
+func parsePlaybackRate(value any) (float64, error) {
+	if value == nil {
+		return 1, nil
+	}
+	var parsed float64
+	switch item := value.(type) {
+	case string:
+		text := strings.TrimSpace(strings.ToLower(item))
+		text = strings.TrimSuffix(text, "x")
+		if text == "" {
+			return 1, nil
+		}
+		number, err := strconv.ParseFloat(text, 64)
+		if err != nil || number <= 0 {
+			return 0, fmt.Errorf("must be a positive rate such as 1.25x")
+		}
+		parsed = number
+	case float64:
+		parsed = item
+	case float32:
+		parsed = float64(item)
+	case int:
+		parsed = float64(item)
+	case int64:
+		parsed = float64(item)
+	case uint64:
+		parsed = float64(item)
+	default:
+		return 0, fmt.Errorf("must be a positive rate such as 1.25x")
+	}
+	if parsed <= 0 {
+		return 0, fmt.Errorf("must be a positive rate such as 1.25x")
+	}
+	return parsed, nil
 }
 
 // asInt accepts whole numbers from YAML, JSON, and Lua.

@@ -58,6 +58,10 @@ func goToLua(state *lua.LState, value any) lua.LValue {
 		return lua.LBool(item)
 	case int:
 		return lua.LNumber(float64(item))
+	case float64:
+		return lua.LNumber(item)
+	case float32:
+		return lua.LNumber(float64(item))
 	case []string:
 		table := state.NewTable()
 		for i, text := range item {

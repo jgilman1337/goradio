@@ -5,6 +5,7 @@ import (
 	"io"
 	"os/exec"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -20,9 +21,10 @@ type TranscodeOptions struct {
 	Bitrate atypes.Bitrate
 	// SampleRate is the requested output sample rate in hertz.
 	SampleRate atypes.SampleRate
-	// StartOffset skips this much of the audible window after PlaybackBounds.
+	// StartOffset skips this much of the heard window after PlaybackBounds.
 	// Late-joining mounts use the shared playhead position so they hear the
-	// same song as mounts that were already encoding.
+	// same song as mounts that were already encoding. Metadata.PlaybackSpeed
+	// turns this heard offset back into source time.
 	StartOffset time.Duration
 }
 
@@ -117,8 +119,13 @@ func transcodeKwArgs(source *Metadata, opts TranscodeOptions) (ffmpeggo.KwArgs, 
 	}
 
 	start, end := source.PlaybackBounds()
+	speed := source.PlaybackSpeed
+	if speed <= 0 {
+		speed = 1
+	}
+	// The playhead counts heard time. -ss and -to stay on the source timeline.
 	if opts.StartOffset > 0 {
-		start += opts.StartOffset
+		start += time.Duration(float64(opts.StartOffset) * speed)
 	}
 	if end > 0 && start >= end {
 		return nil, fmt.Errorf("ffmpeg: start offset %s is past audible end", opts.StartOffset)
@@ -139,6 +146,9 @@ func transcodeKwArgs(source *Metadata, opts TranscodeOptions) (ffmpeggo.KwArgs, 
 		"ss":               formatSeconds(start),
 		"to":               formatSeconds(end),
 	}
+	if tempo := atempoFilter(speed); tempo != "" {
+		kwargs["af"] = tempo
+	}
 	if meta := songMetadataArgs(source, opts.Format); len(meta) > 0 {
 		kwargs["metadata"] = meta
 	}
@@ -150,6 +160,26 @@ func transcodeKwArgs(source *Metadata, opts TranscodeOptions) (ffmpeggo.KwArgs, 
 	}
 	applyConstantBitrate(kwargs, opts.Format, bitrate)
 	return kwargs, nil
+}
+
+// atempoFilter builds an FFmpeg atempo chain. One atempo accepts 0.5 to 2,
+// so faster or slower rates are split into several filters. 1 returns empty.
+func atempoFilter(speed float64) string {
+	if speed <= 0 || speed == 1 {
+		return ""
+	}
+	var parts []string
+	remaining := speed
+	for remaining > 2 {
+		parts = append(parts, "atempo=2")
+		remaining /= 2
+	}
+	for remaining < 0.5 {
+		parts = append(parts, "atempo=0.5")
+		remaining /= 0.5
+	}
+	parts = append(parts, "atempo="+strconv.FormatFloat(remaining, 'f', -1, 64))
+	return strings.Join(parts, ",")
 }
 
 // encoderBitrate is the -b:a value passed to FFmpeg. MP3 and Opus honor

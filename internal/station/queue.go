@@ -37,6 +37,7 @@ func NewQueueFromManifest(manifest *Manifest, log *slog.Logger) *queue.Queue {
 		IsAudioFile:    queue.IsAcceptedSongExtension,
 		StreamMime:     streamMimeFromManifest(manifest),
 		StationID:      manifest.ID,
+		PlaybackSpeed:  manifest.PlaybackSpeed,
 		Logger:         log,
 	})
 }

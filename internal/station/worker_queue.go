@@ -292,6 +292,9 @@ func newHTTPStream(station *Station, cfg *AudioStream) *stream.HTTPStream {
 			// shared playhead; additional listeners on this mount do not
 			// alter playback. Other mounts keep the playhead running.
 			if previous == 0 && current == 1 && playhead != nil {
+				// Advance before resume so a long-empty station rewinds onto
+				// the next song while the playhead is still paused.
+				station.skipSongAfterIdle()
 				playhead.AddListener()
 			}
 			if previous == 1 && current == 0 && playhead != nil {

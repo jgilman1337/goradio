@@ -1,12 +1,17 @@
 package plugin
 
 import (
+	"bytes"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/jgilman1337/goradio/pkg/ffmpeg"
 )
@@ -24,8 +29,15 @@ type runningCapture struct {
 	dropped atomic.Bool
 	// src is the plugin command, usually yt-dlp.
 	src *exec.Cmd
-	// encoder decodes src and writes a WAV file, applying the sponsor filter.
+	// encoder writes the WAV file. A piped capture starts it with src.
+	// A SponsorBlock capture starts it after yt-dlp finishes the file.
 	encoder *exec.Cmd
+	// downloadDir is set when yt-dlp must write a file so --sponsorblock-remove can run.
+	downloadDir string
+	// sampleRate is the WAV sample rate used after a file download.
+	sampleRate int
+	// srcLog collects yt-dlp output for a file download.
+	srcLog *bytes.Buffer
 	// finished is set after both processes have exited.
 	finished atomic.Bool
 	// ready is set once the WAV file is complete and playable.
@@ -40,13 +52,19 @@ type runningCapture struct {
 	remove func(string) error
 }
 
-// startCapture pipes argv into FFmpeg and writes a WAV file to path.
+// startCapture writes a WAV file to path.
+// --sponsorblock-remove downloads to a file first, because yt-dlp skips that
+// post-process when the output is stdout. Other captures pipe stdout into FFmpeg.
 func startCapture(argv []string, filter string, sampleRate int, path string) (*runningCapture, error) {
 	if len(argv) == 0 {
 		return nil, fmt.Errorf("plugin: capture argv is empty")
 	}
 	if sampleRate <= 0 {
 		return nil, fmt.Errorf("plugin: capture sample rate is required")
+	}
+	// SponsorBlock removal needs a finished file, so this path does not use the pipe.
+	if captureRemovesSponsors(argv) {
+		return startFileCapture(argv, sampleRate, path)
 	}
 
 	src := exec.Command(argv[0], argv[1:]...)
@@ -104,6 +122,11 @@ func startCapture(argv []string, filter string, sampleRate int, path string) (*r
 
 // wait records completion after the decoder and the source both exit.
 func (c *runningCapture) wait() {
+	// A file download finishes yt-dlp before FFmpeg reads the cut audio.
+	if c.downloadDir != "" {
+		c.waitDownloadedFile()
+		return
+	}
 	// Closing the source stdout unblocks FFmpeg, so wait for the source first.
 	srcErr := c.src.Wait()
 	encErr := c.encoder.Wait()
@@ -131,11 +154,15 @@ func (c *runningCapture) failed() bool {
 
 // kill stops a capture that is no longer needed.
 func (c *runningCapture) kill() {
-	if c.src != nil && c.src.Process != nil {
-		_ = c.src.Process.Kill()
+	c.mu.Lock()
+	src := c.src
+	encoder := c.encoder
+	c.mu.Unlock()
+	if src != nil && src.Process != nil {
+		_ = src.Process.Kill()
 	}
-	if c.encoder != nil && c.encoder.Process != nil {
-		_ = c.encoder.Process.Kill()
+	if encoder != nil && encoder.Process != nil {
+		_ = encoder.Process.Kill()
 	}
 }
 
@@ -148,13 +175,83 @@ func (c *runningCapture) retire() {
 	c.removeFile()
 }
 
-// removeFile deletes the audio file once.
+// removeFile deletes the audio file once and any leftover download directory.
 func (c *runningCapture) removeFile() {
+	c.removeDownloadDir()
 	if c.path == "" || c.remove == nil {
 		return
 	}
 	_ = c.remove(c.path)
 	c.path = ""
+}
+
+// removeDownloadDir deletes the yt-dlp output directory once.
+func (c *runningCapture) removeDownloadDir() {
+	if c.downloadDir == "" {
+		return
+	}
+	_ = os.RemoveAll(c.downloadDir)
+	c.downloadDir = ""
+}
+
+// setEncoder stores the WAV encoder so kill can stop it.
+func (c *runningCapture) setEncoder(cmd *exec.Cmd) {
+	c.mu.Lock()
+	c.encoder = cmd
+	c.mu.Unlock()
+}
+
+// setErr records the first download or encode failure.
+func (c *runningCapture) setErr(err error) {
+	c.mu.Lock()
+	if c.encodeErr == nil {
+		c.encodeErr = err
+	}
+	c.mu.Unlock()
+}
+
+// waitDownloadedFile runs yt-dlp to a file, then encodes that file to WAV.
+func (c *runningCapture) waitDownloadedFile() {
+	srcErr := c.src.Wait()
+	// A failed download has nothing for FFmpeg to read.
+	if srcErr != nil {
+		c.setErr(fmt.Errorf("plugin: yt-dlp: %w: %s", srcErr, tailLog(c.srcLog)))
+		c.finished.Store(true)
+		c.removeDownloadDir()
+		return
+	}
+	media, err := findDownloadedMedia(c.downloadDir)
+	// yt-dlp can exit 0 and still leave no playable file.
+	if err != nil {
+		c.setErr(err)
+		c.finished.Store(true)
+		c.removeDownloadDir()
+		return
+	}
+	encoder := exec.Command(ffmpegPath(),
+		"-hide_banner", "-nostdin", "-loglevel", "error",
+		"-i", media,
+		"-vn",
+		"-ac", "2",
+		"-ar", strconv.Itoa(c.sampleRate),
+		"-f", "wav", "-y", c.path,
+	)
+	var encLog bytes.Buffer
+	encoder.Stderr = &encLog
+	c.setEncoder(encoder)
+	if err := encoder.Start(); err != nil {
+		c.setErr(fmt.Errorf("plugin: start encoder: %w", err))
+		c.finished.Store(true)
+		c.removeDownloadDir()
+		return
+	}
+	err = encoder.Wait()
+	c.removeDownloadDir()
+	// The WAV is kept only when the encode exits cleanly.
+	if err != nil {
+		c.setErr(fmt.Errorf("plugin: wav encode: %w: %s", err, tailLog(&encLog)))
+	}
+	c.finished.Store(true)
 }
 
 // ffmpegPath is the ffmpeg binary on PATH.
@@ -164,4 +261,126 @@ func ffmpegPath() string {
 		return "ffmpeg"
 	}
 	return path
+}
+
+// startFileCapture runs yt-dlp into a directory so SponsorBlock can cut the file.
+func startFileCapture(argv []string, sampleRate int, path string) (*runningCapture, error) {
+	dir, err := os.MkdirTemp(filepath.Dir(path), "download-")
+	if err != nil {
+		return nil, fmt.Errorf("plugin: capture directory: %w", err)
+	}
+	template := filepath.Join(dir, "audio.%(ext)s")
+	fileArgv, err := rewriteStdoutOutput(argv, template)
+	if err != nil {
+		_ = os.RemoveAll(dir)
+		return nil, err
+	}
+	src := exec.Command(fileArgv[0], fileArgv[1:]...)
+	logBuf := &bytes.Buffer{}
+	src.Stdout = logBuf
+	src.Stderr = logBuf
+	if err := src.Start(); err != nil {
+		_ = os.RemoveAll(dir)
+		return nil, fmt.Errorf("plugin: start capture: %w", err)
+	}
+	capture := &runningCapture{
+		path:        path,
+		src:         src,
+		downloadDir: dir,
+		sampleRate:  sampleRate,
+		srcLog:      logBuf,
+		remove:      os.Remove,
+	}
+	go capture.wait()
+	return capture, nil
+}
+
+// captureRemovesSponsors reports argv that asks yt-dlp to cut SponsorBlock segments.
+func captureRemovesSponsors(argv []string) bool {
+	for _, arg := range argv {
+		if arg == "--sponsorblock-remove" {
+			return true
+		}
+	}
+	return false
+}
+
+// rewriteStdoutOutput replaces a trailing "-o -" with the file template yt-dlp will write.
+func rewriteStdoutOutput(argv []string, template string) ([]string, error) {
+	out := append([]string(nil), argv...)
+	for i := 0; i < len(out)-1; i++ {
+		// "-o -" is the stdout form. SponsorBlock post-processing skips stdout.
+		if out[i] == "-o" && out[i+1] == "-" {
+			out[i+1] = template
+			return out, nil
+		}
+	}
+	return nil, fmt.Errorf("plugin: --sponsorblock-remove needs -o -")
+}
+
+// findDownloadedMedia returns the newest finished file yt-dlp left in dir.
+func findDownloadedMedia(dir string) (string, error) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return "", fmt.Errorf("plugin: read download: %w", err)
+	}
+	var best string
+	var bestTime time.Time
+	for _, entry := range entries {
+		// Nested directories are not the audio file.
+		if entry.IsDir() {
+			continue
+		}
+		name := entry.Name()
+		// Partial and pre-cut files are not the audio the station should play.
+		if strings.HasSuffix(name, ".part") || strings.HasSuffix(name, ".ytdl") || strings.Contains(name, ".uncut") {
+			continue
+		}
+		info, err := entry.Info()
+		if err != nil {
+			continue
+		}
+		if best == "" || info.ModTime().After(bestTime) {
+			best = filepath.Join(dir, name)
+			bestTime = info.ModTime()
+		}
+	}
+	if best == "" {
+		return "", fmt.Errorf("plugin: yt-dlp wrote no audio file")
+	}
+	return best, nil
+}
+
+// tailLog is the end of a process log, short enough to store on an error.
+func tailLog(buf *bytes.Buffer) string {
+	if buf == nil {
+		return ""
+	}
+	text := strings.TrimSpace(buf.String())
+	if len(text) <= 2000 {
+		return text
+	}
+	return text[len(text)-2000:]
+}
+
+// probeAudioDuration reads the container duration of a finished audio file.
+func probeAudioDuration(path string) (time.Duration, error) {
+	cmd := exec.Command("ffprobe",
+		"-v", "error",
+		"-show_entries", "format=duration",
+		"-of", "default=noprint_wrappers=1:nokey=1",
+		path,
+	)
+	out, err := cmd.Output()
+	if err != nil {
+		return 0, fmt.Errorf("plugin: probe duration: %w", err)
+	}
+	seconds, err := strconv.ParseFloat(strings.TrimSpace(string(out)), 64)
+	if err != nil {
+		return 0, fmt.Errorf("plugin: parse duration: %w", err)
+	}
+	if seconds <= 0 {
+		return 0, fmt.Errorf("plugin: duration is empty")
+	}
+	return time.Duration(seconds * float64(time.Second)), nil
 }

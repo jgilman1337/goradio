@@ -127,6 +127,11 @@ func (b *StationBuilder) Build() *Station {
 
 	// The stream worker advances the playhead only as audio is published.
 	config.PublishDriven = true
+	// Manifest idle skip overrides a zero playhead setting. Tests that pass
+	// SkipAfterIdle without a manifest keep that value.
+	if b.manifest != nil && b.manifest.AutoSkipIdle > 0 {
+		config.SkipAfterIdle = b.manifest.AutoSkipIdle
+	}
 
 	current.Playhead = player.NewPlayheadWithConfig(config)
 	return current

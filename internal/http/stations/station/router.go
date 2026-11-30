@@ -9,6 +9,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/jgilman1337/goradio/internal/http/middleware"
+	stationshttp "github.com/jgilman1337/goradio/internal/http/stations"
 	loggerpkg "github.com/jgilman1337/goradio/internal/logger"
 	"github.com/jgilman1337/goradio/internal/station"
 )
@@ -43,6 +44,9 @@ const (
 
 	// downloadPattern is the Chi pattern for downloading the currently playing song.
 	downloadPattern = "/{id}/download"
+
+	// voteSkipPattern is the Chi pattern for a listener skip vote.
+	voteSkipPattern = "/{id}/voteskip"
 
 	// StreamQuery is the audio_streams map key on /listen, /playing, and stats.
 	StreamQuery = "stream"
@@ -106,6 +110,9 @@ func (h *Handler) RegisterRoutes(router chi.Router) {
 	router.Get(PlayerPath, ServePlayer)
 	router.Get(PlayerPath+"/", ServePlayer)
 	router.Route(Prefix, func(r chi.Router) {
+		// Chi mounts this group on /stations, which replaces an exact route
+		// registered on the parent router. The public list has to live here.
+		r.Get("/", stationshttp.New(h.store).ServeList)
 		r.Get(stationPlayerPath, h.ServeStationPlayer)
 		r.Get(stationPlayerPath+"/", h.ServeStationPlayer)
 		r.Get(stationPlayerFilesPath, h.ServeStationPlayerFile)
@@ -119,6 +126,7 @@ func (h *Handler) RegisterRoutes(router chi.Router) {
 		r.Get(statsPattern, h.ServeSHOUTcastStats)
 		r.Get(nextSongsPattern, h.ServeNextSongs)
 		r.Get(downloadPattern, h.ServeDownloadSong)
+		r.Post(voteSkipPattern, h.ServeVoteSkip)
 	})
 }
 
