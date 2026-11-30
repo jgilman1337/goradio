@@ -83,6 +83,10 @@ func (q *Queue) ensureArtwork(song *Song) {
 	if q == nil || song == nil {
 		return
 	}
+	// A plugin supplies its own cover. Station fallback must not replace it.
+	if song.Plugin && hasArtwork(song.Artwork) {
+		return
+	}
 	if !q.alwaysFallback && hasArtwork(song.Artwork) {
 		return
 	}

@@ -223,6 +223,53 @@ func TestLoadManifestRejectsBothAudioStreamKeys(t *testing.T) {
 	}
 }
 
+// TestLoadManifestKeepsPluginDials resolves plugins_dir and keeps dial values
+// as they appeared in YAML.
+func TestLoadManifestKeepsPluginDials(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "station.goradio.yml")
+	body := []byte(`id: plugins
+display_name: Plugins
+root_data_dir: .
+artwork: {}
+audio_streams:
+  mp3_192:
+    format: MP3
+    default: true
+plugins_dir: ./plugins
+plugins:
+  youtube_rebroadcast:
+    channel_ids:
+      - UCone
+      - UCtwo
+    sponsorblock: true
+    ready_queue_size: 2
+`)
+	if err := os.WriteFile(path, body, 0o600); err != nil {
+		t.Fatalf("write manifest: %v", err)
+	}
+	manifest, err := station.LoadManifestFromYaml(path)
+	if err != nil {
+		t.Fatalf("load manifest: %v", err)
+	}
+	if manifest.PluginsDir != filepath.Join(dir, "plugins") {
+		t.Fatalf("plugins_dir = %q", manifest.PluginsDir)
+	}
+	dials := manifest.Plugins["youtube_rebroadcast"]
+	ids, ok := dials["channel_ids"].([]any)
+	if !ok || len(ids) != 2 || ids[0] != "UCone" || ids[1] != "UCtwo" {
+		t.Fatalf("channel_ids = %#v", dials["channel_ids"])
+	}
+	if dials["sponsorblock"] != true {
+		t.Fatalf("sponsorblock = %#v", dials["sponsorblock"])
+	}
+	switch dials["ready_queue_size"].(type) {
+	case int, int64, uint64:
+	default:
+		t.Fatalf("ready_queue_size = %#v, want a whole number", dials["ready_queue_size"])
+	}
+}
+
 // testDataPath returns a file under test/test_data relative to this test package.
 func testDataPath(t *testing.T, name string) string {
 	t.Helper()

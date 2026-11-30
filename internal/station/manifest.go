@@ -42,7 +42,14 @@ type Manifest struct {
 	// Unlisted is true when the station should not be listed in the station list.
 	Unlisted bool `json:"unlisted" yaml:"unlisted" mapstructure:"unlisted"`
 	// RootDataDir is the root directory for the station's backing audio files.
+	// When plugins are enabled this library is filler until a plugin item is ready.
 	RootDataDir string `json:"root_data_dir" yaml:"root_data_dir" mapstructure:"root_data_dir" validate:"required"`
+	// PluginsDir is the directory of Lua source plugins. Empty disables plugins.
+	PluginsDir string `json:"plugins_dir,omitempty" yaml:"plugins_dir" mapstructure:"plugins_dir"`
+	// Plugins holds each script's dial values, keyed by the script name without .lua.
+	// The map is copied from the raw YAML document so dial scalars are not coerced
+	// before the script's own schema checks them.
+	Plugins map[string]map[string]any `json:"plugins,omitempty" yaml:"-" mapstructure:"-"`
 	// PlayerUi configures the optional station-specific player UI.
 	PlayerUi *PlayerUi `json:"player_ui,omitempty" yaml:"player_ui" mapstructure:"player_ui"`
 	// Artwork is station cover art and the fallback for songs without embedded art.
@@ -253,6 +260,16 @@ func loadManifest(data MapStructure, baseDir string, streamOrder []string) (*Man
 		baseDir != "" && !filepath.IsAbs(manifest.RootDataDir) {
 		manifest.RootDataDir = filepath.Join(baseDir, manifest.RootDataDir)
 	}
+	// Plugin scripts live beside the manifest unless the path is already absolute.
+	if manifest.PluginsDir != "" &&
+		baseDir != "" && !filepath.IsAbs(manifest.PluginsDir) {
+		manifest.PluginsDir = filepath.Join(baseDir, manifest.PluginsDir)
+	}
+	plugins, err := pluginsFromRaw(data["plugins"])
+	if err != nil {
+		return nil, err
+	}
+	manifest.Plugins = plugins
 	if manifest.PlayerUi != nil &&
 		manifest.PlayerUi.RootDir != "" &&
 		baseDir != "" &&
@@ -499,6 +516,54 @@ func yamlMapping(node *yaml.Node) *yaml.Node {
 		return nil
 	}
 	return node
+}
+
+// pluginsFromRaw copies the YAML plugins map without coercing dial values.
+// A missing plugins key is an empty configuration, not an error.
+func pluginsFromRaw(raw any) (map[string]map[string]any, error) {
+	if raw == nil {
+		return nil, nil
+	}
+	groups, ok := stringKeyMap(raw)
+	if !ok {
+		return nil, fmt.Errorf("station: plugins must be a map of script names")
+	}
+	plugins := make(map[string]map[string]any, len(groups))
+	for name, value := range groups {
+		// Each script's dials are one nested map.
+		dials, ok := stringKeyMap(value)
+		if !ok {
+			return nil, fmt.Errorf("station: plugin %q dials must be a map", name)
+		}
+		copied := make(map[string]any, len(dials))
+		for key, dial := range dials {
+			copied[key] = dial
+		}
+		plugins[name] = copied
+	}
+	return plugins, nil
+}
+
+// stringKeyMap accepts the map shapes YAML and mapstructure produce.
+func stringKeyMap(raw any) (map[string]any, bool) {
+	switch value := raw.(type) {
+	case map[string]any:
+		return value, true
+	case MapStructure:
+		return map[string]any(value), true
+	case map[any]any:
+		out := make(map[string]any, len(value))
+		for key, item := range value {
+			text, ok := key.(string)
+			if !ok {
+				return nil, false
+			}
+			out[text] = item
+		}
+		return out, true
+	default:
+		return nil, false
+	}
 }
 
 // yamlMapValue returns the value node for key in a YAML mapping.

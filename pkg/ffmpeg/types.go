@@ -65,6 +65,10 @@ type Metadata struct {
 	// PlaybackFailed is true when the encoder could not play this file.
 	// Previous-queue entries use it so clients can show that the track did not air.
 	PlaybackFailed bool `json:"failed,omitempty" yaml:"-" mapstructure:"-"`
+
+	// Plugin is true when a source plugin produced this song. The queue prefers
+	// it over library filler and deletes its file after playback.
+	Plugin bool `json:"-" yaml:"-" mapstructure:"-"`
 }
 
 // Artwork represents the artwork for a media file.

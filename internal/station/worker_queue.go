@@ -7,12 +7,25 @@ import (
 	"time"
 
 	"github.com/jgilman1337/goradio"
+	"github.com/jgilman1337/goradio/internal/plugin"
 	"github.com/jgilman1337/goradio/internal/queue"
 	"github.com/jgilman1337/goradio/pkg/stream"
 )
 
 // queuePollInterval is how often idle queue workers re-check for work.
 const queuePollInterval = 100 * time.Millisecond
+
+// waitOrStop waits for delay or returns false when stop is closed.
+func waitOrStop(stop <-chan struct{}, delay time.Duration) bool {
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	select {
+	case <-stop:
+		return false
+	case <-timer.C:
+		return true
+	}
+}
 
 // Start launches the station's queue and per-mount stream workers.
 func (s *Station) Start() {
@@ -30,12 +43,41 @@ func (s *Station) Start() {
 			}
 			s.SongCount.Store(uint64(count))
 		})
+		width := 512
+		height := 512
+		if s.Manifest.Artwork != nil {
+			width = s.Manifest.Artwork.Width
+			height = s.Manifest.Artwork.Height
+		}
+		host, err := plugin.Open(plugin.Config{
+			StationID:     s.ID,
+			Dir:           s.Manifest.PluginsDir,
+			Plugins:       s.Manifest.Plugins,
+			Logger:        s.Logger,
+			ArtworkWidth:  width,
+			ArtworkHeight: height,
+			OnReady:       s.NotifyFillNext,
+		})
+		if err != nil {
+			if s.Logger != nil {
+				s.Logger.Error("failed to open plugins", "error", err)
+			}
+			return
+		}
+		s.plugins = host
+		if s.plugins != nil {
+			s.Queue.SetOnRetire(s.plugins.Retire)
+			s.Queue.SetSkipLibraryRefill(true)
+		}
 		s.mounts = s.newMounts()
 		if len(s.mounts) > 0 {
 			s.Stream = s.mounts[0].stream
 		}
 		s.stop = make(chan struct{})
 		s.fillWake = make(chan struct{}, 1)
+		if s.plugins != nil {
+			s.plugins.Start(s.stop)
+		}
 
 		s.wg.Add(2 + len(s.mounts))
 		go s.runQueueFiller()
@@ -64,6 +106,10 @@ func (s *Station) Stop() {
 	if s.Stream != nil && len(s.mounts) == 0 {
 		s.Stream.Close()
 	}
+	// Captures stay on disk until encoders have closed their readers.
+	if s.plugins != nil {
+		s.plugins.Close()
+	}
 	// Drop websocket subscribers after workers stop so they cannot race
 	// NotifyPlaying onto a closed hub channel.
 	s.closePlayingSubs()
@@ -74,6 +120,10 @@ func (s *Station) runQueueFiller() {
 	defer s.wg.Done()
 
 	logger := s.Logger.With("worker", "queue-filler")
+	if s.plugins != nil && s.plugins.Enabled() {
+		s.runPluginFiller(logger)
+		return
+	}
 
 	for {
 		select {
@@ -86,10 +136,15 @@ func (s *Station) runQueueFiller() {
 			if err := s.Queue.LoadNext(); err != nil {
 				if !queue.IsRetryableLibraryError(err) {
 					logger.Error("failed to load next song", "error", err)
-					time.Sleep(queuePollInterval)
+					if !waitOrStop(s.stop, queuePollInterval) {
+						return
+					}
 					break
 				}
-				time.Sleep(queue.EmptyLibraryRetry)
+				// Empty libraries are retried, but Stop must not wait out the full delay.
+				if !waitOrStop(s.stop, queue.EmptyLibraryRetry) {
+					return
+				}
 				continue
 			}
 			s.NotifyPlaying()
@@ -110,7 +165,9 @@ func (s *Station) runQueueWorker() {
 	logger := s.Logger.With("worker", "queue")
 
 	// Load and play the first track so the station is not silent after Start.
-	if err := s.Queue.LoadNext(); err != nil {
+	if s.plugins != nil && s.plugins.Enabled() {
+		s.startPluginOrFiller(logger)
+	} else if err := s.Queue.LoadNext(); err != nil {
 		if !queue.IsRetryableLibraryError(err) {
 			logger.Error("failed to load first song", "error", err)
 		}
@@ -141,6 +198,13 @@ func (s *Station) runQueueWorker() {
 func (s *Station) maintainQueue(logger *slog.Logger) {
 	// The stream worker owns song-end advance; this only recovers a gap.
 	if s.Queue.HasCurrentSong() {
+		if s.plugins != nil {
+			s.plugins.NoteCurrent(s.Queue.Current())
+		}
+		return
+	}
+	if s.plugins != nil && s.plugins.Enabled() {
+		s.startPluginOrFiller(logger)
 		return
 	}
 
@@ -194,8 +258,8 @@ func newHTTPStream(station *Station, cfg *AudioStream) *stream.HTTPStream {
 		name = manifest.DisplayName + " (" + cfg.DisplayName + ")"
 	}
 	headers := map[string]string{
-		"Content-Type":  cfg.Format.MimeType(),
-		"Cache-Control": "no-cache, no-store",
+		"Content-Type":   cfg.Format.MimeType(),
+		"Cache-Control":  "no-cache, no-store",
 		"Expires":        "0",
 		"Pragma":         "no-cache",
 		"Server":         "goradio " + goradio.Version,

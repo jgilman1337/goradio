@@ -78,23 +78,34 @@ func (q *Queue) play(playhead *player.Playhead, refill bool) error {
 	}
 
 	// Keep the song that just finished in history, with fallback art if needed.
+	var retired *Song
 	if q.CurrentSong != nil {
+		retired = q.CurrentSong
 		if err := q.EnqueuePrev(q.CurrentSong); err != nil {
 			q.mu.Unlock()
 			return fmt.Errorf("station: enqueue previous song: %w", err)
+		}
+		// Temp plugin audio must not stay addressable from the previous queue.
+		if retired.Plugin {
+			retired.Path = ""
 		}
 	}
 
 	q.setCurrent(next)
 	current := q.CurrentSong
+	callback := q.onRetire
 	q.mu.Unlock()
+
+	if retired != nil && retired.Plugin && callback != nil {
+		callback(retired)
+	}
 
 	if playhead != nil {
 		// Rewind before Analyze so the stream worker can start the new
 		// encode on the same HTTP body without a metadata gap.
 		playhead.Rewind(current.PlayableDuration())
 	}
-	if !refill {
+	if !refill || q.skipRefill {
 		// Filler will LoadNext; return so the encoder can open this song now.
 		return nil
 	}
@@ -119,10 +130,21 @@ func (q *Queue) RetireCurrentToPrev() error {
 	if q.CurrentSong == nil {
 		return nil
 	}
+	retired := q.CurrentSong
 	if err := q.EnqueuePrev(q.CurrentSong); err != nil {
 		return err
 	}
+	if retired.Plugin {
+		retired.Path = ""
+	}
 	// Clear current so HasCurrentSong is false until Play or SetCurrent.
 	q.CurrentSong = nil
+	callback := q.onRetire
+	// Unlock before the host deletes files. The callback may take its own locks.
+	q.mu.Unlock()
+	if retired.Plugin && callback != nil {
+		callback(retired)
+	}
+	q.mu.Lock()
 	return nil
 }

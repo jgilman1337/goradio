@@ -383,6 +383,9 @@ func (s *Station) advanceAfterSong(fromPath string) bool {
 	}
 	if advanced {
 		logger.Info("now playing", "song", s.Queue.CurrentSongPath())
+		if s.plugins != nil {
+			s.plugins.NoteCurrent(s.Queue.Current())
+		}
 		s.NotifyFillNext()
 	}
 	return advanced

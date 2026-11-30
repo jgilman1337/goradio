@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/jgilman1337/goradio/internal/logger"
+	"github.com/jgilman1337/goradio/internal/plugin"
 )
 
 // DiscoverStations builds up a registry of stations from the given root
@@ -51,6 +52,12 @@ func DiscoverStations(rootDir string) error {
 		manifest, err := LoadManifestFromYaml(path)
 		if err != nil {
 			return fmt.Errorf("station: load manifest %q: %w", path, err)
+		}
+
+		// A bad plugin dial aborts discovery the same way a bad manifest does,
+		// so the process does not broadcast a station whose script cannot run.
+		if err := plugin.Validate(manifest.PluginsDir, manifest.Plugins); err != nil {
+			return fmt.Errorf("station: plugins for %q: %w", manifest.ID, err)
 		}
 
 		// Build the station and add it to the store before Start so a

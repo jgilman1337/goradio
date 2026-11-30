@@ -63,6 +63,11 @@ type Queue struct {
 
 	// onSongCountChange receives the number of songs found during a library scan.
 	onSongCountChange func(count int)
+	// onRetire is called when a plugin song leaves the playhead.
+	onRetire func(*Song)
+	// skipRefill stops Play from scanning the library into the next queue.
+	// Plugin stations fill that queue themselves.
+	skipRefill bool
 	// stationID is copied onto library-scan log records.
 	stationID string
 	// logger is optional; nil skips scan logs (tests).
@@ -112,6 +117,23 @@ func (q *Queue) SetSongCountCallback(callback func(count int)) {
 		return
 	}
 	q.onSongCountChange = callback
+}
+
+// SetOnRetire registers a callback for songs that leave the playhead.
+// Plugin hosts use it to delete session audio after the last reader closes.
+func (q *Queue) SetOnRetire(callback func(*Song)) {
+	if q == nil {
+		return
+	}
+	q.onRetire = callback
+}
+
+// SetSkipLibraryRefill stops Play from loading a library song into the next queue.
+func (q *Queue) SetSkipLibraryRefill(skip bool) {
+	if q == nil {
+		return
+	}
+	q.skipRefill = skip
 }
 
 // Current returns the song currently loaded for playback.

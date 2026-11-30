@@ -18,6 +18,7 @@ require (
 	github.com/mccoyst/ogg v0.0.0-20160329013035-74f95136384d
 	github.com/orcaman/concurrent-map/v2 v2.0.1
 	github.com/warmans/ffmpeg-go/v2 v2.0.0
+	github.com/yuin/gopher-lua v1.1.2
 	go.yaml.in/yaml/v4 v4.0.0-rc.6
 	gopkg.in/vansante/go-ffprobe.v2 v2.3.0
 )

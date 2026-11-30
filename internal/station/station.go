@@ -6,6 +6,7 @@ import (
 	"sync/atomic"
 
 	"github.com/jgilman1337/goradio/internal/player"
+	"github.com/jgilman1337/goradio/internal/plugin"
 	"github.com/jgilman1337/goradio/internal/queue"
 	"github.com/jgilman1337/goradio/pkg/stream"
 )
@@ -64,6 +65,9 @@ type Station struct {
 
 	// wg waits for queue and stream workers during Stop.
 	wg sync.WaitGroup
+
+	// plugins runs Lua source plugins. Nil when the manifest has no plugins_dir.
+	plugins *plugin.Host
 
 	// SongCount is the number of songs discovered by the station. Updated by the queue worker.
 	SongCount atomic.Uint64

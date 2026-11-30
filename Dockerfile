@@ -33,6 +33,7 @@ RUN apk add --no-cache \
 	font-dejavu \
 	fontconfig \
 	imagemagick \
+	yt-dlp \
 	&& adduser -D -u 65532 goradio \
 	&& mkdir -p /home/goradio/.cache/fontconfig /var/cache/fontconfig \
 	&& fc-cache -f \
