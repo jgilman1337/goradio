@@ -8,26 +8,26 @@ From the repository root, the tag must match `image:` in
 `docker-compose.example.yml`:
 
 ```sh
-docker build -t goradio:1.0.2 .
+docker build -t goradio:1.1.0 .
 ```
 
 On an ARM builder targeting an x86_64 box:
 
 ```sh
-docker build --platform linux/amd64 -t goradio:1.0.2 .
+docker build --platform linux/amd64 -t goradio:1.1.0 .
 ```
 
 Export a single file, copy it to the target, then load. gzip is optional but
 shrinks the transfer; `docker load` reads uncompressed tar from stdin.
 
 ```sh
-docker save goradio:1.0.2 | gzip > goradio-1.0.2.tar.gz
-scp goradio-1.0.2.tar.gz user@host:
-gzip -dc goradio-1.0.2.tar.gz | docker load
+docker save goradio:1.1.0 | gzip > goradio-1.1.0.tar.gz
+scp goradio-1.1.0.tar.gz user@host:
+gzip -dc goradio-1.1.0.tar.gz | docker load
 ```
 
 On the target, start from a copied compose file and do not pass `--build`
-(that would compile on the old CPU). `image: goradio:1.0.2` must match the tag
+(that would compile on the old CPU). `image: goradio:1.1.0` must match the tag
 from `docker build` / `docker load`.
 
 ```sh
@@ -39,7 +39,7 @@ Prefix env vars do not enter the build container by themselves. For a
 `--build-arg GOAMD64` with no value so Docker copies it from the host:
 
 ```sh
-GOAMD64=v1 docker build --build-arg GOAMD64 -t goradio:1.0.2 .
+GOAMD64=v1 docker build --build-arg GOAMD64 -t goradio:1.1.0 .
 ```
 
 Omit both to use the Go image default.
