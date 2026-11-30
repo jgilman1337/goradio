@@ -2,6 +2,8 @@
 	import type { PlayerSnapshot } from "@/core/player/types";
 	import { getPlayerStore } from "@/stores/playerStore.svelte";
 
+	import DownloadBtn from "./DownloadBtn.svelte";
+
 	/** Shared player state provided by the player root. */
 	const playerStore = getPlayerStore();
 
@@ -43,6 +45,9 @@
 	/** Last song epoch rendered, so a new epoch can be recognized as a skip. */
 	let seenEpoch: number | null = null;
 
+	/** Identifies the current skipping period so an older timer cannot end it. */
+	let skipGeneration = $state(0);
+
 	/** Button label. A recorded vote stays disabled until the song changes. */
 	const label = $derived(voted ? "vote recorded" : `Skip ${votes}/${required}`);
 
@@ -51,21 +56,33 @@
 	 */
 	$effect(() => {
 		const epoch = songEpoch;
+		// Zero means the station snapshot has not arrived yet.
+		if (epoch === 0) {
+			return;
+		}
 		if (seenEpoch !== null && epoch !== seenEpoch) {
 			skipping = true;
+			skipGeneration += 1;
+			playerStore.holdPlayhead?.();
 		}
 		seenEpoch = epoch;
 	});
 
 	/**
 	 * Clears the skipping note after the new song has been on screen briefly.
+	 * The playhead returns to the start once that note is gone.
 	 */
 	$effect(() => {
 		if (!skipping) {
 			return;
 		}
+		const generation = skipGeneration;
 		const timer = window.setTimeout(() => {
+			if (generation !== skipGeneration) {
+				return;
+			}
 			skipping = false;
+			playerStore.resetPlayhead?.();
 		}, 2500);
 		return () => window.clearTimeout(timer);
 	});
@@ -73,8 +90,18 @@
 	/**
 	 * Casts this browser's vote. A skip updates the queue and now playing from the response.
 	 */
+	/** Downloads the song currently on the station. */
+	const download = () => {
+		const stationId = playerStore.stationId;
+		if (!stationId) {
+			return;
+		}
+		const downloadURL = new URL(`/stations/${encodeURIComponent(stationId)}/download`, window.location.origin);
+		window.open(downloadURL, "_blank", "noopener,noreferrer");
+	};
+
 	const vote = () => {
-		if (voted) {
+		if (voted || skipping) {
 			return;
 		}
 		const stationId = playerStore.stationId;
@@ -107,7 +134,23 @@
 </script>
 
 <div class="skip-row">
-	<button class="skip" class:voted type="button" disabled={!playerStore.stationId || voted} onclick={vote} aria-label={label}>
+	<DownloadBtn
+		size="2.15rem"
+		colorOuter="var(--player-track)"
+		colorInner="var(--player-text)"
+		colorOuterHover="var(--player-accent)"
+		colorInnerHover="#111"
+		disabled={!playerStore.stationId}
+		onClick={download}
+	/>
+	<button
+		class="skip"
+		class:voted
+		type="button"
+		disabled={!playerStore.stationId || voted || skipping}
+		onclick={vote}
+		aria-label={label}
+	>
 		{label}
 	</button>
 	{#if skipping}

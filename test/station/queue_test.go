@@ -179,6 +179,9 @@ func TestPlayRotatesSongs(t *testing.T) {
 	if q.CurrentSong != second {
 		t.Fatalf("current song = %v, want second", q.CurrentSong)
 	}
+	if playhead.CommittedPosition() != 0 {
+		t.Fatalf("position = %s, want 0 after the next song starts", playhead.CommittedPosition())
+	}
 	if q.PrevSongs.Length() != 1 {
 		t.Fatalf("previous queue length = %d, want 1", q.PrevSongs.Length())
 	}

@@ -152,6 +152,8 @@ export function initGoradioPlayer(options: PlayerOptions = {}): PlayerSession {
 	let artworkRequestGeneration = 0;
 	let trackDurationMS = 0;
 	let trackAnchorMS = 0;
+	/** While true, the displayed track position stays at the start. */
+	let playheadHeld = false;
 	let trackClockStartedAt = 0;
 	let speakersActive = false;
 	let boundaryLagMS = 0;
@@ -279,7 +281,8 @@ export function initGoradioPlayer(options: PlayerOptions = {}): PlayerSession {
 	 */
 	const resetPlayheadClock = () => {
 		trackAnchorMS = 0;
-		trackClockStartedAt = speakersActive ? performance.now() : 0;
+		// A skip holds the bar at 0:00 until Skipping... finishes.
+		trackClockStartedAt = !playheadHeld && speakersActive ? performance.now() : 0;
 		// Opus uses one continuous media timeline. Offset it so the bar reads 0:00.
 		if (usesAudioTimeline() && audioElement) {
 			audioSongStartTime = audioElement.currentTime;
@@ -288,6 +291,17 @@ export function initGoradioPlayer(options: PlayerOptions = {}): PlayerSession {
 		}
 		elapsedLabel = formatTrackTime(0);
 		progressRatio = 0;
+	};
+
+	/**
+	 * Runs the displayed playhead from the current anchor.
+	 * The first page load starts here, before the listener presses play.
+	 */
+	const beginDisplayClock = () => {
+		if (playheadHeld || trackClockStartedAt > 0) {
+			return;
+		}
+		trackClockStartedAt = performance.now();
 	};
 
 	/**
@@ -319,10 +333,12 @@ export function initGoradioPlayer(options: PlayerOptions = {}): PlayerSession {
 			// html5 Opus joins at decode time 0; offset the display clock
 			// to the station live edge from /playing.
 			audioSongStartTime = -(positionMS / 1000);
+			beginDisplayClock();
 			return;
 		}
 		trackAnchorMS = positionMS;
-		trackClockStartedAt = speakersActive ? performance.now() : 0;
+		trackClockStartedAt = 0;
+		beginDisplayClock();
 	};
 
 	/**
@@ -359,11 +375,12 @@ export function initGoradioPlayer(options: PlayerOptions = {}): PlayerSession {
 	 * Skips, filler cuts, and natural advances all arrive as a new song epoch.
 	 */
 	const applyStationSnapshot = (snapshot: PlayerSnapshot) => {
+		const hadSong = stationPlaying != null;
 		const previousEpoch = metadataNumber(stationPlaying?.song_epoch);
 		const nextEpoch = metadataNumber(snapshot.song_epoch);
 		const previousKey = playingSongKey(stationPlaying?.current);
 		const nextKey = playingSongKey(snapshot.current);
-		const songChanged = stationPlaying == null || previousEpoch !== nextEpoch || previousKey !== nextKey;
+		const songChanged = !hadSong || previousEpoch !== nextEpoch || previousKey !== nextKey;
 
 		stationPlaying = snapshot;
 		if (streamSession) {
@@ -381,7 +398,15 @@ export function initGoradioPlayer(options: PlayerOptions = {}): PlayerSession {
 
 		// Drop a buffered boundary from the song that just ended.
 		pendingHeardMetadata = null;
-		resetPlayheadClock();
+		if (hadSong) {
+			// Hold at 0:00 while Skipping... is on screen. The button releases it.
+			playheadHeld = true;
+			resetPlayheadClock();
+		} else {
+			// A refresh is not a skip. Join the live position and start the bar now.
+			playheadHeld = false;
+			syncLiveJoinPosition(snapshot, streamProfileFromSnapshot(snapshot));
+		}
 		if (nextEpoch !== null) {
 			clientSongEpoch = nextEpoch;
 		}
@@ -659,11 +684,18 @@ export function initGoradioPlayer(options: PlayerOptions = {}): PlayerSession {
 	 * Returns the current heard position in milliseconds.
 	 */
 	const currentTrackPositionMS = (audio: HTMLAudioElement) => {
+		if (playheadHeld) {
+			// Keep the Opus offset pinned so the bar cannot creep during Skipping...
+			if (usesAudioTimeline() && audio) {
+				audioSongStartTime = audio.currentTime;
+			}
+			return 0;
+		}
 		if (usesAudioTimeline() && audio) {
 			return Math.max(0, (audio.currentTime - audioSongStartTime) * 1000);
 		}
 		let positionMS = trackAnchorMS;
-		if (speakersActive && trackClockStartedAt > 0) {
+		if (trackClockStartedAt > 0) {
 			positionMS += performance.now() - trackClockStartedAt;
 		}
 		if (trackDurationMS > 0) {
@@ -808,7 +840,6 @@ export function initGoradioPlayer(options: PlayerOptions = {}): PlayerSession {
 		const songKey = metadataSongKey(metadata);
 		const songChanged = Boolean(songKey) && songKey !== heardSongKey;
 		const durationMS = metadataNumber(metadata.DURATION || metadata.duration);
-		const positionMS = metadataNumber(metadata.POSITION || metadata.position);
 
 		if (!songChanged) {
 			if (durationMS !== null && durationMS > 0) {
@@ -820,18 +851,9 @@ export function initGoradioPlayer(options: PlayerOptions = {}): PlayerSession {
 		if (durationMS !== null && durationMS > 0) {
 			trackDurationMS = durationMS;
 		}
-		if (usesAudioTimeline()) {
-			const audio = audioElement;
-			audioSongStartTime = audio ? audio.currentTime : 0;
-			trackAnchorMS = 0;
-			trackClockStartedAt = 0;
-		} else if (positionMS !== null && positionMS >= 0) {
-			trackAnchorMS = positionMS;
-			trackClockStartedAt = speakersActive ? performance.now() : 0;
-		} else {
-			trackAnchorMS = 0;
-			trackClockStartedAt = speakersActive ? performance.now() : 0;
-		}
+		// Skip and EOF both start the next song at 0:00. A carried POSITION is
+		// the previous playhead, not the start of this track.
+		resetPlayheadClock();
 		return true;
 	};
 
@@ -1603,6 +1625,10 @@ export function initGoradioPlayer(options: PlayerOptions = {}): PlayerSession {
 	 * Stops listener timing clocks while audio is paused.
 	 */
 	const pauseHeardClocks = () => {
+		// Before the listener starts audio, the page-load clock keeps running.
+		if (!playbackReadyNotified) {
+			return;
+		}
 		if (trackClockStartedAt > 0) {
 			let positionMS = trackAnchorMS + (performance.now() - trackClockStartedAt);
 			if (trackDurationMS > 0) {
@@ -1631,6 +1657,13 @@ export function initGoradioPlayer(options: PlayerOptions = {}): PlayerSession {
 			playbackReadyNotified = true;
 			options.onPlaybackReady?.();
 		}
+		if (trackClockStartedAt > 0) {
+			let positionMS = trackAnchorMS + (performance.now() - trackClockStartedAt);
+			if (trackDurationMS > 0) {
+				positionMS = Math.min(positionMS, trackDurationMS);
+			}
+			trackAnchorMS = Math.max(0, positionMS);
+		}
 		trackClockStartedAt = performance.now();
 		if (!listeningStartedAt) {
 			listeningStartedAt = performance.now();
@@ -1648,7 +1681,7 @@ export function initGoradioPlayer(options: PlayerOptions = {}): PlayerSession {
 		// currentTime while muted startup buffering is still filling.
 		// Keep the last heard position visible while paused. Hide/reset only
 		// before audible playback has started or while startup buffering.
-		const showProgress = playbackReadyNotified && !startupHoldActive() && (audioElement.paused || speakersActive);
+		const showProgress = !startupHoldActive() && (playbackReadyNotified || trackClockStartedAt > 0);
 		const positionMS = currentTrackPositionMS(audioElement);
 		const durationMS = currentTrackDurationMS(audioElement);
 		let listeningMS = totalListeningMS;
@@ -1907,6 +1940,16 @@ export function initGoradioPlayer(options: PlayerOptions = {}): PlayerSession {
 			registerSongChangeCallback(afterSongChangeRegistry, callback, delayMS),
 		applySnapshot: (snapshot: PlayerSnapshot) => {
 			applyStationSnapshot(snapshot);
+		},
+		holdPlayhead: () => {
+			playheadHeld = true;
+			resetPlayheadClock();
+			syncPresentation();
+		},
+		resetPlayhead: () => {
+			playheadHeld = false;
+			resetPlayheadClock();
+			syncPresentation();
 		},
 		refetch: async () => {
 			// Refresh both public station endpoints without rebuilding audio.

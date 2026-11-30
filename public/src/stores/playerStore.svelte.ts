@@ -40,6 +40,12 @@ export class PlayerStore {
 	/** Pushes a server snapshot into the playback session. */
 	applySnapshot: ((snapshot: PlayerSnapshot) => void) | null = null;
 
+	/** Keeps the displayed track position at 0:00. */
+	holdPlayhead: (() => void) | null = null;
+
+	/** Starts the displayed track position at 0:00 and lets it run. */
+	resetPlayhead: (() => void) | null = null;
+
 	/** Audio element owned by the playback runtime. */
 	audio = $state<HTMLAudioElement | undefined>(undefined);
 
@@ -74,6 +80,8 @@ export class PlayerStore {
 		this.presentation = emptyPlayerPresentation();
 		this.playing = null;
 		this.applySnapshot = null;
+		this.holdPlayhead = null;
+		this.resetPlayhead = null;
 	}
 }
 

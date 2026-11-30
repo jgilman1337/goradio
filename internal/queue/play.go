@@ -94,16 +94,15 @@ func (q *Queue) play(playhead *player.Playhead, refill bool) error {
 	q.setCurrent(next)
 	current := q.CurrentSong
 	callback := q.onRetire
+	// Rewind before the new song is visible. Otherwise the stream worker can
+	// open it at the previous track's position on a skip or at EOF.
+	if playhead != nil {
+		playhead.Rewind(current.PlayableDuration())
+	}
 	q.mu.Unlock()
 
 	if retired != nil && retired.Plugin && callback != nil {
 		callback(retired)
-	}
-
-	if playhead != nil {
-		// Rewind before Analyze so the stream worker can start the new
-		// encode on the same HTTP body without a metadata gap.
-		playhead.Rewind(current.PlayableDuration())
 	}
 	if !refill || q.skipRefill {
 		// Filler will LoadNext; return so the encoder can open this song now.

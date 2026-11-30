@@ -309,6 +309,12 @@ export interface PlayerSession {
 	/** Applies a now-playing snapshot to the queue and the current song immediately. */
 	applySnapshot: (snapshot: PlayerSnapshot) => void;
 
+	/** Keeps the displayed track position at 0:00. */
+	holdPlayhead: () => void;
+
+	/** Starts the displayed track position at 0:00 and lets it run. */
+	resetPlayhead: () => void;
+
 	/** Registers a callback before each song boundary. */
 	onBeforeSongChange: (callback: PlayerSongChangeCallback, delayMS?: number) => () => void;
 

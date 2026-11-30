@@ -83,10 +83,14 @@
 		};
 		const player: PlayerSession = initGoradioPlayer(playerOptions);
 		playerStore.applySnapshot = (snapshot) => player.applySnapshot(snapshot);
+		playerStore.holdPlayhead = () => player.holdPlayhead();
+		playerStore.resetPlayhead = () => player.resetPlayhead();
 		player.start();
 
 		return () => {
 			playerStore.applySnapshot = null;
+			playerStore.holdPlayhead = null;
+			playerStore.resetPlayhead = null;
 			player.destroy();
 			playerStore.resetSession();
 		};

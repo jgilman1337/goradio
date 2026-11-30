@@ -2,20 +2,10 @@
 	import MarqueeText from "@/components/player/MarqueeText.svelte";
 	import { getPlayerStore } from "@/stores/playerStore.svelte";
 
-	import DownloadBtn from "./DownloadBtn.svelte";
 	import VoteSkip from "./VoteSkip.svelte";
 
 	/** Shared player state provided by the player root. */
 	const playerStore = getPlayerStore();
-
-	const onClickDownload = () => {
-		const stationId = playerStore.stationId;
-		if (!stationId) {
-			return;
-		}
-		const downloadURL = new URL(`/stations/${encodeURIComponent(stationId)}/download`, window.location.origin);
-		window.open(downloadURL, "_blank", "noopener,noreferrer");
-	};
 </script>
 
 <!-- Identity text marquees when title or byline is wider than the player. -->
@@ -24,14 +14,6 @@
 		<div class="title-text">
 			<MarqueeText speedPxPerSecond={67} text={playerStore.presentation.title} />
 		</div>
-		<DownloadBtn
-			size="3em"
-			colorOuter="#000"
-			colorInner="var(--player-text)"
-			colorOuterHover="var(--player-accent)"
-			disabled={!playerStore.stationId}
-			onClick={onClickDownload}
-		/>
 	</div>
 	<div class="byline">
 		<MarqueeText speedPxPerSecond={67} text={playerStore.presentation.byline} />
@@ -57,9 +39,6 @@
 		font-size: 1.35rem;
 		font-weight: 600;
 		line-height: 1.25;
-		display: flex;
-		align-items: center;
-		gap: 0.5rem;
 	}
 
 	.title-text {

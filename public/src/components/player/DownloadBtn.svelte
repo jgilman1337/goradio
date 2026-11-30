@@ -58,8 +58,8 @@
 	}
 
 	.download-btn:disabled {
-		opacity: 0.5;
-		cursor: not-allowed;
+		opacity: 0.7;
+		cursor: default;
 	}
 
 	.download-btn:hover:not(:disabled) {
