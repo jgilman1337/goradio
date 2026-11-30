@@ -1,0 +1,27 @@
+:root {
+	--player-bg: #121212;
+	--player-panel: #1c1c1c;
+	--player-text: #f3f3f3;
+	--player-muted: #9a9a9a;
+	--player-accent: #3d9cfd;
+	--player-track: #3a3a3a;
+}
+
+html,
+body {
+	min-height: 100%;
+	margin: 0;
+	background: var(--player-bg);
+	color: var(--player-text);
+	font-family: "Noto Sans", "Noto Sans Arabic", "Noto Sans JP", sans-serif;
+}
+
+*,
+*::before,
+*::after {
+	box-sizing: border-box;
+}
+
+a {
+	color: var(--player-accent);
+}

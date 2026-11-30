@@ -1,9 +1,41 @@
 <script lang="ts">
 	import QueueTile from "@/components/player/QueueTile.svelte";
+	import { MAX_QUEUE_SLOTS } from "@/core/player/consts";
+	import { artworkSource } from "@/core/player/utils";
 	import { getPlayerStore } from "@/stores/playerStore.svelte";
 
 	/** Shared player state provided by the player root. */
 	const playerStore = getPlayerStore();
+
+	/**
+	 * Upcoming songs from the latest station snapshot.
+	 * New downloads publish on that snapshot, so the tiles do not wait for a song change.
+	 */
+	const upcoming = $derived.by(() => {
+		const songs = playerStore.playing?.queue?.next;
+		// A snapshot is the live queue, including an empty one.
+		if (songs) {
+			return songs.slice(0, MAX_QUEUE_SLOTS).map((song, index) => ({
+				key: `${index}:${song.path || song.filename || song.title || "untitled"}`,
+				title: song.title || "Untitled",
+				artworkSrc: artworkSource(song.artwork),
+			}));
+		}
+		return playerStore.presentation.queue.map((song, index) => ({
+			key: `${index}:${song.title}`,
+			title: song.title,
+			artworkSrc: song.artworkSrc,
+		}));
+	});
+
+	/** Songs past the visible tile count. */
+	const extraQueueCount = $derived.by(() => {
+		const total = playerStore.playing?.queue?.next?.length;
+		if (typeof total === "number") {
+			return Math.max(0, total - MAX_QUEUE_SLOTS);
+		}
+		return playerStore.presentation.extraQueueCount;
+	});
 </script>
 
 <!-- Diagnostics and the upcoming queue render from the presentation snapshot. -->
@@ -47,12 +79,12 @@
 	</details>
 	<div class="next-label">Up next</div>
 	<div class="next">
-		{#each playerStore.presentation.queue as song (song.title + song.artworkSrc)}
+		{#each upcoming as song (song.key)}
 			<QueueTile title={song.title} artworkSrc={song.artworkSrc} />
 		{/each}
-		{#if playerStore.presentation.extraQueueCount > 0}
+		{#if extraQueueCount > 0}
 			<div class="slot">
-				<div class="tile tile-more">+ {playerStore.presentation.extraQueueCount} more</div>
+				<div class="tile tile-more">+ {extraQueueCount} more</div>
 			</div>
 		{/if}
 	</div>

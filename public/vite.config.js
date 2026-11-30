@@ -22,6 +22,7 @@ export default defineConfig(({ command }) => ({
 			"/stations": {
 				target: "http://localhost:9999",
 				changeOrigin: true,
+				ws: true,
 			},
 			"/version": {
 				target: "http://localhost:9999",
@@ -34,6 +35,8 @@ export default defineConfig(({ command }) => ({
 		emptyOutDir: true,
 		rollupOptions: {
 			input: {
+				"pages/home/index": resolve(import.meta.dirname, "src/pages/home/index.html"),
+				"pages/stations/index": resolve(import.meta.dirname, "src/pages/stations/index.html"),
 				"pages/station/player/index": resolve(import.meta.dirname, "src/pages/station/player/index.html"),
 				"player-sdk": resolve(import.meta.dirname, "src/core/player/sdk-entry.ts"),
 			},

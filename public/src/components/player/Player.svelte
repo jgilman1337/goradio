@@ -68,19 +68,25 @@
 			onPlaybackStateChange: (state: PlayerPlaybackState) => {
 				playerStore.playbackState = state;
 			},
-			onUpdate: ({ stationName: nextStationName }: { stationName?: string }) => {
+			onUpdate: ({ stationName: nextStationName, playing }) => {
 				if (nextStationName) {
 					playerStore.stationName = nextStationName;
 				}
+				playerStore.playing = playing;
+			},
+			onSnapshot: (snapshot) => {
+				playerStore.playing = snapshot;
 			},
 			onPresentation: (next) => {
 				playerStore.presentation = next;
 			},
 		};
 		const player: PlayerSession = initGoradioPlayer(playerOptions);
+		playerStore.applySnapshot = (snapshot) => player.applySnapshot(snapshot);
 		player.start();
 
 		return () => {
+			playerStore.applySnapshot = null;
 			player.destroy();
 			playerStore.resetSession();
 		};
@@ -108,15 +114,6 @@
 </section>
 
 <style>
-	:global(:root) {
-		--player-bg: #121212;
-		--player-panel: #1c1c1c;
-		--player-text: #f3f3f3;
-		--player-muted: #9a9a9a;
-		--player-accent: #3d9cfd;
-		--player-track: #3a3a3a;
-	}
-
 	:global(html),
 	:global(body) {
 		min-height: 100%;

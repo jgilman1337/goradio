@@ -1,0 +1,130 @@
+<script lang="ts">
+	import { onMount } from "svelte";
+
+	import SiteFrame from "@/components/site/SiteFrame.svelte";
+
+	/** Server version from GET /version, when the request succeeds. */
+	let version = $state("");
+
+	/** Load the running server version for the page footer. */
+	onMount(() => {
+		let cancelled = false;
+
+		void fetch("/version", { cache: "no-store" })
+			.then((response) => (response.ok ? response.json() : null))
+			.then((body: { version?: string } | null) => {
+				if (!cancelled && body?.version) {
+					version = body.version;
+				}
+			})
+			.catch(() => {});
+
+		return () => {
+			cancelled = true;
+		};
+	});
+</script>
+
+<SiteFrame title="goradio">
+	<h1>A radio server you run yourself</h1>
+	<p class="lede">
+		goradio plays each station as one continuous stream. Listeners use the web player in a browser, or any client
+		that can open an Icecast-style stream.
+	</p>
+	<p class="actions">
+		<a class="button" href="/stations">Browse stations</a>
+	</p>
+
+	<section class="panel">
+		<h2>Stations</h2>
+		<p>
+			A station is a <code>*.goradio.yml</code> manifest in the configured stations directory. The manifest names the
+			station, points at its audio library, and sets how the stream is encoded. Artwork and an optional player theme
+			live beside that file.
+		</p>
+		<p>
+			A station marked unlisted is left off the public list. It still plays for anyone who has its direct address.
+		</p>
+	</section>
+
+	<section class="panel">
+		<h2>Listening</h2>
+		<p>
+			The station list links to each public station’s player. The same audio is available at
+			<code>/stations/&#123;id&#125;/listen</code>
+			for desktop and hardware players.
+		</p>
+	</section>
+
+	<section class="panel">
+		<h2>Plugins</h2>
+		<p>
+			Optional Lua plugins can line up tracks ahead of the library. The library keeps the stream going until a
+			plugin item is ready to play.
+		</p>
+	</section>
+
+	{#if version}
+		<p class="version">goradio {version}</p>
+	{/if}
+</SiteFrame>
+
+<style>
+	h1 {
+		margin: 0 0 0.75rem;
+		font-size: 1.85rem;
+		font-weight: 700;
+		line-height: 1.2;
+	}
+
+	h2 {
+		margin: 0 0 0.5rem;
+		font-size: 1.1rem;
+		font-weight: 700;
+	}
+
+	p {
+		margin: 0;
+		line-height: 1.5;
+	}
+
+	.lede {
+		color: var(--player-muted);
+		font-size: 1.05rem;
+	}
+
+	.actions {
+		margin: 1.25rem 0 1.75rem;
+	}
+
+	.button {
+		display: inline-block;
+		padding: 0.65rem 1rem;
+		border-radius: 999px;
+		background: var(--player-accent);
+		color: #0b0b0b;
+		font-weight: 700;
+		text-decoration: none;
+	}
+
+	.panel {
+		margin-bottom: 1rem;
+		padding: 1.25rem 1.25rem 1.35rem;
+		border-radius: 1.5rem;
+		background: var(--player-panel);
+	}
+
+	.panel p + p {
+		margin-top: 0.75rem;
+	}
+
+	code {
+		font-size: 0.9em;
+	}
+
+	.version {
+		margin-top: 1.25rem;
+		color: var(--player-muted);
+		font-size: 0.85rem;
+	}
+</style>

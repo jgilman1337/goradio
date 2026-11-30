@@ -3,6 +3,7 @@
 	import { getPlayerStore } from "@/stores/playerStore.svelte";
 
 	import DownloadBtn from "./DownloadBtn.svelte";
+	import VoteSkip from "./VoteSkip.svelte";
 
 	/** Shared player state provided by the player root. */
 	const playerStore = getPlayerStore();
@@ -35,6 +36,7 @@
 	<div class="byline">
 		<MarqueeText speedPxPerSecond={67} text={playerStore.presentation.byline} />
 	</div>
+	<VoteSkip />
 </section>
 
 <style>

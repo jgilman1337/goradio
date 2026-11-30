@@ -1,7 +1,7 @@
 import { getContext, setContext } from "svelte";
 
 import { type PlayerState, emptyPlayerPresentation } from "@/components/player/types";
-import type { PlayerPresentation } from "@/core/player/types";
+import type { PlayerPresentation, PlayerSnapshot } from "@/core/player/types";
 
 const PLAYER_STORE_CONTEXT = Symbol("goradio-player-store");
 
@@ -33,6 +33,12 @@ export class PlayerStore {
 
 	/** Presentation snapshot published by the playback session. */
 	presentation = $state<PlayerPresentation>(emptyPlayerPresentation());
+
+	/** Latest station now-playing snapshot, including the queue and skip tally. */
+	playing = $state<PlayerSnapshot | null>(null);
+
+	/** Pushes a server snapshot into the playback session. */
+	applySnapshot: ((snapshot: PlayerSnapshot) => void) | null = null;
 
 	/** Audio element owned by the playback runtime. */
 	audio = $state<HTMLAudioElement | undefined>(undefined);
@@ -66,6 +72,8 @@ export class PlayerStore {
 	resetSession(): void {
 		this.playbackState = "idle";
 		this.presentation = emptyPlayerPresentation();
+		this.playing = null;
+		this.applySnapshot = null;
 	}
 }
 

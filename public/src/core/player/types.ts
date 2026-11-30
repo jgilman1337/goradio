@@ -99,6 +99,12 @@ export interface PlayerSnapshot {
 	/** Current song epoch. */
 	song_epoch?: number | string;
 
+	/** Listeners who have voted to skip the current song. */
+	vote_skips?: number;
+
+	/** Votes required before the song skips. */
+	vote_skips_required?: number;
+
 	/** Current stream duration. */
 	duration?: number | string;
 
@@ -170,6 +176,9 @@ export interface PlayerOptions {
 
 	/** Called when station data is refreshed. */
 	onUpdate?: (update: PlayerUpdate) => void;
+
+	/** Called with each now-playing snapshot, including vote tallies and song changes. */
+	onSnapshot?: (snapshot: PlayerSnapshot) => void;
 
 	/** Called when presentation state changes, independent of the DOM. */
 	onPresentation?: (presentation: PlayerPresentation) => void;
@@ -272,7 +281,7 @@ export interface PlayerUpdate {
 	manifest: unknown;
 
 	/** Latest station playing response. */
-	playing: PlayerPlaying | null;
+	playing: PlayerSnapshot | null;
 
 	/** Station identifier derived from the listen endpoint. */
 	stationID: string | null;
@@ -296,6 +305,9 @@ export interface PlayerSession {
 
 	/** Refreshes the station manifest and now-playing response. */
 	refetch: () => Promise<PlayerUpdate>;
+
+	/** Applies a now-playing snapshot to the queue and the current song immediately. */
+	applySnapshot: (snapshot: PlayerSnapshot) => void;
 
 	/** Registers a callback before each song boundary. */
 	onBeforeSongChange: (callback: PlayerSongChangeCallback, delayMS?: number) => () => void;
