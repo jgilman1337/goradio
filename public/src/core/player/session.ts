@@ -281,7 +281,7 @@ export function initGoradioPlayer(options: PlayerOptions = {}): PlayerSession {
 	 */
 	const resetPlayheadClock = () => {
 		trackAnchorMS = 0;
-		// A skip holds the bar at 0:00 until Skipping... finishes.
+		// A song change holds the bar at 0:00 until Loading... finishes.
 		trackClockStartedAt = !playheadHeld && speakersActive ? performance.now() : 0;
 		// Opus uses one continuous media timeline. Offset it so the bar reads 0:00.
 		if (usesAudioTimeline() && audioElement) {
@@ -399,7 +399,7 @@ export function initGoradioPlayer(options: PlayerOptions = {}): PlayerSession {
 		// Drop a buffered boundary from the song that just ended.
 		pendingHeardMetadata = null;
 		if (hadSong) {
-			// Hold at 0:00 while Skipping... is on screen. The button releases it.
+			// Hold at 0:00 while Loading... is on screen. The button releases it.
 			playheadHeld = true;
 			resetPlayheadClock();
 		} else {
@@ -685,7 +685,7 @@ export function initGoradioPlayer(options: PlayerOptions = {}): PlayerSession {
 	 */
 	const currentTrackPositionMS = (audio: HTMLAudioElement) => {
 		if (playheadHeld) {
-			// Keep the Opus offset pinned so the bar cannot creep during Skipping...
+			// Keep the Opus offset pinned so the bar cannot creep during Loading...
 			if (usesAudioTimeline() && audio) {
 				audioSongStartTime = audio.currentTime;
 			}

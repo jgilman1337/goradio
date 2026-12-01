@@ -154,7 +154,7 @@
 		{label}
 	</button>
 	{#if skipping}
-		<span class="skipping">Skipping...</span>
+		<span class="skipping">Loading...</span>
 	{/if}
 </div>
 
