@@ -37,6 +37,7 @@ export default defineConfig(({ command }) => ({
 			input: {
 				"pages/home/index": resolve(import.meta.dirname, "src/pages/home/index.html"),
 				"pages/stations/index": resolve(import.meta.dirname, "src/pages/stations/index.html"),
+				"pages/station/index": resolve(import.meta.dirname, "src/pages/station/index.html"),
 				"pages/station/player/index": resolve(import.meta.dirname, "src/pages/station/player/index.html"),
 				"player-sdk": resolve(import.meta.dirname, "src/core/player/sdk-entry.ts"),
 			},

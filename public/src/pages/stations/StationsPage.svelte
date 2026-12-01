@@ -87,7 +87,7 @@
 		<ul>
 			{#each stations as station (station.id)}
 				<li>
-					<a class="card" href={`/stations/${encodeURIComponent(station.id)}/player/`}>
+					<a class="card" href={`/stations/${encodeURIComponent(station.id)}`}>
 						<span class="name">{station.display_name || station.id}</span>
 						{#if station.genre}
 							<span class="genre">{station.genre}</span>

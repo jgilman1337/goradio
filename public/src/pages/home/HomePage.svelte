@@ -50,9 +50,10 @@
 	<section class="panel">
 		<h2>Listening</h2>
 		<p>
-			The station list links to each public station’s player. The same audio is available at
-			<code>/stations/&#123;id&#125;/listen</code>
-			for desktop and hardware players.
+			The station list links to each public station. That page shows the station artwork, its streams, and the
+			listen link at
+			<code>/stations/&#123;id&#125;/listen</code>. The browser player is at
+			<code>/stations/&#123;id&#125;/player/</code>.
 		</p>
 	</section>
 

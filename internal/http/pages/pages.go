@@ -1,4 +1,4 @@
-// Package pages serves the embedded about and station-list documents.
+// Package pages serves the embedded about, station-list, and station documents.
 package pages
 
 import (
@@ -20,6 +20,9 @@ const (
 
 	// stationsFile is the embedded public station list entrypoint.
 	stationsFile = "pages/stations/index.html"
+
+	// stationPageFile is the embedded public station page entrypoint.
+	stationPageFile = "pages/station/index.html"
 )
 
 // RegisterRoutes registers the about page on router.
@@ -38,6 +41,12 @@ func ServeHome(writer http.ResponseWriter, request *http.Request) {
 func ServeStations(writer http.ResponseWriter, request *http.Request) {
 	// The station list page loads its data from the JSON listing.
 	serveEmbedded(writer, request, stationsFile)
+}
+
+// ServeStationPage writes the embedded public station page.
+func ServeStationPage(writer http.ResponseWriter, request *http.Request) {
+	// The station page loads its manifest from the station info endpoint.
+	serveEmbedded(writer, request, stationPageFile)
 }
 
 // serveEmbedded writes one file from the production frontend build.

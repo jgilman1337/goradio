@@ -18,6 +18,12 @@ const (
 	// Prefix is the common path prefix for station routes.
 	Prefix = "/stations"
 
+	// pagePattern is the Chi pattern for the public station page.
+	pagePattern = "/{id}"
+
+	// pageSlashPattern is the public station page with a trailing slash.
+	pageSlashPattern = "/{id}/"
+
 	// infoPattern is the Chi pattern for the station manifest.
 	infoPattern = "/{id}/info"
 
@@ -113,6 +119,8 @@ func (h *Handler) RegisterRoutes(router chi.Router) {
 		// Chi mounts this group on /stations, which replaces an exact route
 		// registered on the parent router. The public list has to live here.
 		r.Get("/", stationshttp.New(h.store).ServeList)
+		r.Get(pagePattern, h.ServePage)
+		r.Get(pageSlashPattern, h.ServePage)
 		r.Get(stationPlayerPath, h.ServeStationPlayer)
 		r.Get(stationPlayerPath+"/", h.ServeStationPlayer)
 		r.Get(stationPlayerFilesPath, h.ServeStationPlayerFile)
