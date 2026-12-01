@@ -1,5 +1,12 @@
 import { initGoradioPlayer } from "./session";
-import type { PlayerOptions, PlayerPlaybackState, PlayerPresentation, PlayerSession, PlayerUpdate } from "./types";
+import type {
+	PlayerOptions,
+	PlayerPlaybackState,
+	PlayerPresentation,
+	PlayerSession,
+	PlayerSnapshot,
+	PlayerUpdate,
+} from "./types";
 
 /** Options accepted by the public Goradio player wrapper. */
 export type { PlayerOptions, PlayerPlaybackState, PlayerPresentation, PlayerSession };
@@ -28,6 +35,15 @@ export interface GoradioPlayerInstance {
 
 	/** Refetches the station manifest and `/playing` snapshot. */
 	refetch(): ReturnType<PlayerSession["refetch"]>;
+
+	/** Applies a now-playing snapshot to the queue and the current song immediately. */
+	applySnapshot(snapshot: PlayerSnapshot): void;
+
+	/** Keeps the displayed track position at 0:00. */
+	holdPlayhead(): void;
+
+	/** Starts the displayed track position at 0:00 and lets it run. */
+	resetPlayhead(): void;
 
 	/** Binds presentation elements and begins stream playback. */
 	start(): void;
@@ -80,6 +96,21 @@ export class GoradioPlayer implements GoradioPlayerInstance {
 	/** Refetches the station manifest and `/playing` snapshot. */
 	refetch(): ReturnType<PlayerSession["refetch"]> {
 		return this.session.refetch();
+	}
+
+	/** Applies a now-playing snapshot to the queue and the current song immediately. */
+	applySnapshot(snapshot: PlayerSnapshot): void {
+		this.session.applySnapshot(snapshot);
+	}
+
+	/** Keeps the displayed track position at 0:00. */
+	holdPlayhead(): void {
+		this.session.holdPlayhead();
+	}
+
+	/** Starts the displayed track position at 0:00 and lets it run. */
+	resetPlayhead(): void {
+		this.session.resetPlayhead();
 	}
 
 	/** Binds presentation elements and begins stream playback. */
