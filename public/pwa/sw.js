@@ -3,7 +3,7 @@
  * Stream, player, and API requests are left to the browser.
  */
 
-const CACHE = "goradio-shell-v2";
+const CACHE = "goradio-shell-v3";
 
 /**
  * Reports whether the URL is the station player entry, not a file beneath it.
@@ -14,12 +14,20 @@ function isPlayerEntry(url) {
 }
 
 /**
+ * Reports whether the URL asks for the raw station player document.
+ * @param {URL} url
+ */
+function isPlayerDocument(url) {
+	return isPlayerEntry(url) && url.searchParams.get("player") === "document";
+}
+
+/**
  * Reports whether the worker must not handle this URL.
  * @param {Request} request
  * @param {URL} url
  */
 function leaveToBrowser(request, url) {
-	if (url.origin !== self.location.origin) {
+	if (url.origin !== self.location.origin || isPlayerDocument(url)) {
 		return true;
 	}
 	// A top-level player visit is the site shell. A frame load is the player document.
@@ -46,6 +54,9 @@ function isShellNavigation(url) {
 	}
 	if (url.pathname === "/stations" || url.pathname === "/stations/") {
 		return true;
+	}
+	if (isPlayerDocument(url)) {
+		return false;
 	}
 	if (isPlayerEntry(url)) {
 		return true;
@@ -78,8 +89,12 @@ async function networkFirst(request) {
 	const cache = await caches.open(CACHE);
 	try {
 		const response = await fetch(request);
-		if (response.ok) {
-			await cache.put(request, response.clone());
+		if (response.ok && !response.redirected) {
+			try {
+				await cache.put(request, response.clone());
+			} catch {
+				// Redirected responses cannot be stored. The page still loads.
+			}
 		}
 		return response;
 	} catch {

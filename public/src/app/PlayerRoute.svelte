@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { appRoute } from "@/app/router.svelte";
 	import Player from "@/components/player/Player.svelte";
+	import Navbar from "@/components/site/Navbar.svelte";
 
 	/** Station info fields that choose the player document. */
 	type StationInfo = {
@@ -16,11 +17,21 @@
 	/** True when the station player is a separate document framed by the shell. */
 	let framed = $state(false);
 
+	/** True when the station ships its own player HTML, not only a stylesheet. */
+	let usesCustomIndex = $state(false);
+
 	/** Absolute listen URL for the built-in player. */
 	const listenURL = $derived(`${window.location.origin}/stations/${encodeURIComponent(appRoute.id)}/listen`);
 
-	/** Frame address for a station that ships its own player page. */
-	const frameURL = $derived(`/stations/${encodeURIComponent(appRoute.id)}/player/`);
+	/**
+	 * Frame address for a station player document.
+	 * Dev frames the live player page. A custom index, and production, use the server document.
+	 */
+	const frameURL = $derived(
+		import.meta.env.DEV && !usesCustomIndex
+			? `/pages/station/player/index.html?station=${encodeURIComponent(appRoute.id)}`
+			: `/stations/${encodeURIComponent(appRoute.id)}/player/?player=document`,
+	);
 
 	/** Choose the built-in player or the station's own page. */
 	$effect(() => {
@@ -39,6 +50,7 @@
 					return;
 				}
 				const playerUI = body?.player_ui;
+				usesCustomIndex = Boolean(playerUI?.index_name);
 				framed = Boolean(playerUI?.index_name || playerUI?.stylesheet);
 				loading = false;
 			})
@@ -56,22 +68,43 @@
 </script>
 
 <div class="player-route" class:framed>
-	{#if loading}
-		<p>Loading player…</p>
-	{:else if framed}
-		<iframe title="Station player" src={frameURL}></iframe>
-	{:else}
-		<Player stationId={appRoute.id} endpoint={listenURL} />
-	{/if}
+	<Navbar />
+	<div class="stage" class:framed>
+		{#if loading}
+			<p>Loading player…</p>
+		{:else if framed}
+			<iframe title="Station player" src={frameURL}></iframe>
+		{:else}
+			<Player stationId={appRoute.id} endpoint={listenURL} />
+		{/if}
+	</div>
 </div>
 
 <style>
 	.player-route {
+		display: flex;
+		flex-direction: column;
+		width: 100%;
 		min-height: 100vh;
 	}
 
+	.stage {
+		display: grid;
+		flex: 1;
+		place-items: center;
+		width: 100%;
+		padding: 1.25rem 0 2rem;
+	}
+
 	.player-route.framed {
-		min-height: 100vh;
+		height: 100vh;
+		overflow: hidden;
+	}
+
+	.stage.framed {
+		display: flex;
+		min-height: 0;
+		padding: 0;
 	}
 
 	p {
@@ -83,8 +116,10 @@
 
 	iframe {
 		display: block;
+		flex: 1;
 		width: 100%;
-		height: 100vh;
+		height: 100%;
+		min-height: 0;
 		border: 0;
 	}
 </style>

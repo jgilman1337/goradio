@@ -1,7 +1,7 @@
 import { getContext, setContext } from "svelte";
 
 import { type PlayerState, emptyPlayerPresentation } from "@/components/player/types";
-import type { PlayerPresentation, PlayerSnapshot } from "@/core/player/types";
+import type { PlayerPresentation, PlayerSnapshot, PlayerStationEvent } from "@/core/player/types";
 
 const PLAYER_STORE_CONTEXT = Symbol("goradio-player-store");
 
@@ -46,6 +46,9 @@ export class PlayerStore {
 	/** Starts the displayed track position at 0:00 and lets it run. */
 	resetPlayhead: (() => void) | null = null;
 
+	/** Registers a callback for one station transition. */
+	on: ((event: PlayerStationEvent, callback: (snapshot: PlayerSnapshot) => void) => () => void) | null = $state(null);
+
 	/** Audio element owned by the playback runtime. */
 	audio = $state<HTMLAudioElement | undefined>(undefined);
 
@@ -82,6 +85,7 @@ export class PlayerStore {
 		this.applySnapshot = null;
 		this.holdPlayhead = null;
 		this.resetPlayhead = null;
+		this.on = null;
 	}
 }
 

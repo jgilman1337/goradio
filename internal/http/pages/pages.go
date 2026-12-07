@@ -43,19 +43,19 @@ func RegisterRoutes(router chi.Router) {
 // ServeHome writes the site shell.
 func ServeHome(writer http.ResponseWriter, request *http.Request) {
 	// The shell is a built document, not a directory index.
-	serveEmbedded(writer, request, shellFile, "", "")
+	serveEmbedded(writer, request, shellFile, "", "no-store")
 }
 
 // ServeStations writes the site shell for the public station list.
 func ServeStations(writer http.ResponseWriter, request *http.Request) {
 	// The station list page loads its data from the JSON listing.
-	serveEmbedded(writer, request, shellFile, "", "")
+	serveEmbedded(writer, request, shellFile, "", "no-store")
 }
 
 // ServeStationPage writes the site shell for one station.
 func ServeStationPage(writer http.ResponseWriter, request *http.Request) {
 	// The station page loads its manifest from the station info endpoint.
-	serveEmbedded(writer, request, shellFile, "", "")
+	serveEmbedded(writer, request, shellFile, "", "no-store")
 }
 
 // ServeServiceWorker writes the site worker.

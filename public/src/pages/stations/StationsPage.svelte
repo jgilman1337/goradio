@@ -2,6 +2,7 @@
 	import { onMount } from "svelte";
 
 	import SiteFrame from "@/components/site/SiteFrame.svelte";
+	import { artworkSource } from "@/core/player/utils";
 
 	/** Public fields used to render one station card. */
 	type StationSummary = {
@@ -10,7 +11,13 @@
 		description?: string;
 		genre?: string;
 		unlisted?: boolean;
+		artwork?: unknown;
 	};
+
+	/** Listener-facing label for one station row. */
+	function stationLabel(station: StationSummary) {
+		return station.display_name || station.id;
+	}
 
 	/** JSON body for GET /stations. */
 	type StationListResponse = {
@@ -86,15 +93,24 @@
 	{:else}
 		<ul>
 			{#each stations as station (station.id)}
+				{@const artworkURL = artworkSource(station.artwork)}
+				{@const label = stationLabel(station)}
 				<li>
 					<a class="card" href={`/stations/${encodeURIComponent(station.id)}`}>
-						<span class="name">{station.display_name || station.id}</span>
-						{#if station.genre}
-							<span class="genre">{station.genre}</span>
+						{#if artworkURL}
+							<img class="artwork" src={artworkURL} alt="" />
+						{:else}
+							<div class="artwork placeholder" aria-hidden="true">{label.slice(0, 1)}</div>
 						{/if}
-						{#if station.description}
-							<span class="description">{station.description}</span>
-						{/if}
+						<span class="details">
+							<span class="name">{label}</span>
+							{#if station.genre}
+								<span class="genre">{station.genre}</span>
+							{/if}
+							{#if station.description}
+								<span class="description">{station.description}</span>
+							{/if}
+						</span>
 					</a>
 				</li>
 			{/each}
@@ -127,13 +143,39 @@
 
 	.card {
 		display: flex;
-		flex-direction: column;
-		gap: 0.35rem;
-		padding: 1.15rem 1.25rem;
+		flex-direction: row;
+		align-items: center;
+		gap: 1rem;
+		padding: 1rem 1.15rem;
 		border-radius: 1.5rem;
 		background: var(--player-panel);
 		color: inherit;
 		text-decoration: none;
+	}
+
+	.artwork {
+		flex-shrink: 0;
+		width: 4rem;
+		height: 4rem;
+		border-radius: 0.85rem;
+		object-fit: cover;
+		background: color-mix(in srgb, var(--player-panel) 70%, var(--player-muted));
+	}
+
+	.placeholder {
+		display: grid;
+		place-items: center;
+		color: var(--player-muted);
+		font-size: 1.35rem;
+		font-weight: 700;
+		text-transform: uppercase;
+	}
+
+	.details {
+		display: flex;
+		flex-direction: column;
+		gap: 0.35rem;
+		min-width: 0;
 	}
 
 	.card:hover,

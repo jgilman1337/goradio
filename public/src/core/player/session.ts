@@ -1027,7 +1027,11 @@ export function initGoradioPlayer(options: PlayerOptions = {}): PlayerSession {
 		elements.endpoint ??
 		options.endpointElement ??
 		(typeof options.endpoint === "string"
-			? ({ addEventListener: () => {}, value: options.endpoint } as unknown as HTMLInputElement)
+			? ({
+					addEventListener: () => {},
+					removeEventListener: () => {},
+					value: options.endpoint,
+				} as unknown as HTMLInputElement)
 			: null)!;
 	const audioElement: HTMLAudioElement = elements.audio ?? options.audioElement!;
 	if (!endpoint) {

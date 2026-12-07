@@ -37,6 +37,11 @@ export default defineConfig(({ command }) => ({
 				target: "http://localhost:9999",
 				changeOrigin: true,
 			},
+			// The framed player document is Go's built page. Its scripts live under /static.
+			"/static": {
+				target: "http://localhost:9999",
+				changeOrigin: true,
+			},
 		},
 	},
 	build: {

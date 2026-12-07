@@ -36,6 +36,11 @@
 		}`,
 	);
 
+	/** Apply the title without svelte:head, so leaving the player cannot restore it over the next page. */
+	$effect(() => {
+		document.title = documentTitle;
+	});
+
 	/** Initialize once the audio element is bound; presentation arrives via callback. */
 	onMount(() => {
 		let cancelled = false;
@@ -85,21 +90,19 @@
 		playerStore.applySnapshot = (snapshot) => player.applySnapshot(snapshot);
 		playerStore.holdPlayhead = () => player.holdPlayhead();
 		playerStore.resetPlayhead = () => player.resetPlayhead();
+		playerStore.on = (event, callback) => player.on(event, callback);
 		player.start();
 
 		return () => {
 			playerStore.applySnapshot = null;
 			playerStore.holdPlayhead = null;
 			playerStore.resetPlayhead = null;
+			playerStore.on = null;
 			player.destroy();
 			playerStore.resetSession();
 		};
 	});
 </script>
-
-<svelte:head>
-	<title>{documentTitle}</title>
-</svelte:head>
 
 <!-- The component tree renders the snapshot; the session never writes these nodes. -->
 <section

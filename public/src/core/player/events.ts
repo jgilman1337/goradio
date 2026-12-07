@@ -89,7 +89,11 @@ export function bindPlayerEvents(handlers: PlayerEventHandlers): () => void {
 	// player session.
 	return () => {
 		// Remove each previously installed callback from its element.
+		// A stand-in node used when the page has no matching control is skipped.
 		for (const [element, event, callback] of bindings) {
+			if (typeof element?.removeEventListener !== "function") {
+				continue;
+			}
 			element.removeEventListener(event, callback);
 		}
 	};

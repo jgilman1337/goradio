@@ -39,11 +39,8 @@
 	/** This tab has already voted on the song now playing. */
 	const voted = $derived(votedEpoch !== null && votedEpoch === songEpoch);
 
-	/** True while a song change is being shown after a skip. */
+	/** True while a listener skip is being shown. */
 	let skipping = $state(false);
-
-	/** Last song epoch rendered, so a new epoch can be recognized as a skip. */
-	let seenEpoch: number | null = null;
 
 	/** Identifies the current skipping period so an older timer cannot end it. */
 	let skipGeneration = $state(0);
@@ -52,20 +49,19 @@
 	const label = $derived(voted ? "vote recorded" : `Skip ${votes}/${required}`);
 
 	/**
-	 * A new song epoch means the station skipped. Show that beside the button.
+	 * A listener skip holds the bar at 0:00 while Loading... is on screen.
+	 * Natural song changes do not.
 	 */
 	$effect(() => {
-		const epoch = songEpoch;
-		// Zero means the station snapshot has not arrived yet.
-		if (epoch === 0) {
+		const subscribe = playerStore.on;
+		if (!subscribe) {
 			return;
 		}
-		if (seenEpoch !== null && epoch !== seenEpoch) {
+		return subscribe("song_skip", () => {
 			skipping = true;
 			skipGeneration += 1;
 			playerStore.holdPlayhead?.();
-		}
-		seenEpoch = epoch;
+		});
 	});
 
 	/**

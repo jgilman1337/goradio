@@ -26,6 +26,9 @@ const (
 
 	// stationPlayerFilesPath is the URL prefix for every file in a station UI.
 	stationPlayerFilesPath = "/{id}/player/*"
+
+	// playerDocumentQuery selects the station player document instead of the site shell.
+	playerDocumentQuery = "document"
 )
 
 // ServePlayer serves the embedded global player page.
@@ -57,8 +60,8 @@ func (h *Handler) ServeStationPlayer(writer http.ResponseWriter, request *http.R
 		http.NotFound(writer, request)
 		return
 	}
-	// A top-level visit renders the site shell. The shell frames this same URL
-	// when the station ships its own player, and that frame load keeps the document.
+	// A top-level visit renders the site shell. The shell asks for the station
+	// player with ?player=document, including from a frame.
 	if wantsSiteShell(request) {
 		pages.ServeHome(writer, request)
 		return
@@ -229,10 +232,18 @@ func servePlayerFile(
 	http.ServeContent(writer, request, path, info.ModTime(), bytes.NewReader(content))
 }
 
+// wantsPlayerDocument reports whether the caller asked for the station player document.
+func wantsPlayerDocument(request *http.Request) bool {
+	return request != nil && request.URL.Query().Get("player") == playerDocumentQuery
+}
+
 // wantsSiteShell reports whether the browser is opening the player as a page.
-// A frame load of the same URL asks for the station player document instead.
+// A frame or explicit player document request keeps the station player.
 func wantsSiteShell(request *http.Request) bool {
-	return request != nil && request.Header.Get("Sec-Fetch-Dest") == "document"
+	if request == nil || wantsPlayerDocument(request) {
+		return false
+	}
+	return request.Header.Get("Sec-Fetch-Dest") == "document"
 }
 
 // validRelativePath reports whether path is safe to pass to a file server.

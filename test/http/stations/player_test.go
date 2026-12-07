@@ -72,6 +72,13 @@ func TestServeStationPlayerServesTheCompleteSite(t *testing.T) {
 			t.Fatalf("body missing site shell: %s", response.Body.String())
 		}
 	})
+	t.Run("serves the player document when the shell asks for it", func(t *testing.T) {
+		request := httptest.NewRequest(http.MethodGet, "/stations/"+stationID+"/player/?player=document", nil)
+		request.Header.Set("Sec-Fetch-Dest", "document")
+		response := httptest.NewRecorder()
+		router.ServeHTTP(response, request)
+		assertBody(t, response, http.StatusOK, "<html>player</html>")
+	})
 	t.Run("serves root files", func(t *testing.T) {
 		response := serveRequest(router, http.MethodGet, "/stations/"+stationID+"/player/footer.json")
 		assertBody(t, response, http.StatusOK, `{"message":"hello"}`)

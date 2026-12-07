@@ -75,9 +75,6 @@
 	/** Mounts, with the default listen stream first. */
 	const streams = $derived(streamRows(stationID, station?.audio_streams));
 
-	/** Listen URL used when a client omits ?stream=. */
-	const listenURL = $derived(streams.find((stream) => stream.isDefault)?.listenURL ?? listenURLFor(stationID, ""));
-
 	/** Web player for this station. */
 	const playerURL = `/stations/${encodeURIComponent(stationID)}/player/`;
 
@@ -278,10 +275,6 @@
 				<p class="actions">
 					<a class="button" href={playerURL}>Listen</a>
 				</p>
-				<p class="listen">
-					<span class="label">Listen link</span>
-					<a href={listenURL}>{listenURL}</a>
-				</p>
 			</div>
 		</article>
 
@@ -418,20 +411,6 @@
 		text-decoration: none;
 	}
 
-	.listen {
-		display: flex;
-		flex-direction: column;
-		gap: 0.2rem;
-		min-width: 0;
-		margin: 0.35rem 0 0;
-	}
-
-	.label {
-		color: var(--player-muted);
-		font-size: 0.8rem;
-	}
-
-	.listen a,
 	.stream-link {
 		overflow-wrap: anywhere;
 		font-size: 0.9rem;
