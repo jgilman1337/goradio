@@ -177,6 +177,8 @@ export function initGoradioPlayer(options: PlayerOptions = {}): PlayerSession {
 	let stationID: string | null = null;
 	let stationManifest: PlayerMetadata | null = null;
 	let stationPlaying: PlayerSnapshot | null = null;
+	/** Snapshot waiting until the heard audio catches the station song change. */
+	let pendingStationSongChange: PlayerSnapshot | null = null;
 	let displayPhase: "connecting" | "loading" | "reconnecting" | "click-to-play" | "ready" = "connecting";
 	let identityTitle = "Connecting…";
 	let mediaSessionActionsBound = false;
@@ -336,15 +338,25 @@ export function initGoradioPlayer(options: PlayerOptions = {}): PlayerSession {
 			return;
 		}
 		if (profile?.isOgg) {
-			// html5 Opus joins at decode time 0; offset the display clock
-			// to the station live edge from /playing.
-			audioSongStartTime = -(positionMS / 1000);
+			// Map the element timeline to the station position from /playing.
+			audioSongStartTime = audioElement.currentTime - positionMS / 1000;
 			beginDisplayClock();
+			applyJoinPositionLabels(positionMS);
 			return;
 		}
 		trackAnchorMS = positionMS;
 		trackClockStartedAt = 0;
 		beginDisplayClock();
+		applyJoinPositionLabels(positionMS);
+	};
+
+	/**
+	 * Paints the progress bar for a mid-song join before audible playback starts.
+	 */
+	const applyJoinPositionLabels = (positionMS: number) => {
+		elapsedLabel = formatTrackTime(positionMS / 1000);
+		progressRatio = trackDurationMS > 0 ? Math.min(1, positionMS / trackDurationMS) : 0;
+		syncPresentation();
 	};
 
 	/**
@@ -377,33 +389,61 @@ export function initGoradioPlayer(options: PlayerOptions = {}): PlayerSession {
 	};
 
 	/**
-	 * Applies a station snapshot to the queue and, when the song changed, now playing.
-	 * Skips, filler cuts, and natural advances all arrive as a new song epoch.
+	 * Returns the station snapshot now-playing UI should treat as live.
 	 */
-	const applyStationSnapshot = (snapshot: PlayerSnapshot) => {
-		const hadSong = stationPlaying != null;
-		const previousEpoch = metadataNumber(stationPlaying?.song_epoch);
+	const activeStationSnapshot = (): PlayerSnapshot | null => pendingStationSongChange ?? stationPlaying;
+
+	/**
+	 * Reports whether a song change should wait for the buffered audio boundary.
+	 */
+	const shouldDeferStationSongChange = (snapshot: PlayerSnapshot): boolean => {
+		if (startupHoldActive() || !speakersActive) {
+			return false;
+		}
+		updateServerSnapshot(snapshot);
+		return streamLagMS(audioElement) > OPUS_BOUNDARY_SLACK_MS;
+	};
+
+	/**
+	 * Drops a deferred station song change without applying it.
+	 */
+	const clearPendingStationSongChange = () => {
+		pendingStationSongChange = null;
+	};
+
+	/**
+	 * Pushes one song-change snapshot through presentation, queue, and callbacks.
+	 */
+	const commitStationSongChange = (snapshot: PlayerSnapshot, hadSong: boolean) => {
 		const nextEpoch = metadataNumber(snapshot.song_epoch);
-		const previousKey = playingSongKey(stationPlaying?.current);
 		const nextKey = playingSongKey(snapshot.current);
-		const songChanged = !hadSong || previousEpoch !== nextEpoch || previousKey !== nextKey;
+		const displayAlreadyOnSong = Boolean(nextKey) && nextKey === heardSongKey && nextKey === currentMetadataSongKey;
 
 		stationPlaying = snapshot;
 		if (streamSession) {
 			streamSession.snapshot = snapshot;
 		}
+		clearPendingStationSongChange();
 		renderPlayingQueue(snapshot);
 		updateServerSnapshot(snapshot);
 		notifyStationUpdate();
 		options.onSnapshot?.(snapshot);
 
-		if (!songChanged) {
+		// Drop a buffered boundary from the song that just ended.
+		pendingHeardMetadata = null;
+		if (nextEpoch !== null) {
+			clientSongEpoch = nextEpoch;
+		}
+		if (nextKey) {
+			heardSongKey = nextKey;
+			currentMetadataSongKey = nextKey;
+		}
+
+		if (displayAlreadyOnSong) {
 			syncPresentation();
 			return;
 		}
 
-		// Drop a buffered boundary from the song that just ended.
-		pendingHeardMetadata = null;
 		if (hadSong) {
 			// EOF and other station song changes start at 0:00 and keep moving.
 			// Parking the bar here left custom players stuck at the beginning,
@@ -414,13 +454,6 @@ export function initGoradioPlayer(options: PlayerOptions = {}): PlayerSession {
 			// A refresh is not a skip. Join the live position and start the bar now.
 			playheadHeld = false;
 			syncLiveJoinPosition(snapshot, streamProfileFromSnapshot(snapshot));
-		}
-		if (nextEpoch !== null) {
-			clientSongEpoch = nextEpoch;
-		}
-		if (nextKey) {
-			heardSongKey = nextKey;
-			currentMetadataSongKey = nextKey;
 		}
 		if (metadataArtworkURL) {
 			URL.revokeObjectURL(metadataArtworkURL);
@@ -465,16 +498,73 @@ export function initGoradioPlayer(options: PlayerOptions = {}): PlayerSession {
 	};
 
 	/**
+	 * Applies a deferred station song change once audio reaches the boundary.
+	 */
+	const maybeCommitPendingStationSongChange = () => {
+		if (!pendingStationSongChange) {
+			return;
+		}
+		const snapshot = pendingStationSongChange;
+		updateServerSnapshot(snapshot);
+		const lagMS = streamLagMS(audioElement);
+		const pendingKey = playingSongKey(snapshot.current);
+		const heardKey = currentMetadataSongKey || (lastHeardMetadata ? metadataSongKey(lastHeardMetadata) : "");
+		const heardCaughtUp = Boolean(pendingKey) && Boolean(heardKey) && pendingKey === heardKey;
+		if (lagMS > OPUS_BOUNDARY_SLACK_MS && !heardCaughtUp) {
+			return;
+		}
+		const hadSong = stationPlaying != null;
+		commitStationSongChange(snapshot, hadSong);
+	};
+
+	/**
+	 * Applies a station snapshot to the queue and, when the song changed, now playing.
+	 * Skips, filler cuts, and natural advances all arrive as a new song epoch.
+	 */
+	const applyStationSnapshot = (snapshot: PlayerSnapshot) => {
+		const hadSong = stationPlaying != null;
+		const previousEpoch = metadataNumber(stationPlaying?.song_epoch);
+		const nextEpoch = metadataNumber(snapshot.song_epoch);
+		const previousKey = playingSongKey(stationPlaying?.current);
+		const nextKey = playingSongKey(snapshot.current);
+		const songChanged = !hadSong || previousEpoch !== nextEpoch || previousKey !== nextKey;
+
+		if (!songChanged) {
+			stationPlaying = snapshot;
+			if (streamSession) {
+				streamSession.snapshot = snapshot;
+			}
+			renderPlayingQueue(snapshot);
+			updateServerSnapshot(snapshot);
+			notifyStationUpdate();
+			options.onSnapshot?.(snapshot);
+			syncPresentation();
+			return;
+		}
+
+		if (shouldDeferStationSongChange(snapshot)) {
+			pendingStationSongChange = snapshot;
+			if (streamSession) {
+				streamSession.snapshot = snapshot;
+			}
+			updateServerSnapshot(snapshot);
+			return;
+		}
+
+		clearPendingStationSongChange();
+		commitStationSongChange(snapshot, hadSong);
+	};
+
+	/**
 	 * Reports whether heard metadata still describes a song the station has already left.
 	 */
 	const heardMetadataLagsStation = (metadata: PlayerMetadata) => {
-		const stationMetadata = metadataFromPlayingSnapshot(stationPlaying);
-		if (!stationMetadata) {
+		const snapshot = activeStationSnapshot();
+		const song = snapshot?.current;
+		if (!song) {
 			return false;
 		}
-		const stationTitle = metadataTitle(stationMetadata);
-		const heardTitle = metadataTitle(metadata);
-		return Boolean(stationTitle) && Boolean(heardTitle) && heardTitle !== stationTitle;
+		return !metadataMatchesSong(song, metadata);
 	};
 
 	/**
@@ -565,7 +655,7 @@ export function initGoradioPlayer(options: PlayerOptions = {}): PlayerSession {
 			}
 			const snapshot = (await response.json()) as PlayerSnapshot;
 			const incomingEpoch = metadataNumber(snapshot.song_epoch);
-			const currentEpoch = metadataNumber(stationPlaying?.song_epoch);
+			const currentEpoch = metadataNumber(activeStationSnapshot()?.song_epoch);
 			if (
 				requestGeneration !== artworkRequestGeneration ||
 				(requestedSongKey && requestedSongKey !== currentMetadataSongKey) ||
@@ -855,10 +945,18 @@ export function initGoradioPlayer(options: PlayerOptions = {}): PlayerSession {
 			}
 			return false;
 		}
-		heardSongKey = songKey;
+		const joinSnapshot = streamSession?.snapshot ?? stationPlaying;
+		const joinKey = playingSongKey(joinSnapshot?.current);
+		const joiningCurrentSong = Boolean(songKey) && Boolean(joinKey) && songKey === joinKey;
 		if (durationMS !== null && durationMS > 0) {
 			trackDurationMS = durationMS;
 		}
+		if (joiningCurrentSong && joinSnapshot) {
+			heardSongKey = songKey;
+			syncLiveJoinPosition(joinSnapshot, streamProfileFromSnapshot(joinSnapshot));
+			return true;
+		}
+		heardSongKey = songKey;
 		// Skip and EOF both start the next song at 0:00. A carried POSITION is
 		// the previous playhead, not the start of this track.
 		resetPlayheadClock();
@@ -928,6 +1026,14 @@ export function initGoradioPlayer(options: PlayerOptions = {}): PlayerSession {
 		}
 		if (!lagsStation) {
 			renderNowPlaying(metadata);
+		}
+		if (
+			pendingStationSongChange &&
+			metadataMatchesSong(pendingStationSongChange.current, metadata)
+		) {
+			maybeCommitPendingStationSongChange();
+		} else if (songChanged) {
+			maybeCommitPendingStationSongChange();
 		}
 		onMetadataEnqueue();
 	};
@@ -1611,6 +1717,9 @@ export function initGoradioPlayer(options: PlayerOptions = {}): PlayerSession {
 					const end = audioElement.buffered.end(audioElement.buffered.length - 1);
 					audioElement.currentTime = Math.max(start, end - startupBufferSeconds);
 				}
+				if (streamSession?.snapshot) {
+					syncLiveJoinPosition(streamSession.snapshot, streamSession.profile);
+				}
 				audioElement.muted = false;
 				updateStartupHoldUI();
 				renderBootstrapDisplay();
@@ -1731,13 +1840,15 @@ export function initGoradioPlayer(options: PlayerOptions = {}): PlayerSession {
 		const bootstrapMetadataSongKey = currentMetadataSongKey;
 		const bootstrapSongEpoch = clientSongEpoch;
 		const bootstrapAudioSongStartTime = audioSongStartTime;
+		const bootstrapTrackAnchorMS = trackAnchorMS;
+		const bootstrapTrackClockStartedAt = trackClockStartedAt;
 		startupHoldPending = false;
 		startupHoldSince = 0;
 		audioElement.muted = false;
 		updateStartupHoldUI();
 		trackDurationMS = bootstrapDurationMS;
-		trackAnchorMS = 0;
-		trackClockStartedAt = 0;
+		trackAnchorMS = bootstrapTrackAnchorMS;
+		trackClockStartedAt = bootstrapTrackClockStartedAt;
 		speakersActive = false;
 		boundaryLagMS = 0;
 		pendingHeardMetadata = null;
@@ -1958,6 +2069,7 @@ export function initGoradioPlayer(options: PlayerOptions = {}): PlayerSession {
 				cancelConnectionRetry();
 				resetConnectionRetry();
 				cancelSongChangeHooks();
+				clearPendingStationSongChange();
 				artworkRequestGeneration++;
 				await stopIcecastMetadataPlayer();
 				displayedArtworkKey = "";
@@ -2059,6 +2171,7 @@ export function initGoradioPlayer(options: PlayerOptions = {}): PlayerSession {
 		}
 		maybeRebindEvents();
 		maybeCommitPendingOpusBoundary();
+		maybeCommitPendingStationSongChange();
 		updatePlaybackDisplay();
 		maybeInvokeBeforeSongChangeHook();
 		if (!startupHoldPending) {
@@ -2148,6 +2261,7 @@ export function initGoradioPlayer(options: PlayerOptions = {}): PlayerSession {
 			clearMediaSession();
 			stopPlayingSocket();
 			cancelSongChangeHooks();
+			clearPendingStationSongChange();
 			artworkRequestGeneration++;
 			started = false;
 			cancelConnectionRetry();

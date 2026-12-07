@@ -53,6 +53,9 @@ func TestLoadManifestAppliesDefaults(t *testing.T) {
 		t.Errorf("artwork dimensions = %dx%d, want 512x512",
 			manifest.Artwork.Width, manifest.Artwork.Height)
 	}
+	if manifest.PlayerUi != nil {
+		t.Error("player_ui should be nil when omitted from YAML")
+	}
 }
 
 // TestLoadManifestRejectsPlayerHTMLAndStylesheet verifies player UI modes are
@@ -76,6 +79,51 @@ func TestLoadManifestRejectsPlayerHTMLAndStylesheet(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "mutually exclusive") {
 		t.Fatalf("error = %q, want mutually exclusive error", err)
+	}
+}
+
+// TestLoadManifestShowNavFalseForPlayerStylesheet hides the bar for CSS-only player themes.
+func TestLoadManifestShowNavFalseForPlayerStylesheet(t *testing.T) {
+	manifest, err := station.LoadManifest(station.MapStructure{
+		"id":            "themed",
+		"root_data_dir": "/var/lib/goradio/themed",
+		"artwork":       map[string]any{},
+		"audio_stream": map[string]any{
+			"format": "MP3",
+		},
+		"player_ui": map[string]any{
+			"root_dir":   "/var/lib/goradio/themed/site",
+			"stylesheet": "theme.css",
+		},
+	})
+	if err != nil {
+		t.Fatalf("load manifest: %v", err)
+	}
+	if manifest.PlayerUi == nil || manifest.PlayerUi.ShowNav == nil || *manifest.PlayerUi.ShowNav {
+		t.Fatal("player_ui.show_nav = true, want false for player_ui.stylesheet")
+	}
+}
+
+// TestLoadManifestShowNavFalse keeps an explicit hide of the play page navbar.
+func TestLoadManifestShowNavFalse(t *testing.T) {
+	manifest, err := station.LoadManifest(station.MapStructure{
+		"id":            "hidden-nav",
+		"root_data_dir": "/var/lib/goradio/hidden-nav",
+		"artwork":       map[string]any{},
+		"audio_stream": map[string]any{
+			"format": "MP3",
+		},
+		"player_ui": map[string]any{
+			"root_dir":   "/var/lib/goradio/hidden-nav/site",
+			"index_name": "index.html",
+			"show_nav":   false,
+		},
+	})
+	if err != nil {
+		t.Fatalf("load manifest: %v", err)
+	}
+	if manifest.PlayerUi == nil || manifest.PlayerUi.ShowNav == nil || *manifest.PlayerUi.ShowNav {
+		t.Fatal("player_ui.show_nav = true, want false")
 	}
 }
 

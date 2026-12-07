@@ -147,7 +147,25 @@
 		onclick={vote}
 		aria-label={label}
 	>
-		{label}
+		{#if voted}
+			<svg class="skip-icon skip-icon-recorded" viewBox="0 0 24 24" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+				<circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2" />
+				<path
+					d="M8.5 12.2 10.8 14.5 15.8 9.5"
+					fill="none"
+					stroke="currentColor"
+					stroke-linecap="round"
+					stroke-linejoin="round"
+					stroke-width="2"
+				/>
+			</svg>
+		{:else}
+			<svg class="skip-icon" viewBox="0 0 24 24" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+				<path fill="currentColor" d="M6 18l8.5-6L6 6v12zm2-12v12l8.5-6L8 6z" />
+				<path fill="currentColor" d="M16 6h2v12h-2V6z" />
+			</svg>
+		{/if}
+		<span class="skip-label">{label}</span>
 	</button>
 	{#if skipping}
 		<span class="skipping">Loading...</span>
@@ -169,6 +187,9 @@
 	}
 
 	.skip {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.45rem;
 		border: 0;
 		border-radius: 999px;
 		padding: 0.4rem 0.9rem;
@@ -177,6 +198,21 @@
 		font: inherit;
 		font-size: 0.9rem;
 		cursor: pointer;
+	}
+
+	.skip-icon {
+		width: 1.1rem;
+		height: 1.1rem;
+		flex-shrink: 0;
+	}
+
+	.skip-icon-recorded {
+		color: var(--player-muted);
+		opacity: 0.85;
+	}
+
+	.skip-label {
+		line-height: 1;
 	}
 
 	.skip:hover:not(:disabled) {
@@ -189,8 +225,11 @@
 		opacity: 0.7;
 	}
 
-	.skip.voted {
-		background: var(--player-accent);
-		color: #111;
+	.skip.voted,
+	.skip.voted:disabled {
+		background: var(--player-track);
+		color: var(--player-muted);
+		cursor: not-allowed;
+		opacity: 1;
 	}
 </style>

@@ -2,12 +2,15 @@
 	import { appRoute } from "@/app/router.svelte";
 	import Player from "@/components/player/Player.svelte";
 	import Navbar from "@/components/site/Navbar.svelte";
+	import { showPlayNav } from "@/components/site/showNav";
 
-	/** Station info fields that choose the player document. */
+	/** Station info fields that choose the player document and its bar. */
 	type StationInfo = {
+		show_nav?: boolean;
 		player_ui?: {
 			index_name?: string;
 			stylesheet?: string;
+			show_nav?: boolean;
 		};
 	};
 
@@ -19,6 +22,18 @@
 
 	/** True when the station ships its own player HTML, not only a stylesheet. */
 	let usesCustomIndex = $state(false);
+
+	/** True when the station manifest shows the bar on the play page. */
+	let manifestShowNav = $state(true);
+
+	/**
+	 * Play page bar. The manifest opts in, and ?show_nav=false hides it.
+	 * Reading the route keeps the query in step with client navigation.
+	 */
+	const showNav = $derived.by(() => {
+		void appRoute.path;
+		return !loading && showPlayNav(manifestShowNav);
+	});
 
 	/** Absolute listen URL for the built-in player. */
 	const listenURL = $derived(`${window.location.origin}/stations/${encodeURIComponent(appRoute.id)}/listen`);
@@ -52,6 +67,7 @@
 				const playerUI = body?.player_ui;
 				usesCustomIndex = Boolean(playerUI?.index_name);
 				framed = Boolean(playerUI?.index_name || playerUI?.stylesheet);
+				manifestShowNav = body?.player_ui?.show_nav !== false;
 				loading = false;
 			})
 			.catch(() => {
@@ -68,7 +84,9 @@
 </script>
 
 <div class="player-route" class:framed>
-	<Navbar />
+	{#if showNav}
+		<Navbar />
+	{/if}
 	<div class="stage" class:framed>
 		{#if loading}
 			<p>Loading player…</p>

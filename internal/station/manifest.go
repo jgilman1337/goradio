@@ -90,6 +90,10 @@ type PlayerUi struct {
 	IndexName string `json:"index_name" yaml:"index_name" mapstructure:"index_name"`
 	// Stylesheet is an optional stylesheet layered over the embedded player.
 	Stylesheet string `json:"stylesheet,omitempty" yaml:"stylesheet" mapstructure:"stylesheet"`
+	// ShowNav reports whether the site shell shows its navbar on this station's
+	// play page. Nil picks a default from the player UI mode. False hides the
+	// bar. A visit with ?show_nav=false hides it too.
+	ShowNav *bool `json:"show_nav,omitempty" yaml:"show_nav" mapstructure:"show_nav"`
 }
 
 // Artwork is the artwork for the station. This struct also controls the songs' artwork.
@@ -376,6 +380,19 @@ func parseAutoSkipIdle(value any) (time.Duration, error) {
 	return span.Fixed, nil
 }
 
+// defaultShowNav reports whether the play page should include the site navbar
+// when the manifest omits show_nav.
+func defaultShowNav(manifest *Manifest) bool {
+	if manifest == nil || manifest.PlayerUi == nil {
+		return true
+	}
+	// A CSS theme or custom HTML page is meant to fill the viewport.
+	if manifest.PlayerUi.Stylesheet != "" || manifest.PlayerUi.IndexName != "" {
+		return false
+	}
+	return true
+}
+
 // applyDefaults applies the defaults to the manifest.
 func applyDefaults(manifest *Manifest) error {
 	// Apply the defaults for the manifest.
@@ -397,6 +414,12 @@ func applyDefaults(manifest *Manifest) error {
 		manifest.PlayerUi.Stylesheet == "" &&
 		manifest.PlayerUi.IndexName == "" {
 		manifest.PlayerUi.IndexName = "index.html"
+	}
+	// Show the site navbar on the builtin play page unless the station ships a
+	// full-page player skin or HTML that should own the viewport.
+	if manifest.PlayerUi != nil && manifest.PlayerUi.ShowNav == nil {
+		shown := defaultShowNav(manifest)
+		manifest.PlayerUi.ShowNav = &shown
 	}
 
 	// Apply the defaults for the queues.
