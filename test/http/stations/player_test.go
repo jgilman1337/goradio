@@ -60,6 +60,18 @@ func TestServeStationPlayerServesTheCompleteSite(t *testing.T) {
 		}
 		assertBody(t, response, http.StatusOK, "<html>player</html>")
 	})
+	t.Run("serves the site shell for a top-level visit", func(t *testing.T) {
+		request := httptest.NewRequest(http.MethodGet, "/stations/"+stationID+"/player/", nil)
+		request.Header.Set("Sec-Fetch-Dest", "document")
+		response := httptest.NewRecorder()
+		router.ServeHTTP(response, request)
+		if response.Code != http.StatusOK {
+			t.Fatalf("status = %d, want 200", response.Code)
+		}
+		if !strings.Contains(response.Body.String(), `id="app"`) {
+			t.Fatalf("body missing site shell: %s", response.Body.String())
+		}
+	})
 	t.Run("serves root files", func(t *testing.T) {
 		response := serveRequest(router, http.MethodGet, "/stations/"+stationID+"/player/footer.json")
 		assertBody(t, response, http.StatusOK, `{"message":"hello"}`)

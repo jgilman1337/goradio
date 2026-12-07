@@ -12,6 +12,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/jgilman1337/goradio/internal/http/middleware"
+	"github.com/jgilman1337/goradio/internal/http/pages"
 	stationmodel "github.com/jgilman1337/goradio/internal/station"
 	publicassets "github.com/jgilman1337/goradio/public"
 )
@@ -54,6 +55,12 @@ func (h *Handler) ServeStationPlayer(writer http.ResponseWriter, request *http.R
 	current, ok := h.store.Get(chi.URLParam(request, "id"))
 	if !ok || current.Manifest == nil {
 		http.NotFound(writer, request)
+		return
+	}
+	// A top-level visit renders the site shell. The shell frames this same URL
+	// when the station ships its own player, and that frame load keeps the document.
+	if wantsSiteShell(request) {
+		pages.ServeHome(writer, request)
 		return
 	}
 	if current.Manifest.PlayerUi == nil {
@@ -220,6 +227,12 @@ func servePlayerFile(
 		return
 	}
 	http.ServeContent(writer, request, path, info.ModTime(), bytes.NewReader(content))
+}
+
+// wantsSiteShell reports whether the browser is opening the player as a page.
+// A frame load of the same URL asks for the station player document instead.
+func wantsSiteShell(request *http.Request) bool {
+	return request != nil && request.Header.Get("Sec-Fetch-Dest") == "document"
 }
 
 // validRelativePath reports whether path is safe to pass to a file server.

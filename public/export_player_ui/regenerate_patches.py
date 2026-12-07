@@ -169,7 +169,7 @@ def transform_vite(text: str) -> str:
 	brace_depth = 0
 
 	for line in lines:
-		if 'root: command === "build"' in line:
+		if line.strip().startswith("root:"):
 			output.append('\troot: resolve(import.meta.dirname, "src"),\n')
 			continue
 		if 'base: command === "build" ? "/static/"' in line:

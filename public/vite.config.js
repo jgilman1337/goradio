@@ -4,7 +4,7 @@ import { svelte } from "@sveltejs/vite-plugin-svelte";
 import { defineConfig } from "vite";
 
 export default defineConfig(({ command }) => ({
-	root: command === "build" ? resolve(import.meta.dirname, "src") : import.meta.dirname,
+	root: resolve(import.meta.dirname, "src"),
 	base: command === "build" ? "/static/" : "/",
 	plugins: svelte({
 		configFile: resolve(import.meta.dirname, "svelte.config.js"),
@@ -14,6 +14,7 @@ export default defineConfig(({ command }) => ({
 			"@": resolve(import.meta.dirname, "src"),
 		},
 	},
+	publicDir: resolve(import.meta.dirname, "pwa"),
 	server: {
 		port: 5173,
 		strictPort: false,
@@ -23,6 +24,14 @@ export default defineConfig(({ command }) => ({
 				target: "http://localhost:9999",
 				changeOrigin: true,
 				ws: true,
+				// Top-level visits stay on this dev server. Frames, streams, and JSON stay on Go.
+				bypass(request) {
+					const dest = request.headers["sec-fetch-dest"];
+					const accept = request.headers.accept ?? "";
+					if (dest === "document" || (dest !== "iframe" && accept.includes("text/html"))) {
+						return "/index.html";
+					}
+				},
 			},
 			"/version": {
 				target: "http://localhost:9999",
@@ -35,9 +44,7 @@ export default defineConfig(({ command }) => ({
 		emptyOutDir: true,
 		rollupOptions: {
 			input: {
-				"pages/home/index": resolve(import.meta.dirname, "src/pages/home/index.html"),
-				"pages/stations/index": resolve(import.meta.dirname, "src/pages/stations/index.html"),
-				"pages/station/index": resolve(import.meta.dirname, "src/pages/station/index.html"),
+				shell: resolve(import.meta.dirname, "src/index.html"),
 				"pages/station/player/index": resolve(import.meta.dirname, "src/pages/station/player/index.html"),
 				"player-sdk": resolve(import.meta.dirname, "src/core/player/sdk-entry.ts"),
 			},

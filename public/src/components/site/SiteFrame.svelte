@@ -1,6 +1,8 @@
 <script lang="ts">
 	import type { Snippet } from "svelte";
 
+	import { appRoute } from "@/app/router.svelte";
+
 	let {
 		title,
 		children,
@@ -12,7 +14,7 @@
 	} = $props();
 
 	/** Pathname without a trailing slash, so nav state matches both forms. */
-	const here = window.location.pathname.replace(/\/$/, "") || "/";
+	const here = $derived(appRoute.path);
 </script>
 
 <svelte:head>
