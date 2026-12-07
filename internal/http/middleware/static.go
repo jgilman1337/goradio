@@ -61,16 +61,10 @@ func NewStaticHandler(logger *slog.Logger) *StaticHandler {
 		blacklist[entry] = struct{}{}
 	}
 
-	embeddedRoot, err := fs.Sub(publicassets.EmbeddedAssets, "dist")
-	if err != nil {
-		logger.Error("unable to open embedded public assets", "error", err)
-		embeddedRoot = publicassets.EmbeddedAssets
-	}
-
 	return &StaticHandler{
 		logger:        logger,
 		blacklist:     blacklist,
-		embeddedFiles: http.FS(embeddedRoot),
+		embeddedFiles: publicassets.ProductionFileSystem(),
 		userFiles:     http.Dir(DefaultStaticRoot),
 	}
 }
@@ -134,7 +128,7 @@ func (h *StaticHandler) filesFor(path string) http.FileSystem {
 		}
 	}
 
-	// Embedded files always win for matching paths, which prevents a user file
+	// The production build wins for matching paths, which prevents a user file
 	// from replacing the player JavaScript or bundled runtime dependencies.
 	if fileExists(h.embeddedFiles, path) {
 		return h.embeddedFiles

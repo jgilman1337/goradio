@@ -3,7 +3,7 @@
  * Stream, player, and API requests are left to the browser.
  */
 
-const CACHE = "goradio-shell-v3";
+const CACHE = "goradio-shell-v4";
 
 /**
  * Reports whether the URL is the station player entry, not a file beneath it.

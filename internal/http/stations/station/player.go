@@ -33,15 +33,13 @@ const (
 
 // ServePlayer serves the embedded global player page.
 func ServePlayer(writer http.ResponseWriter, request *http.Request) {
-	// Open the embedded production build.
-	embeddedRoot, err := fs.Sub(publicassets.EmbeddedAssets, "dist")
-	if err != nil {
-		http.NotFound(writer, request)
-		return
-	}
-
-	// Serve the embedded player entrypoint.
-	servePlayerFile(writer, request, http.FS(embeddedRoot), "pages/station/player/index.html")
+	// Serve the built player entrypoint from disk or the compile-time embed.
+	servePlayerFile(
+		writer,
+		request,
+		publicassets.ProductionFileSystem(),
+		"pages/station/player/index.html",
+	)
 }
 
 // ServeStationPlayer serves a station's configured player entrypoint.
@@ -127,13 +125,8 @@ func (h *Handler) serveStationPlayerStylesheet(
 		return
 	}
 
-	// Open the embedded default player entrypoint.
-	embeddedRoot, err := fs.Sub(publicassets.EmbeddedAssets, "dist")
-	if err != nil {
-		http.NotFound(writer, request)
-		return
-	}
-	index, err := embeddedRoot.Open("pages/station/player/index.html")
+	// Open the default player entrypoint from disk or the compile-time embed.
+	index, err := publicassets.ProductionFileSystem().Open("/pages/station/player/index.html")
 	if err != nil {
 		http.NotFound(writer, request)
 		return

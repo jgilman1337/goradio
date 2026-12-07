@@ -4,7 +4,6 @@ package pages
 import (
 	"bytes"
 	"io"
-	"io/fs"
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
@@ -21,14 +20,20 @@ const (
 	// ManifestPath is the installable web app manifest.
 	ManifestPath = "/manifest.webmanifest"
 
+	// FaviconPath is the default browser icon request at the site root.
+	FaviconPath = "/favicon.ico"
+
 	// shellFile is the single document for the about, station list, and station pages.
 	shellFile = "index.html"
 
-	// serviceWorkerFile is the embedded worker script.
+	// serviceWorkerFile is the installable app worker at the dist root.
 	serviceWorkerFile = "sw.js"
 
-	// manifestFile is the embedded web app manifest.
+	// manifestFile is the installable app manifest at the dist root.
 	manifestFile = "manifest.webmanifest"
+
+	// faviconFile is the default site icon at the dist root.
+	faviconFile = "favicon.ico"
 )
 
 // RegisterRoutes registers the site shell and its installable app files.
@@ -38,6 +43,7 @@ func RegisterRoutes(router chi.Router) {
 	// The worker must live at the site root so its scope covers the shell.
 	router.Get(ServiceWorkerPath, ServeServiceWorker)
 	router.Get(ManifestPath, ServeWebManifest)
+	router.Get(FaviconPath, ServeFavicon)
 }
 
 // ServeHome writes the site shell.
@@ -69,19 +75,17 @@ func ServeWebManifest(writer http.ResponseWriter, request *http.Request) {
 	serveEmbedded(writer, request, manifestFile, "application/manifest+json; charset=utf-8", "no-cache")
 }
 
+// ServeFavicon writes the site icon for default browser requests.
+func ServeFavicon(writer http.ResponseWriter, request *http.Request) {
+	serveEmbedded(writer, request, faviconFile, "image/x-icon", "public, max-age=86400")
+}
+
 // serveEmbedded writes one file from the production frontend build.
 // contentType and cacheControl replace the values ServeContent would choose
 // when they are not empty.
 func serveEmbedded(writer http.ResponseWriter, request *http.Request, path string, contentType string, cacheControl string) {
-	// Open the embedded production build.
-	embeddedRoot, err := fs.Sub(publicassets.EmbeddedAssets, "dist")
-	if err != nil {
-		http.NotFound(writer, request)
-		return
-	}
-
-	// Open the requested document.
-	file, err := embeddedRoot.Open(path)
+	// Open the requested document from disk or the compile-time embed.
+	file, err := publicassets.ProductionFileSystem().Open("/" + path)
 	if err != nil {
 		http.NotFound(writer, request)
 		return

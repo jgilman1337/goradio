@@ -6,6 +6,9 @@
 	/** Server version from GET /version, when the request succeeds. */
 	let version = $state("");
 
+	/** Site logo from the PWA public folder (dev: `/icons/…`, production: `/static/icons/…`). */
+	const logoSrc = `${import.meta.env.BASE_URL}icons/logo-128.png`;
+
 	/** Load the running server version for the page footer. */
 	onMount(() => {
 		let cancelled = false;
@@ -26,7 +29,13 @@
 </script>
 
 <SiteFrame title="goradio">
-	<h1>A radio server you run yourself</h1>
+	<header class="hero">
+		<div class="hero-brand">
+			<img class="hero-logo" src={logoSrc} width="128" height="128" alt="" />
+			<h1>goradio</h1>
+		</div>
+		<h3 class="tagline">A radio server you run yourself</h3>
+	</header>
 	<p class="lede">
 		goradio plays each station as one continuous stream. Listeners use the web player in a browser, or any client
 		that can open an Icecast-style stream.
@@ -71,11 +80,40 @@
 </SiteFrame>
 
 <style>
-	h1 {
-		margin: 0 0 0.75rem;
-		font-size: 1.85rem;
+	.hero {
+		display: flex;
+		flex-direction: column;
+		align-items: flex-start;
+		gap: 0.75rem;
+		margin-bottom: 0.75rem;
+	}
+
+	.hero-brand {
+		display: flex;
+		align-items: center;
+		gap: 1rem;
+	}
+
+	.hero-logo {
+		width: clamp(7rem, 20vw, 9rem);
+		height: clamp(7rem, 20vw, 9rem);
+		flex-shrink: 0;
+		object-fit: contain;
+	}
+
+	.hero-brand h1 {
+		margin: 0;
+		font-size: clamp(1.85rem, 6vw, 2.35rem);
 		font-weight: 700;
-		line-height: 1.2;
+		line-height: 1;
+	}
+
+	h3.tagline {
+		margin: 0;
+		color: var(--player-muted);
+		font-size: 1.2rem;
+		font-weight: 600;
+		line-height: 1.3;
 	}
 
 	h2 {

@@ -24,8 +24,8 @@ else
 	MKDIR := mkdir -p $(BIN_DIR)
 endif
 
-# Builds both the frontend and Go project. The server embeds the frontend
-# assets, so the frontend must be built before the Go binary.
+# Builds both the frontend and Go project. The binary embeds the frontend as a
+# fallback; a running server also reads public/dist/ from disk when present.
 .PHONY: build
 build: build-frontend build-backend
 

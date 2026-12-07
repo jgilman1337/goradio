@@ -27,10 +27,19 @@
 
 	/** Station and Listen apply only on a station about or listen page. */
 	const stationNavEnabled = $derived(route.name === "station" || route.name === "player");
+
+	/**
+	 * Navbar logo from the PWA public folder.
+	 * Dev serves publicDir at `/`; production serves the same files under `/static/`.
+	 */
+	const logoSrc = `${import.meta.env.BASE_URL}icons/logo-128.png`;
 </script>
 
 <header class="bar">
-	<a class="brand" href="/">goradio</a>
+	<a class="brand" href="/">
+		<img class="brand-logo" src={logoSrc} width="128" height="128" alt="" />
+		<span class="brand-text">goradio</span>
+	</a>
 	<nav aria-label="Site">
 		<a href="/" aria-current={route.path === "/" ? "page" : undefined}>About</a>
 		<a href="/stations" aria-current={route.path === "/stations" ? "page" : undefined}>Stations</a>
@@ -63,10 +72,24 @@
 	}
 
 	.brand {
+		display: flex;
+		align-items: center;
+		gap: 0.6rem;
 		color: var(--player-text);
 		font-size: 1.15rem;
 		font-weight: 700;
 		text-decoration: none;
+	}
+
+	.brand-logo {
+		width: 2rem;
+		height: 2rem;
+		flex-shrink: 0;
+		object-fit: contain;
+	}
+
+	.brand-text {
+		line-height: 1;
 	}
 
 	nav {

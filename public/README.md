@@ -24,7 +24,9 @@ From the repo root, `make build-frontend` does the same. Output lands in
 Keep the entire `assets/` folder together. `index.js` loads the hashed chunks
 by relative path. Copying only `index.js` will break playback.
 
-The Go server embeds this dist and serves it under `/static/`.
+The Go server serves this dist under `/static/`. When `public/dist/` exists on
+disk (for example after `bun run build`), the running server uses those files
+without recompiling Go. Release binaries still embed `dist/` as a fallback.
 
 ## 1. Drop-in custom element
 
