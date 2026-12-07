@@ -88,11 +88,12 @@ func (h *Handler) ServePlayingWS(w http.ResponseWriter, r *http.Request) {
 	})
 
 	// Subscribe after upgrade so a failed handshake does not leave a hub entry.
-	updates, unsub := current.SubscribePlaying()
+	updates, takeEvents, unsub := current.SubscribePlaying()
 	defer unsub()
 
 	// Send the same payload GET /playing would, so the UI can render immediately.
-	if err := writePlaying(conn, current, streamName); err != nil {
+	// The connect frame has no event name; hooks fire only for later transitions.
+	if err := writePlaying(conn, current, streamName, ""); err != nil {
 		// The client left before the first snapshot; skip the write loop.
 		return
 	}
@@ -144,7 +145,8 @@ func (h *Handler) ServePlayingWS(w http.ResponseWriter, r *http.Request) {
 		case kind := <-incoming:
 			if kind == wsVoteSkip {
 				// The vote already updated the station. Push the tally now.
-				if err := writePlaying(conn, current, streamName); err != nil {
+				// The typed station event is delivered on the updates channel.
+				if err := writePlaying(conn, current, streamName, ""); err != nil {
 					return
 				}
 				continue
@@ -155,8 +157,9 @@ func (h *Handler) ServePlayingWS(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 			// Speaker-side EOF: reply with the clock as it is now, not the
-			// snapshot from when the previous encode started.
-			if err := writePlaying(conn, current, streamName); err != nil {
+			// snapshot from when the previous encode started. This refresh
+			// has no event name, so clients do not treat it as a new hook.
+			if err := writePlaying(conn, current, streamName, ""); err != nil {
 				// Write failed; the socket is gone.
 				return
 			}
@@ -165,10 +168,12 @@ func (h *Handler) ServePlayingWS(w http.ResponseWriter, r *http.Request) {
 			if !ok {
 				return
 			}
-			// Push a fresh snapshot on song/pause/resume/queue change.
-			if err := writePlaying(conn, current, streamName); err != nil {
-				// Write failed; the socket is gone.
-				return
+			// One wakeup can carry several distinct station events.
+			for _, event := range takeEvents() {
+				if err := writePlaying(conn, current, streamName, event); err != nil {
+					// Write failed; the socket is gone.
+					return
+				}
 			}
 		case <-ticker.C:
 			// Keepalive; a failed ping means the client is gone.
@@ -181,7 +186,9 @@ func (h *Handler) ServePlayingWS(w http.ResponseWriter, r *http.Request) {
 }
 
 // writePlaying encodes the current now-playing snapshot as a JSON text frame.
-func writePlaying(conn *websocket.Conn, current *station.Station, streamName string) error {
+func writePlaying(conn *websocket.Conn, current *station.Station, streamName string, event station.PlayingEvent) error {
 	_ = conn.SetWriteDeadline(time.Now().Add(wsWriteTimeout))
-	return conn.WriteJSON(NewPlayingResponse(current))
+	payload := NewPlayingResponse(current)
+	payload.Event = string(event)
+	return conn.WriteJSON(payload)
 }

@@ -24,7 +24,7 @@ func (s *Station) runPluginFiller(logger *slog.Logger) {
 				logger.Error("failed to load filler", "error", err)
 			} else if err == nil {
 				// Filler landed in the next queue. Push it to open players.
-				s.NotifyPlaying()
+				s.NotifyPlayingEvent(PlayingEventQueueUpdate)
 			}
 		}
 
@@ -51,7 +51,7 @@ func (s *Station) pullReadyPlugins(logger *slog.Logger) {
 		// A library song already on the playhead is only a bridge. Drop it
 		// as soon as a plugin item is queued so listeners hear that item.
 		s.skipPlayingFiller(logger)
-		s.NotifyPlaying()
+		s.NotifyPlayingEvent(PlayingEventQueueUpdate)
 	}
 }
 
@@ -81,7 +81,9 @@ func (s *Station) skipPlayingFiller(logger *slog.Logger) bool {
 	if next == nil || !next.Plugin {
 		return false
 	}
+	s.armSongEvent(PlayingEventSongSkip)
 	if err := s.Queue.Play(s.Playhead); err != nil {
+		s.disarmSongEvent()
 		logger.Error("failed to skip filler", "error", err)
 		return false
 	}

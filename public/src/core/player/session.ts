@@ -15,22 +15,24 @@ import {
 } from "./consts";
 import { bindPlayerEvents } from "./events";
 import { cancelTimeout, scheduleAnimationFrame, scheduleTimeout, startAnimationLoop } from "./timers";
-import type {
-	PlayerMetadata,
-	PlayerOptions,
-	PlayerPlaybackState,
-	PlayerPresentation,
-	PlayerQueueItem,
-	PlayerSession,
-	PlayerSnapshot,
-	PlayerSong,
-	PlayerSongChangeCallback,
-	PlayerSongChangeEvent,
-	PlayerSongChangeRegistration,
-	PlayerStreamMetadataRow,
-	PlayerStreamProfile,
-	PlayerStreamSession,
-	ServerSnapshot,
+import {
+	type PlayerMetadata,
+	type PlayerOptions,
+	type PlayerPlaybackState,
+	type PlayerPresentation,
+	type PlayerQueueItem,
+	type PlayerSession,
+	type PlayerSnapshot,
+	type PlayerSong,
+	type PlayerSongChangeCallback,
+	type PlayerSongChangeEvent,
+	type PlayerSongChangeRegistration,
+	type PlayerStationEvent,
+	type PlayerStreamMetadataRow,
+	type PlayerStreamProfile,
+	type PlayerStreamSession,
+	type ServerSnapshot,
+	isPlayerStationEvent,
 } from "./types";
 import {
 	artworkSource,
@@ -1118,6 +1120,35 @@ export function initGoradioPlayer(options: PlayerOptions = {}): PlayerSession {
 	let boundEventCover: Element | null = null;
 	let playingSocket: WebSocket | null = null;
 	let playingSocketRetry = 0;
+	const stationEventHandlers = new Map<PlayerStationEvent, Set<(snapshot: PlayerSnapshot) => void>>();
+
+	/**
+	 * Calls every callback registered for a named station transition.
+	 */
+	const emitStationEvent = (event: PlayerStationEvent, snapshot: PlayerSnapshot) => {
+		const handlers = stationEventHandlers.get(event);
+		if (!handlers) {
+			return;
+		}
+		for (const callback of [...handlers]) {
+			callback(snapshot);
+		}
+	};
+
+	/**
+	 * Registers a callback for one station transition.
+	 */
+	const onStationEvent = (event: PlayerStationEvent, callback: (snapshot: PlayerSnapshot) => void) => {
+		let handlers = stationEventHandlers.get(event);
+		if (!handlers) {
+			handlers = new Set();
+			stationEventHandlers.set(event, handlers);
+		}
+		handlers.add(callback);
+		return () => {
+			handlers.delete(callback);
+		};
+	};
 
 	/**
 	 * Opens the now-playing websocket so a song change updates the UI immediately.
@@ -1135,10 +1166,16 @@ export function initGoradioPlayer(options: PlayerOptions = {}): PlayerSession {
 		const socket = new WebSocket(url);
 		playingSocket = socket;
 		socket.addEventListener("message", (event) => {
+			let snapshot: PlayerSnapshot;
 			try {
-				applyStationSnapshot(JSON.parse(String(event.data)) as PlayerSnapshot);
+				snapshot = JSON.parse(String(event.data)) as PlayerSnapshot;
 			} catch {
 				// Ignore non-JSON frames.
+				return;
+			}
+			applyStationSnapshot(snapshot);
+			if (isPlayerStationEvent(snapshot.event)) {
+				emitStationEvent(snapshot.event, snapshot);
 			}
 		});
 		socket.addEventListener("close", () => {
@@ -2069,6 +2106,7 @@ export function initGoradioPlayer(options: PlayerOptions = {}): PlayerSession {
 			registerSongChangeCallback(songChangeRegistry, callback, delayMS),
 		onAfterSongChange: (callback: PlayerSongChangeCallback, delayMS = 0) =>
 			registerSongChangeCallback(afterSongChangeRegistry, callback, delayMS),
+		on: onStationEvent,
 		applySnapshot: (snapshot: PlayerSnapshot) => {
 			applyStationSnapshot(snapshot);
 		},
@@ -2102,6 +2140,7 @@ export function initGoradioPlayer(options: PlayerOptions = {}): PlayerSession {
 				return;
 			}
 			destroyed = true;
+			stationEventHandlers.clear();
 			clearMediaSession();
 			stopPlayingSocket();
 			cancelSongChangeHooks();

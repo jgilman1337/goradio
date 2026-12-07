@@ -33,6 +33,9 @@ var serverStartedAt = time.Now()
 type PlayingResponse struct {
 	// StationID is the station this snapshot belongs to.
 	StationID string `json:"station_id"`
+	// Event is why a websocket client received this snapshot.
+	// Empty on the connect frame and on caught_up replies, which only hydrate state.
+	Event string `json:"event,omitempty"`
 	// ServerTime is when this snapshot was taken on the station clock, in UTC.
 	ServerTime time.Time `json:"server_time"`
 	// ServerUptime is the server process uptime at snapshot time, in milliseconds.

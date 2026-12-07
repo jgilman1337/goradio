@@ -5,6 +5,7 @@ import type {
 	PlayerPresentation,
 	PlayerSession,
 	PlayerSnapshot,
+	PlayerStationEvent,
 	PlayerUpdate,
 } from "./types";
 
@@ -44,6 +45,12 @@ export interface GoradioPlayerInstance {
 
 	/** Starts the displayed track position at 0:00 and lets it run. */
 	resetPlayhead(): void;
+
+	/**
+	 * Registers a callback for one station transition.
+	 * The snapshot is already applied. The returned function removes the callback.
+	 */
+	on(event: PlayerStationEvent, callback: (snapshot: PlayerSnapshot) => void): () => void;
 
 	/** Binds presentation elements and begins stream playback. */
 	start(): void;
@@ -111,6 +118,14 @@ export class GoradioPlayer implements GoradioPlayerInstance {
 	/** Starts the displayed track position at 0:00 and lets it run. */
 	resetPlayhead(): void {
 		this.session.resetPlayhead();
+	}
+
+	/**
+	 * Registers a callback for one station transition.
+	 * The snapshot is already applied. The returned function removes the callback.
+	 */
+	on(event: PlayerStationEvent, callback: (snapshot: PlayerSnapshot) => void): () => void {
+		return this.session.on(event, callback);
 	}
 
 	/** Binds presentation elements and begins stream playback. */

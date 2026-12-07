@@ -327,7 +327,7 @@ func (s *Station) finishCurrentSong(source io.Closer, fromPath string) {
 	if source != nil {
 		source.Close()
 	}
-	s.advanceAfterSong(fromPath)
+	s.advanceAfterSong(fromPath, PlayingEventSongEOF)
 }
 
 // skipUnplayable marks the current song failed and tries to move to the next.
@@ -351,13 +351,15 @@ func (s *Station) skipUnplayable(source io.Closer, reason error, fromPath string
 	} else {
 		logger.Warn("song failed to play", "error", reason)
 	}
-	if !s.advanceAfterSong(fromPath) {
+	if !s.advanceAfterSong(fromPath, PlayingEventSongUnplayable) {
 		time.Sleep(streamPollInterval)
 	}
 }
 
 // advanceAfterSong moves the queue after encode end or a skip.
-func (s *Station) advanceAfterSong(fromPath string) bool {
+// event is the listener hook for the rewind. It is discarded when the
+// playhead does not actually start a new song.
+func (s *Station) advanceAfterSong(fromPath string, event PlayingEvent) bool {
 	s.advanceMu.Lock()
 	defer s.advanceMu.Unlock()
 
@@ -368,12 +370,22 @@ func (s *Station) advanceAfterSong(fromPath string) bool {
 			return true
 		}
 	}
+	before := uint64(0)
+	if s.Playhead != nil {
+		before = s.Playhead.Snapshot().SongEpoch
+	}
+	s.armSongEvent(event)
 	advanced, err := s.Queue.AdvanceAtSongEnd(s.Playhead)
+	rewound := s.Playhead != nil && s.Playhead.Snapshot().SongEpoch != before
+	if !rewound {
+		// The armed reason belongs to a rewind that did not happen.
+		s.disarmSongEvent()
+	}
 	if errors.Is(err, queue.ErrNoNextSong) {
 		if retireErr := s.Queue.RetireCurrentToPrev(); retireErr != nil {
 			logger.Error("failed to move song to previous queue", "error", retireErr)
 		}
-		s.NotifyPlaying()
+		s.NotifyPlayingEvent(PlayingEventPlaybackStop)
 		s.NotifyFillNext()
 		return false
 	}

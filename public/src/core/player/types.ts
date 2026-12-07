@@ -99,6 +99,9 @@ export interface PlayerSnapshot {
 	/** Current song epoch. */
 	song_epoch?: number | string;
 
+	/** Why this websocket snapshot was pushed. Empty on hydration frames. */
+	event?: string;
+
 	/** Listeners who have voted to skip the current song. */
 	vote_skips?: number;
 
@@ -291,6 +294,33 @@ export interface PlayerUpdate {
 }
 
 /**
+ * Station transitions a custom player can subscribe to.
+ * The session applies the snapshot before calling the hook.
+ */
+export const playerStationEvents = [
+	"playback_start",
+	"playback_stop",
+	"pause",
+	"unpause",
+	"song_eof",
+	"song_skip",
+	"song_idle_skip",
+	"song_unplayable",
+	"queue_update",
+	"vote_update",
+] as const;
+
+/** One named station transition delivered by the player SDK. */
+export type PlayerStationEvent = (typeof playerStationEvents)[number];
+
+/**
+ * Reports whether a websocket snapshot field is a station hook name.
+ */
+export function isPlayerStationEvent(value: unknown): value is PlayerStationEvent {
+	return typeof value === "string" && (playerStationEvents as readonly string[]).includes(value);
+}
+
+/**
  * Public operations exposed by an initialized playback session.
  */
 export interface PlayerSession {
@@ -323,6 +353,12 @@ export interface PlayerSession {
 
 	/** Registers a callback after each song change. */
 	onAfterSongChange: (callback: PlayerSongChangeCallback, delayMS?: number) => () => void;
+
+	/**
+	 * Registers a callback for one station transition.
+	 * The snapshot is already applied. The returned function removes the callback.
+	 */
+	on: (event: PlayerStationEvent, callback: (snapshot: PlayerSnapshot) => void) => () => void;
 
 	/** Binds presentation elements and begins stream playback. */
 	start: () => void;

@@ -85,12 +85,12 @@ func (s *Station) VoteSkip(voter string) (VoteSkipStatus, error) {
 		Skipped:   false,
 	}
 	if !shouldSkip {
-		s.NotifyPlaying()
+		s.NotifyPlayingEvent(PlayingEventVoteUpdate)
 		return status, nil
 	}
 
 	before := epoch
-	s.advanceAfterSong("")
+	s.advanceAfterSong("", PlayingEventSongSkip)
 	advanced := !s.Queue.HasCurrentSong()
 	if s.Playhead != nil && s.Playhead.Snapshot().SongEpoch != before {
 		advanced = true
@@ -102,11 +102,10 @@ func (s *Station) VoteSkip(voter string) (VoteSkipStatus, error) {
 			s.voteSkipped = false
 		}
 		s.voteMu.Unlock()
-		s.NotifyPlaying()
+		s.NotifyPlayingEvent(PlayingEventVoteUpdate)
 		return status, nil
 	}
 	status.Skipped = true
-	s.NotifyPlaying()
 	return status, nil
 }
 

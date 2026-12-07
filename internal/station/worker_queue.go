@@ -147,7 +147,7 @@ func (s *Station) runQueueFiller() {
 				}
 				continue
 			}
-			s.NotifyPlaying()
+			s.NotifyPlayingEvent(PlayingEventQueueUpdate)
 		}
 
 		select {

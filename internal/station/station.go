@@ -51,6 +51,15 @@ type Station struct {
 	// playing fans out now-playing wakeups to websocket subscribers.
 	playing *playingHub
 
+	// songEventMu guards songEvent and songStarted.
+	songEventMu sync.Mutex
+
+	// songEvent is the reason for the rewind currently in progress.
+	songEvent PlayingEvent
+
+	// songStarted is true after the playhead has loaded its first song.
+	songStarted bool
+
 	// startOnce ensures Start launches workers only once.
 	startOnce sync.Once
 

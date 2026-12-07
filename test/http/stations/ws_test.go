@@ -88,6 +88,9 @@ func TestServePlayingWSPushesSnapshotAndUpdates(t *testing.T) {
 	if second.SongEpoch <= first.SongEpoch {
 		t.Fatalf("song_epoch = %d, want > %d after Rewind", second.SongEpoch, first.SongEpoch)
 	}
+	if second.Event != string(station.PlayingEventSongEOF) {
+		t.Fatalf("event = %q, want %q", second.Event, station.PlayingEventSongEOF)
+	}
 }
 
 // TestServePlayingWSDoesNotRegisterListener keeps websocket clients off the audio listener count.
@@ -128,7 +131,7 @@ func TestServePlayingWSDoesNotRegisterListener(t *testing.T) {
 // TestSubscribePlayingCoalescesNotifications drops extra wakeups while one is unread.
 func TestSubscribePlayingCoalescesNotifications(t *testing.T) {
 	current := station.NewStationBuilderWithID("playing-hub-test").Build()
-	ch, unsub := current.SubscribePlaying()
+	ch, _, unsub := current.SubscribePlaying()
 	t.Cleanup(unsub)
 
 	current.NotifyPlaying()
@@ -144,6 +147,27 @@ func TestSubscribePlayingCoalescesNotifications(t *testing.T) {
 	case <-ch:
 		t.Fatal("extra wakeup was not coalesced")
 	case <-time.After(50 * time.Millisecond):
+	}
+}
+
+// TestNotifyPlayingEventKeepsDistinctReasons queues different events behind one wakeup.
+func TestNotifyPlayingEventKeepsDistinctReasons(t *testing.T) {
+	current := station.NewStationBuilderWithID("playing-hub-events").Build()
+	ch, take, unsub := current.SubscribePlaying()
+	t.Cleanup(unsub)
+
+	current.NotifyPlayingEvent(station.PlayingEventPause)
+	current.NotifyPlayingEvent(station.PlayingEventQueueUpdate)
+	current.NotifyPlayingEvent(station.PlayingEventQueueUpdate)
+
+	select {
+	case <-ch:
+	case <-time.After(time.Second):
+		t.Fatal("expected a wakeup")
+	}
+	got := take()
+	if len(got) != 2 || got[0] != station.PlayingEventPause || got[1] != station.PlayingEventQueueUpdate {
+		t.Fatalf("events = %v, want pause then one queue_update", got)
 	}
 }
 

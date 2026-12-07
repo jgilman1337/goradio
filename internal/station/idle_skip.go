@@ -30,7 +30,7 @@ func (s *Station) skipSongAfterIdle() bool {
 		)
 	}
 	before := s.Playhead.Snapshot().SongEpoch
-	advanced := s.advanceAfterSong(from)
+	advanced := s.advanceAfterSong(from, PlayingEventSongIdleSkip)
 	// Rewind bumps the epoch even when the filler could not replace the next slot.
 	if s.Playhead.Snapshot().SongEpoch != before {
 		advanced = true

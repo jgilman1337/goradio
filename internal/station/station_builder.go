@@ -107,19 +107,19 @@ func (b *StationBuilder) Build() *Station {
 	onResume := config.OnResume
 	onSong := config.OnSong
 	config.OnPause = func(position time.Duration) {
-		current.NotifyPlaying()
+		current.NotifyPlayingEvent(PlayingEventPause)
 		if onPause != nil {
 			onPause(position)
 		}
 	}
 	config.OnResume = func(position time.Duration) {
-		current.NotifyPlaying()
+		current.NotifyPlayingEvent(PlayingEventUnpause)
 		if onResume != nil {
 			onResume(position)
 		}
 	}
 	config.OnSong = func(totalLength time.Duration) {
-		current.NotifyPlaying()
+		current.NotifyPlayingEvent(current.songNotifyEvent())
 		if onSong != nil {
 			onSong(totalLength)
 		}
