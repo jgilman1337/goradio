@@ -177,6 +177,9 @@ export function initGoradioPlayer(options: PlayerOptions = {}): PlayerSession {
 	let stationPlaying: PlayerSnapshot | null = null;
 	let displayPhase: "connecting" | "loading" | "reconnecting" | "click-to-play" | "ready" = "connecting";
 	let identityTitle = "Connecting…";
+	let mediaSessionActionsBound = false;
+	let mediaSessionKey = "";
+	let mediaSessionPositionAt = 0;
 	let identityByline = "";
 	let metadataText = "";
 	let artworkSrc = "";
@@ -281,7 +284,8 @@ export function initGoradioPlayer(options: PlayerOptions = {}): PlayerSession {
 	 */
 	const resetPlayheadClock = () => {
 		trackAnchorMS = 0;
-		// A song change holds the bar at 0:00 until Loading... finishes.
+		// An explicit skip hold parks the bar at 0:00. A natural advance
+		// starts the new song's clock while audio is already playing.
 		trackClockStartedAt = !playheadHeld && speakersActive ? performance.now() : 0;
 		// Opus uses one continuous media timeline. Offset it so the bar reads 0:00.
 		if (usesAudioTimeline() && audioElement) {
@@ -399,8 +403,10 @@ export function initGoradioPlayer(options: PlayerOptions = {}): PlayerSession {
 		// Drop a buffered boundary from the song that just ended.
 		pendingHeardMetadata = null;
 		if (hadSong) {
-			// Hold at 0:00 while Loading... is on screen. The button releases it.
-			playheadHeld = true;
+			// EOF and other station song changes start at 0:00 and keep moving.
+			// Parking the bar here left custom players stuck at the beginning,
+			// because only the skip control calls resetPlayhead. That control
+			// still holds the bar itself while it shows Loading...
 			resetPlayheadClock();
 		} else {
 			// A refresh is not a skip. Join the live position and start the bar now.
@@ -1198,6 +1204,7 @@ export function initGoradioPlayer(options: PlayerOptions = {}): PlayerSession {
 		coverElement.classList.toggle("is-buffering", bufferingCover);
 		playButton.setAttribute("aria-label", audioElement.paused ? "Play" : "Pause");
 		options.onPresentation?.(presentationSnapshot());
+		syncMediaSession();
 	};
 
 	/**
@@ -1208,6 +1215,133 @@ export function initGoradioPlayer(options: PlayerOptions = {}): PlayerSession {
 			return;
 		}
 		options.onPlaybackStateChange?.(state);
+		syncMediaSession();
+	};
+
+	/**
+	 * Starts or stops the audio element from a platform media control.
+	 */
+	const setPlaybackFromMediaSession = (shouldPlay: boolean) => {
+		if (destroyed || startupHoldActive()) {
+			return;
+		}
+		if (shouldPlay) {
+			if (!audioElement.paused) {
+				return;
+			}
+			beginStartupHold();
+			icecastMetadataPlayer?.play().catch(() => {
+				audioElement.play().catch(() => {});
+			});
+			return;
+		}
+		if (!audioElement.paused) {
+			audioElement.pause();
+		}
+	};
+
+	/**
+	 * Registers play and pause handlers for the platform media notification.
+	 */
+	const bindMediaSessionActions = () => {
+		if (mediaSessionActionsBound || !navigator.mediaSession) {
+			return;
+		}
+		mediaSessionActionsBound = true;
+		const actions: Array<["play" | "pause", () => void]> = [
+			["play", () => setPlaybackFromMediaSession(true)],
+			["pause", () => setPlaybackFromMediaSession(false)],
+		];
+		for (const [action, handler] of actions) {
+			try {
+				navigator.mediaSession.setActionHandler(action, handler);
+			} catch {
+				// This browser does not support the action.
+			}
+		}
+	};
+
+	/**
+	 * Tells the browser this page is active media so background playback can continue.
+	 */
+	const syncMediaSession = () => {
+		if (destroyed || !navigator.mediaSession) {
+			return;
+		}
+		// A paused element that has never played is not a media session yet.
+		if (audioElement.paused && !playbackReadyNotified) {
+			return;
+		}
+		bindMediaSessionActions();
+		const song = stationPlaying?.current;
+		const stationName = typeof stationManifest?.display_name === "string" ? stationManifest.display_name : "";
+		const showSong = displayPhase === "ready";
+		const title = (showSong && identityTitle) || stationName || identityTitle || "goradio";
+		const artist = showSong && typeof song?.artist === "string" ? song.artist : "";
+		const album = showSong && typeof song?.album === "string" && song.album ? song.album : stationName;
+		const artwork = !artworkHidden && artworkSrc ? artworkSrc : "";
+		const playbackState: MediaSessionPlaybackState = audioElement.paused ? "paused" : "playing";
+		const nextKey = [playbackState, title, artist, album, artwork].join("\0");
+		if (nextKey === mediaSessionKey) {
+			return;
+		}
+		mediaSessionKey = nextKey;
+		mediaSessionPositionAt = 0;
+		navigator.mediaSession.playbackState = playbackState;
+		try {
+			navigator.mediaSession.metadata = new MediaMetadata({
+				title,
+				artist,
+				album,
+				artwork: artwork ? [{ src: artwork }] : [],
+			});
+		} catch {
+			navigator.mediaSession.metadata = new MediaMetadata({ title, artist, album });
+		}
+	};
+
+	/**
+	 * Publishes the heard position to the platform media notification.
+	 */
+	const syncMediaSessionPosition = (positionMS: number, durationMS: number) => {
+		if (!navigator.mediaSession || audioElement.paused || durationMS <= 0) {
+			return;
+		}
+		const now = performance.now();
+		if (now - mediaSessionPositionAt < 1000) {
+			return;
+		}
+		mediaSessionPositionAt = now;
+		const duration = durationMS / 1000;
+		const position = Math.min(duration, Math.max(0, positionMS / 1000));
+		try {
+			navigator.mediaSession.setPositionState({
+				duration,
+				playbackRate: 1,
+				position,
+			});
+		} catch {
+			// Ignore a position the browser rejects.
+		}
+	};
+
+	/**
+	 * Drops the platform media notification when the player is destroyed.
+	 */
+	const clearMediaSession = () => {
+		if (!navigator.mediaSession) {
+			return;
+		}
+		mediaSessionKey = "";
+		navigator.mediaSession.playbackState = "none";
+		navigator.mediaSession.metadata = null;
+		for (const action of ["play", "pause"] as const) {
+			try {
+				navigator.mediaSession.setActionHandler(action, null);
+			} catch {
+				// This browser does not support the action.
+			}
+		}
 	};
 
 	/**
@@ -1379,16 +1513,10 @@ export function initGoradioPlayer(options: PlayerOptions = {}): PlayerSession {
 	};
 
 	/**
-	 * Seeks Opus playback toward the configured live buffer target.
+	 * Seeks html5 playback toward the configured live buffer target.
 	 */
-	const trimOpusLiveBuffer = () => {
-		if (
-			!streamSession?.profile?.isOgg ||
-			audioElement.paused ||
-			reconnecting ||
-			startupHoldActive() ||
-			audioElement.buffered.length === 0
-		) {
+	const trimLiveBuffer = () => {
+		if (audioElement.paused || reconnecting || startupHoldActive() || audioElement.buffered.length === 0) {
 			return;
 		}
 		const aheadS = audioBufferAheadMS(audioElement) / 1000;
@@ -1719,6 +1847,9 @@ export function initGoradioPlayer(options: PlayerOptions = {}): PlayerSession {
 			`epochs client=${clientSongEpoch ?? "?"} server=${serverSnapshot?.songEpoch ?? "?"}`,
 		].join(" · ");
 		updateStartupHoldUI();
+		if (showProgress) {
+			syncMediaSessionPosition(positionMS, durationMS);
+		}
 	};
 
 	/**
@@ -1855,7 +1986,7 @@ export function initGoradioPlayer(options: PlayerOptions = {}): PlayerSession {
 					maybeReleaseStartupHold();
 					return;
 				}
-				trimOpusLiveBuffer();
+				trimLiveBuffer();
 				resumeHeardClocks();
 			},
 			onProgress: () => {
@@ -1890,7 +2021,7 @@ export function initGoradioPlayer(options: PlayerOptions = {}): PlayerSession {
 		updatePlaybackDisplay();
 		maybeInvokeBeforeSongChangeHook();
 		if (!startupHoldPending) {
-			trimOpusLiveBuffer();
+			trimLiveBuffer();
 		}
 		maybeReleaseStartupHold();
 		maybeRecoverOggStall();
@@ -1971,6 +2102,7 @@ export function initGoradioPlayer(options: PlayerOptions = {}): PlayerSession {
 				return;
 			}
 			destroyed = true;
+			clearMediaSession();
 			stopPlayingSocket();
 			cancelSongChangeHooks();
 			artworkRequestGeneration++;

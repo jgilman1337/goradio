@@ -244,10 +244,13 @@ export function streamProfileFromSnapshot(snapshot: unknown) {
 	return {
 		isOgg,
 		// Mute and hold locally until START_BUFFER_SECONDS are buffered. html5
-		// Opus ignores IcecastMetadataPlayer bufferLength; MP3/AAC can advance
+		// playback ignores IcecastMetadataPlayer bufferLength and can advance
 		// currentTime before output is audible without this gate.
 		needsStartupHold: true,
-		playerOptions: isOgg ? { metadataTypes: ["icy"], playbackMethod: "html5" } : { metadataTypes: ["icy"] },
+		// Native audio element playback keeps the HTTP connection inside the
+		// browser media pipeline. MediaSource playback is fed by page JavaScript,
+		// which Firefox Android suspends when the browser is backgrounded.
+		playerOptions: { metadataTypes: ["icy"], playbackMethod: "html5" },
 	};
 }
 
