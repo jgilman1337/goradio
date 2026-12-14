@@ -82,8 +82,8 @@ func TestLoadManifestRejectsPlayerHTMLAndStylesheet(t *testing.T) {
 	}
 }
 
-// TestLoadManifestShowNavFalseForPlayerStylesheet hides the bar for CSS-only player themes.
-func TestLoadManifestShowNavFalseForPlayerStylesheet(t *testing.T) {
+// TestLoadManifestShowNavTrueForPlayerStylesheet shows the bar when show_nav is omitted.
+func TestLoadManifestShowNavTrueForPlayerStylesheet(t *testing.T) {
 	manifest, err := station.LoadManifest(station.MapStructure{
 		"id":            "themed",
 		"root_data_dir": "/var/lib/goradio/themed",
@@ -99,8 +99,8 @@ func TestLoadManifestShowNavFalseForPlayerStylesheet(t *testing.T) {
 	if err != nil {
 		t.Fatalf("load manifest: %v", err)
 	}
-	if manifest.PlayerUi == nil || manifest.PlayerUi.ShowNav == nil || *manifest.PlayerUi.ShowNav {
-		t.Fatal("player_ui.show_nav = true, want false for player_ui.stylesheet")
+	if manifest.PlayerUi == nil || manifest.PlayerUi.ShowNav == nil || !*manifest.PlayerUi.ShowNav {
+		t.Fatal("player_ui.show_nav = false, want true when omitted")
 	}
 }
 

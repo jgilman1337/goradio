@@ -27,7 +27,7 @@
 	let manifestShowNav = $state(true);
 
 	/**
-	 * Play page bar. The manifest opts in, and ?show_nav=false hides it.
+	 * Play page bar unless the manifest or ?show_nav=false hides it.
 	 * Reading the route keeps the query in step with client navigation.
 	 */
 	const showNav = $derived.by(() => {
