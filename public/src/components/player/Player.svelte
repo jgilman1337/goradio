@@ -63,6 +63,7 @@
 	$effect(() => {
 		const audioElement = playerStore.audio;
 		const listenURL = endpoint;
+		const playbackMethodPreference = playerStore.playbackMethodPreference;
 		if (!audioElement || !listenURL) {
 			return;
 		}
@@ -70,6 +71,7 @@
 		const playerOptions: PlayerOptions = {
 			endpoint: listenURL,
 			audioElement,
+			playbackMethodPreference,
 			onPlaybackStateChange: (state: PlayerPlaybackState) => {
 				playerStore.playbackState = state;
 			},

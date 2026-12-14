@@ -1,4 +1,5 @@
 <script lang="ts">
+	import PlaybackSettings from "@/components/player/PlaybackSettings.svelte";
 	import QueueTile from "@/components/player/QueueTile.svelte";
 	import { MAX_QUEUE_SLOTS } from "@/core/player/consts";
 	import { artworkSource } from "@/core/player/utils";
@@ -40,6 +41,7 @@
 
 <!-- Diagnostics and the upcoming queue render from the presentation snapshot. -->
 <div class="metadata-info">
+	<PlaybackSettings />
 	<details class="metadata-details">
 		<summary>Stream metadata</summary>
 		<div class="current-time">

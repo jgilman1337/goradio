@@ -1,4 +1,9 @@
-import { GoradioPlayer, initGoradioPlayer } from "./main";
+import {
+	GoradioPlayer,
+	initGoradioPlayer,
+	readPlaybackMethodPreference,
+	writePlaybackMethodPreference,
+} from "./main";
 
 /**
  * Browser global exposed by the standalone player SDK bundle.
@@ -6,8 +11,21 @@ import { GoradioPlayer, initGoradioPlayer } from "./main";
 const playerSDK = {
 	GoradioPlayer,
 	initGoradioPlayer,
+	readPlaybackMethodPreference,
+	writePlaybackMethodPreference,
 };
 
-Object.assign(globalThis, { GoradioPlayer, initGoradioPlayer, playerSDK });
+Object.assign(globalThis, {
+	GoradioPlayer,
+	initGoradioPlayer,
+	playerSDK,
+	readPlaybackMethodPreference,
+	writePlaybackMethodPreference,
+});
 
-export { GoradioPlayer, initGoradioPlayer };
+export {
+	GoradioPlayer,
+	initGoradioPlayer,
+	readPlaybackMethodPreference,
+	writePlaybackMethodPreference,
+};

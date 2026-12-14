@@ -34,6 +34,7 @@ import {
 	type ServerSnapshot,
 	isPlayerStationEvent,
 } from "./types";
+import { readPlaybackMethodPreference } from "./playbackMethodPreference";
 import {
 	artworkSource,
 	audioBufferAheadMS,
@@ -147,6 +148,10 @@ export function initGoradioPlayer(options: PlayerOptions = {}): PlayerSession {
 	const startupBufferMS = startupBufferSeconds * 1000;
 	const startupBufferTimeoutMS =
 		Math.max(0.1, options.startupBufferTimeoutSeconds ?? STARTUP_BUFFER_TIMEOUT_SECONDS) * 1000;
+	const playbackMethodPreference = options.playbackMethodPreference ?? readPlaybackMethodPreference();
+	/** Builds a stream profile using the listener's playback method preference. */
+	const streamProfile = (snapshot: PlayerSnapshot | null | undefined) =>
+		streamProfileFromSnapshot(snapshot, playbackMethodPreference);
 	let icecastMetadataPlayer: MetadataPlayer | null = null;
 	let metadataArtworkURL: string | null;
 	let displayedArtworkKey = "";
@@ -380,7 +385,7 @@ export function initGoradioPlayer(options: PlayerOptions = {}): PlayerSession {
 		if (durationMS !== null && durationMS > 0) {
 			trackDurationMS = durationMS;
 		}
-		syncLiveJoinPosition(snapshot, streamProfileFromSnapshot(snapshot));
+		syncLiveJoinPosition(snapshot, streamProfile(snapshot));
 		const song = snapshot.current;
 		const art = song?.artwork;
 		if (art?.data) {
@@ -453,7 +458,7 @@ export function initGoradioPlayer(options: PlayerOptions = {}): PlayerSession {
 		} else {
 			// A refresh is not a skip. Join the live position and start the bar now.
 			playheadHeld = false;
-			syncLiveJoinPosition(snapshot, streamProfileFromSnapshot(snapshot));
+			syncLiveJoinPosition(snapshot, streamProfile(snapshot));
 		}
 		if (metadataArtworkURL) {
 			URL.revokeObjectURL(metadataArtworkURL);
@@ -953,7 +958,7 @@ export function initGoradioPlayer(options: PlayerOptions = {}): PlayerSession {
 		}
 		if (joiningCurrentSong && joinSnapshot) {
 			heardSongKey = songKey;
-			syncLiveJoinPosition(joinSnapshot, streamProfileFromSnapshot(joinSnapshot));
+			syncLiveJoinPosition(joinSnapshot, streamProfile(joinSnapshot));
 			return true;
 		}
 		heardSongKey = songKey;
@@ -1551,7 +1556,7 @@ export function initGoradioPlayer(options: PlayerOptions = {}): PlayerSession {
 		stationID = stationIDFromListen(listenURL);
 		const playingURL = playingURLFromListen(listenURL);
 		const fallback = {
-			profile: streamProfileFromSnapshot(null),
+			profile: streamProfile(null),
 			snapshot: null,
 		};
 		if (!playingURL) {
@@ -1564,7 +1569,7 @@ export function initGoradioPlayer(options: PlayerOptions = {}): PlayerSession {
 			}
 			const snapshot = (await response.json()) as PlayerSnapshot;
 			stationPlaying = snapshot;
-			const profile = streamProfileFromSnapshot(snapshot);
+			const profile = streamProfile(snapshot);
 			seedDisplayFromPlaying(snapshot);
 			syncLiveJoinPosition(snapshot, profile);
 			return {

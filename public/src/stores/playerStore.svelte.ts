@@ -1,6 +1,8 @@
 import { getContext, setContext } from "svelte";
 
 import { type PlayerState, emptyPlayerPresentation } from "@/components/player/types";
+import { readPlaybackMethodPreference } from "@/core/player/playbackMethodPreference";
+import type { PlaybackMethodPreference } from "@/core/player/playbackMethodPreference";
 import type { PlayerPresentation, PlayerSnapshot, PlayerStationEvent } from "@/core/player/types";
 
 const PLAYER_STORE_CONTEXT = Symbol("goradio-player-store");
@@ -51,6 +53,9 @@ export class PlayerStore {
 
 	/** Audio element owned by the playback runtime. */
 	audio = $state<HTMLAudioElement | undefined>(undefined);
+
+	/** Icecast routing preference; changing it rebinds the playback session. */
+	playbackMethodPreference = $state<PlaybackMethodPreference>(readPlaybackMethodPreference());
 
 	/**
 	 * Creates a player store with the supplied station identity.

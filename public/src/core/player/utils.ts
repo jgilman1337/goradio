@@ -3,6 +3,11 @@
  * Goradio player. These functions deliberately do not access the DOM or
  * playback session state, so custom player shells can reuse them safely.
  */
+import {
+	type PlaybackMethodPreference,
+	resolveIcecastPlaybackMethod,
+} from "@/core/player/playbackMethodPreference";
+
 import type { PlayerAudioLike, PlayerMetadata, PlayerSong } from "./types";
 
 /**
@@ -237,16 +242,24 @@ export function metadataFromPlayingSnapshot(snapshot: unknown): PlayerMetadata |
 /**
  * Derives codec and player options from a playing snapshot.
  */
-export function streamProfileFromSnapshot(snapshot: unknown) {
+export function streamProfileFromSnapshot(
+	snapshot: unknown,
+	playbackMethodPreference: PlaybackMethodPreference = "default",
+) {
 	const mimeType = property(property(snapshot, "current"), "mime_type");
 	const mime = typeof mimeType === "string" ? mimeType : "";
 	const isOgg = mime.includes("ogg");
+	const playbackMethod = resolveIcecastPlaybackMethod(snapshot, playbackMethodPreference);
+	const playerOptions: Record<string, unknown> = { metadataTypes: ["icy"] };
+	if (playbackMethod) {
+		playerOptions.playbackMethod = playbackMethod;
+	}
 	return {
 		isOgg,
 		// Mute and hold locally until START_BUFFER_SECONDS are buffered. html5
 		// Opus ignores IcecastMetadataPlayer bufferLength; MP3/AAC use MediaSource.
 		needsStartupHold: true,
-		playerOptions: isOgg ? { metadataTypes: ["icy"], playbackMethod: "html5" } : { metadataTypes: ["icy"] },
+		playerOptions,
 	};
 }
 

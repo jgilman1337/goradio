@@ -2,6 +2,8 @@
  * Types shared by the headless player runtime and its presentation layers.
  */
 
+import type { PlaybackMethodPreference } from "@/core/player/playbackMethodPreference";
+
 /**
  * Artwork embedded in a station song.
  */
@@ -197,6 +199,12 @@ export interface PlayerOptions {
 
 	/** Maximum time to wait for the startup buffer before forcing playback. */
 	startupBufferTimeoutSeconds?: number;
+
+	/**
+	 * Icecast playback routing. When omitted, the value in localStorage is used,
+	 * then the codec default (MediaSource for MP3/AAC, html5 for Opus).
+	 */
+	playbackMethodPreference?: PlaybackMethodPreference;
 }
 
 /**

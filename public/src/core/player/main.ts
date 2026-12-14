@@ -1,3 +1,8 @@
+import type { PlaybackMethodPreference } from "./playbackMethodPreference";
+import {
+	readPlaybackMethodPreference,
+	writePlaybackMethodPreference,
+} from "./playbackMethodPreference";
 import { initGoradioPlayer } from "./session";
 import type {
 	PlayerOptions,
@@ -11,6 +16,9 @@ import type {
 
 /** Options accepted by the public Goradio player wrapper. */
 export type { PlayerOptions, PlayerPlaybackState, PlayerPresentation, PlayerSession };
+
+/** Listener playback routing preference for custom player shells. */
+export type { PlaybackMethodPreference };
 
 /** Station data emitted by the public Goradio player wrapper. */
 export type { PlayerUpdate as GoradioPlayerUpdate };
@@ -142,4 +150,8 @@ export class GoradioPlayer implements GoradioPlayerInstance {
 /**
  * Initializes a player session for callers that prefer a function API.
  */
-export { initGoradioPlayer };
+export {
+	initGoradioPlayer,
+	readPlaybackMethodPreference,
+	writePlaybackMethodPreference,
+};
