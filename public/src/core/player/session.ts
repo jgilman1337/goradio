@@ -1027,10 +1027,7 @@ export function initGoradioPlayer(options: PlayerOptions = {}): PlayerSession {
 		if (!lagsStation) {
 			renderNowPlaying(metadata);
 		}
-		if (
-			pendingStationSongChange &&
-			metadataMatchesSong(pendingStationSongChange.current, metadata)
-		) {
+		if (pendingStationSongChange && metadataMatchesSong(pendingStationSongChange.current, metadata)) {
 			maybeCommitPendingStationSongChange();
 		} else if (songChanged) {
 			maybeCommitPendingStationSongChange();
@@ -2005,7 +2002,9 @@ export function initGoradioPlayer(options: PlayerOptions = {}): PlayerSession {
 	};
 
 	/**
-	 * Detects an Ogg boundary stall and requests recovery.
+	 * Reconnects when the element clock freezes with nothing left to play.
+	 * A song change moves the on-screen playhead back to 0:00, so the stall
+	 * at the real EOF is not near the end of the song now on screen.
 	 */
 	const maybeRecoverOggStall = () => {
 		if (audioElement.paused || reconnecting || connectionRetryTimer || startupHoldActive()) {
@@ -2014,12 +2013,9 @@ export function initGoradioPlayer(options: PlayerOptions = {}): PlayerSession {
 			return;
 		}
 		const bufferMS = audioBufferAheadMS(audioElement);
-		const positionMS = currentTrackPositionMS(audioElement);
-		const durationMS = currentTrackDurationMS(audioElement);
-		const nearEnd = durationMS > 0 && positionMS >= durationMS - 1500;
 		const timeMoved = audioElement.currentTime !== oggLastAudioTime;
 		oggLastAudioTime = audioElement.currentTime;
-		if (bufferMS > 0 || timeMoved || !nearEnd) {
+		if (bufferMS > 0 || timeMoved) {
 			oggStallSince = 0;
 			return;
 		}
@@ -2062,7 +2058,14 @@ export function initGoradioPlayer(options: PlayerOptions = {}): PlayerSession {
 			},
 			onEnded: () => {
 				pauseHeardClocks();
-				scheduleConnectionRetry("Continuing after track boundary");
+				if (suppressConnectionRetry || reconnecting || connectionRetryTimer || startupHoldActive()) {
+					return;
+				}
+				// Live streams should not end mid-broadcast. html5 can still fire
+				// `ended` after a short buffer; resume before tearing the session down.
+				void icecastMetadataPlayer?.play().catch(() => {
+					scheduleConnectionRetry("Continuing after track boundary");
+				});
 			},
 			onEndpointChange: async () => {
 				suppressConnectionRetry = true;
