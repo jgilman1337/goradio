@@ -29,7 +29,7 @@ services:
     # Build the image from the Dockerfile in this directory.
     build: .
     # Tag applied to the image this service runs.
-    image: goradio:1.1.2
+    image: goradio:1.2.0
     ports:
       # HOST:CONTAINER. The container port MUST match listen.port in the
       # mounted config.yml. This example uses 9999 to match a typical local
