@@ -303,6 +303,9 @@ func relocatingID(path string) (string, bool) {
 
 // applyManifestFile loads path and starts, restarts, or skips the station it describes.
 // A nil error means the file was applied or an already-reported problem was ignored.
+// An ignored problem stays ignored until the manifest bytes change. A referenced
+// file, such as fallback artwork, appearing or changing does not by itself cause
+// another load.
 func applyManifestFile(path string) error {
 	index := stationManifests()
 	prev, known := index.get(path)
@@ -323,7 +326,9 @@ func applyManifestFile(path string) error {
 	if known && prev.active && prev.sum == sum {
 		return nil
 	}
-	// An invalid file that has not changed keeps the station already on air.
+	// An invalid file whose bytes have not changed is not loaded again. A station
+	// already on air for this path keeps broadcasting. A referenced file
+	// appearing later is not a change to this hash.
 	if known && prev.notice == manifestNoticeLoad && prev.noticeSum == sum {
 		return nil
 	}

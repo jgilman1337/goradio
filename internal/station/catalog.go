@@ -32,7 +32,8 @@ type manifestBinding struct {
 	// notice is the last problem recorded for this path.
 	notice uint8
 	// noticeSum is the file hash that produced notice. A repeated scan of the
-	// same bytes does not log the problem again.
+	// same bytes does not log the problem again and does not load the manifest
+	// again. A referenced file changing is not a new hash.
 	noticeSum [32]byte
 }
 

@@ -13,6 +13,10 @@
 # The running server re-reads this tree about once a second. A new manifest
 # starts a station, a deleted manifest stops one, and an edit restarts that
 # station. A file that no longer parses leaves the previous station on air.
+# A manifest that fails to load is logged once and is not tried again until
+# that file's own bytes change. A file the manifest names showing up later,
+# such as fallback artwork, does not count as a change. Save the manifest
+# again to retry.
 stations_root: stations
 
 listen:

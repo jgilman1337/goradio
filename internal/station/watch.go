@@ -14,8 +14,11 @@ const ManifestWatchInterval = time.Second
 
 // ReconcileStations matches the station store to manifest files under rootDir.
 // New manifests are started, deleted manifests are stopped, and a changed
-// manifest restarts that station. An invalid file is logged and, when that
+// manifest restarts that station. An invalid file is logged once. When that
 // path already had a running station, the previous station keeps broadcasting.
+// The failed file is not loaded again until its own bytes change. A file the
+// manifest names appearing later, such as fallback artwork, does not cause
+// another attempt.
 func ReconcileStations(rootDir string) {
 	// A scan error was already logged. The server stays up either way.
 	_ = syncStations(rootDir, false)
