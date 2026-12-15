@@ -49,6 +49,15 @@ func main() {
 	}
 	log.Info("stations discovered", "root", cfg.StationsRoot, "count", station.NewStore().Len())
 
+	// Rescan manifests until shutdown so new, edited, and deleted stations
+	// apply without restarting the process.
+	watchCtx, watchCancel := context.WithCancel(context.Background())
+	watchDone := make(chan struct{})
+	go func() {
+		defer close(watchDone)
+		station.WatchStations(watchCtx, cfg.StationsRoot, station.ManifestWatchInterval)
+	}()
+
 	// Create the Chi router.
 	router := chi.NewRouter()
 
@@ -101,6 +110,8 @@ func main() {
 	// Wait for the server to start or for the shutdown signal.
 	select {
 	case err := <-serverErrors:
+		watchCancel()
+		<-watchDone
 		if errors.Is(err, stdhttp.ErrServerClosed) {
 			return
 		}
@@ -109,6 +120,10 @@ func main() {
 	case sig := <-shutdownSignals:
 		log.Info("shutting down server", "signal", sig.String())
 
+		// Stop the scanner before stopping stations so a scan cannot start
+		// a station after Close has already walked the store.
+		watchCancel()
+		<-watchDone
 		stationHandler.Close()
 		shutdownContext, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()

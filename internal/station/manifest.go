@@ -238,7 +238,12 @@ func LoadManifestFromYaml(path string) (*Manifest, error) {
 	if err != nil {
 		return nil, err
 	}
+	return parseManifestYAML(path, data)
+}
 
+// parseManifestYAML loads a manifest from YAML bytes. path is the file the
+// bytes were read from; relative artwork and data directories resolve beside it.
+func parseManifestYAML(path string, data []byte) (*Manifest, error) {
 	// Unmarshal the YAML file into a map structure.
 	structure := MapStructure{}
 	if err := yaml.Unmarshal(data, &structure); err != nil {

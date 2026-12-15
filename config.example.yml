@@ -10,6 +10,9 @@
 
 # Directory containing station manifests (*.goradio.yml) and audio.
 # Put each station in its own subdirectory (manifest, songs, player UI, art).
+# The running server re-reads this tree about once a second. A new manifest
+# starts a station, a deleted manifest stops one, and an edit restarts that
+# station. A file that no longer parses leaves the previous station on air.
 stations_root: stations
 
 listen:
